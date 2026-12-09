@@ -1,0 +1,57 @@
+package com.medvet.android.domain
+
+import com.medvet.android.domain.model.Permissions
+import com.medvet.android.domain.model.UserAccount
+import com.medvet.android.domain.model.UserRole
+import com.medvet.android.domain.navigation.NavSection
+import com.medvet.android.domain.navigation.visibleSections
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class NavSectionTest {
+    private fun user(role: UserRole, permissions: Set<String>) = UserAccount(
+        id = 1,
+        username = "user",
+        email = null,
+        fullName = "User",
+        role = role,
+        isActive = true,
+        permissions = permissions,
+    )
+
+    @Test
+    fun `recepcion no ve el modulo de usuarios`() {
+        val sections = visibleSections(
+            user(UserRole.RECEPCION, setOf("client.view_client", "payment.view_payment")),
+        )
+        assertFalse(sections.contains(NavSection.USERS))
+        assertTrue(sections.contains(NavSection.HOME))
+        assertTrue(sections.contains(NavSection.SETTINGS))
+    }
+
+    @Test
+    fun `administracion ve usuarios por permisos de custom_user`() {
+        val sections = visibleSections(user(UserRole.ADMINISTRACION, setOf(Permissions.USER_VIEW)))
+        assertTrue(sections.contains(NavSection.USERS))
+    }
+
+    @Test
+    fun `admin ve todas las secciones`() {
+        val sections = visibleSections(user(UserRole.ADMIN, emptySet()))
+        assertEquals(NavSection.entries.toList(), sections)
+    }
+
+    @Test
+    fun `sin sesion no hay secciones`() {
+        assertTrue(visibleSections(null).isEmpty())
+    }
+
+    @Test
+    fun `facturacion y reportes no existen en el menu`() {
+        val labels = NavSection.entries.map { it.name }
+        assertFalse(labels.contains("INVOICING"))
+        assertFalse(labels.contains("REPORTS"))
+    }
+}

@@ -1,0 +1,132 @@
+package com.medvet.android.feature.auth
+
+import androidx.lifecycle.SavedStateHandle
+import com.medvet.android.core.network.ApiFailure
+import com.medvet.android.core.session.AuthGateway
+import com.medvet.android.core.session.SessionState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import java.util.UUID
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class LoginViewModelTest {
+    private val dispatcher = StandardTestDispatcher()
+
+    private val usuario = "u" + UUID.randomUUID().toString().replace("-", "").take(8)
+    private val clave = UUID.randomUUID().toString()
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(dispatcher)
+    }
+
+    @After
+    fun tearDown() {
+        Dispatchers.resetMain()
+    }
+
+    @Test
+    fun `login exitoso limpia el error y la contrasena`() = runTest(dispatcher) {
+        val gateway = FakeAuthGateway(Result.success(Unit))
+        val viewModel = LoginViewModel(gateway, SavedStateHandle())
+
+        viewModel.onUsernameChange(usuario)
+        viewModel.onPasswordChange(clave)
+        viewModel.submit()
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        assertFalse(state.submitting)
+        assertNull(state.error)
+        assertEquals("", state.password)
+        assertEquals(usuario to clave, gateway.lastCredentials)
+    }
+
+    @Test
+    fun `401 se traduce a credenciales invalidas`() = runTest(dispatcher) {
+        val gateway = FakeAuthGateway(Result.failure(ApiFailure.InvalidCredentials()))
+        val viewModel = LoginViewModel(gateway, SavedStateHandle())
+
+        viewModel.onUsernameChange(usuario)
+        viewModel.onPasswordChange(clave + "x")
+        viewModel.submit()
+        advanceUntilIdle()
+
+        assertTrue(viewModel.uiState.value.error is ApiFailure.InvalidCredentials)
+        assertFalse(viewModel.uiState.value.submitting)
+    }
+
+    @Test
+    fun `429 se traduce a cuenta bloqueada`() = runTest(dispatcher) {
+        val gateway = FakeAuthGateway(Result.failure(ApiFailure.LockedOut(120)))
+        val viewModel = LoginViewModel(gateway, SavedStateHandle())
+
+        viewModel.onUsernameChange(usuario)
+        viewModel.onPasswordChange(clave + "x")
+        viewModel.submit()
+        advanceUntilIdle()
+
+        val error = viewModel.uiState.value.error
+        assertTrue(error is ApiFailure.LockedOut)
+        assertEquals(120, (error as ApiFailure.LockedOut).retryAfterSeconds)
+    }
+
+    @Test
+    fun `campos vacios no llaman al backend`() = runTest(dispatcher) {
+        val gateway = FakeAuthGateway(Result.success(Unit))
+        val viewModel = LoginViewModel(gateway, SavedStateHandle())
+
+        viewModel.submit()
+        advanceUntilIdle()
+
+        assertTrue(viewModel.uiState.value.missingFields)
+        assertNull(gateway.lastCredentials)
+    }
+
+    @Test
+    fun `el usuario sobrevive a process death via SavedStateHandle`() = runTest(dispatcher) {
+        val handle = SavedStateHandle()
+        val first = LoginViewModel(FakeAuthGateway(Result.success(Unit)), handle)
+        first.onUsernameChange(usuario)
+
+        val recreated = LoginViewModel(FakeAuthGateway(Result.success(Unit)), handle)
+
+        assertEquals(usuario, recreated.uiState.value.username)
+    }
+}
+
+private class FakeAuthGateway(private val result: Result<Unit>) : AuthGateway {
+    var lastCredentials: Pair<String, String>? = null
+
+    override val state: StateFlow<SessionState> = MutableStateFlow(SessionState.LoggedOut)
+
+    override suspend fun bootstrap() = Unit
+
+    override suspend fun login(username: String, password: String): Result<Unit> {
+        lastCredentials = username to password
+        return result
+    }
+
+    override suspend fun logout() = Unit
+
+    override suspend fun changePassword(currentPassword: String, newPassword: String): Result<Unit> =
+        Result.success(Unit)
+
+    override suspend fun refreshProfile() = Unit
+
+    override suspend fun overrideServerUrl(url: String): Boolean = true
+}
