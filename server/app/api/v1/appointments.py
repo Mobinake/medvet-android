@@ -2,12 +2,14 @@ from datetime import UTC, datetime, time, timedelta
 from typing import Annotated
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from fastapi.responses import JSONResponse
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_permission
+from app.core import idempotency
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.datetimes import naive_utc
@@ -91,6 +93,37 @@ def _assert_animal(db: Session, animal_id: int) -> None:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "El animal indicado no existe.")
 
 
+def _assert_professional(db: Session, professional_id: int | None) -> None:
+    if professional_id is not None and db.get(User, professional_id) is None:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "El profesional indicado no existe.",
+        )
+
+
+def _commit_or_integrity_error(db: Session) -> None:
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise _integrity_to_http(exc) from exc
+
+
+def _integrity_to_http(exc: IntegrityError) -> HTTPException | DomainError:
+    code = getattr(exc.orig, "sqlstate", None) or getattr(exc.orig, "pgcode", None)
+    detail = str(exc.orig).lower()
+    if code == "23503" or "foreign key" in detail:
+        return HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "El animal o profesional indicado no existe.",
+        )
+    if code == "23505" or "unique" in detail:
+        return AppointmentOverlapError(
+            "El horario ya está ocupado por otra cita activa con el mismo inicio.",
+        )
+    return HTTPException(status.HTTP_409_CONFLICT, "Datos inválidos para la cita.")
+
+
 @router.get("/pulse", response_model=PulseOut)
 def pulse(
     db: Annotated[Session, Depends(get_db)],
@@ -172,10 +205,26 @@ def list_appointments(
 @router.post("", response_model=AppointmentOut, status_code=status.HTTP_201_CREATED)
 def create_appointment(
     payload: AppointmentIn,
+    request: Request,
     db: Annotated[Session, Depends(get_db)],
-    _: Annotated[User, Depends(require_permission(ADD))],
-) -> Appointment:
+    user: Annotated[User, Depends(require_permission(ADD))],
+) -> Response | Appointment:
+    key = request.headers.get("Idempotency-Key")
+    request_hash = idempotency.fingerprint(payload.model_dump(mode="json"))
+    if key:
+        cached = idempotency.replay(
+            db,
+            key=key,
+            user_id=user.id,
+            method=request.method,
+            path=request.url.path,
+            request_hash=request_hash,
+        )
+        if cached is not None:
+            return JSONResponse(status_code=cached.status_code, content=cached.body)
+
     _assert_animal(db, payload.animal_id)
+    _assert_professional(db, payload.professional_id)
     start = naive_utc(payload.start_at)
     end = naive_utc(payload.end_at)
 
@@ -197,15 +246,22 @@ def create_appointment(
         notes=payload.notes,
     )
     db.add(appointment)
-    try:
-        db.commit()
-    except IntegrityError as exc:
-        db.rollback()
-        raise AppointmentOverlapError(
-            "El horario ya está ocupado por otra cita activa con el mismo inicio.",
-        ) from exc
+    _commit_or_integrity_error(db)
     db.refresh(appointment)
-    return appointment
+
+    body = AppointmentOut.model_validate(appointment).model_dump(mode="json")
+    if key:
+        idempotency.remember(
+            db,
+            key=key,
+            user_id=user.id,
+            method=request.method,
+            path=request.url.path,
+            request_hash=request_hash,
+            status_code=status.HTTP_201_CREATED,
+            body=body,
+        )
+    return JSONResponse(status_code=status.HTTP_201_CREATED, content=body)
 
 
 @router.get("/{appointment_id}", response_model=AppointmentOut)
@@ -221,9 +277,24 @@ def get_appointment(
 def update_appointment(
     appointment_id: int,
     payload: AppointmentUpdate,
+    request: Request,
     db: Annotated[Session, Depends(get_db)],
-    _: Annotated[User, Depends(require_permission(CHANGE))],
-) -> Appointment:
+    user: Annotated[User, Depends(require_permission(CHANGE))],
+) -> Response | Appointment:
+    key = request.headers.get("Idempotency-Key")
+    request_hash = idempotency.fingerprint(payload.model_dump(mode="json"))
+    if key:
+        cached = idempotency.replay(
+            db,
+            key=key,
+            user_id=user.id,
+            method=request.method,
+            path=request.url.path,
+            request_hash=request_hash,
+        )
+        if cached is not None:
+            return JSONResponse(status_code=cached.status_code, content=cached.body)
+
     appointment = _get_appointment(db, appointment_id)
     if appointment.status == AppointmentStatus.ATTENDED.value:
         raise DomainError(
@@ -234,6 +305,8 @@ def update_appointment(
     data = payload.model_dump(exclude_unset=True)
     if "animal_id" in data:
         _assert_animal(db, data["animal_id"])
+    if "professional_id" in data:
+        _assert_professional(db, data["professional_id"])
 
     start = naive_utc(data.get("start_at", appointment.start_at))
     end = naive_utc(data.get("end_at", appointment.end_at))
@@ -263,15 +336,22 @@ def update_appointment(
     appointment.start_at = start
     appointment.end_at = end
 
-    try:
-        db.commit()
-    except IntegrityError as exc:
-        db.rollback()
-        raise AppointmentOverlapError(
-            "El horario ya está ocupado por otra cita activa con el mismo inicio.",
-        ) from exc
+    _commit_or_integrity_error(db)
     db.refresh(appointment)
-    return appointment
+
+    body = AppointmentOut.model_validate(appointment).model_dump(mode="json")
+    if key:
+        idempotency.remember(
+            db,
+            key=key,
+            user_id=user.id,
+            method=request.method,
+            path=request.url.path,
+            request_hash=request_hash,
+            status_code=status.HTTP_200_OK,
+            body=body,
+        )
+    return JSONResponse(status_code=status.HTTP_200_OK, content=body)
 
 
 @router.post("/{appointment_id}/transition", response_model=AppointmentOut)

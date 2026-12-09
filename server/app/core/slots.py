@@ -1,6 +1,7 @@
 from datetime import UTC, date, datetime, timedelta
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.datetimes import naive_utc
@@ -27,9 +28,14 @@ def lock_days(db: Session, days: list[date]) -> None:
     """Serializa escrituras del día: upsert del lock + FOR UPDATE en PostgreSQL."""
     for day in days:
         existing = db.scalar(select(AppointmentDayLock).where(AppointmentDayLock.day == day))
-        if existing is None:
-            db.add(AppointmentDayLock(day=day))
-            db.flush()
+        if existing is not None:
+            continue
+        try:
+            with db.begin_nested():
+                db.add(AppointmentDayLock(day=day))
+        except IntegrityError:
+            # why: otra transacción insertó el lock del día; la fila ya existe — #29
+            continue
     if db.bind is not None and db.bind.dialect.name == "postgresql":
         db.scalars(
             select(AppointmentDayLock).where(AppointmentDayLock.day.in_(days)).with_for_update(),

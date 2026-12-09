@@ -1,7 +1,7 @@
 import warnings
 from functools import lru_cache
 
-from pydantic import model_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _DEV_SECRET_FALLBACK = "dev-only-insecure-secret-key-change-me-32b"
@@ -31,6 +31,15 @@ class Settings(BaseSettings):
     medvet_admin_user: str | None = None
     medvet_admin_password: str | None = None
     medvet_admin_email: str | None = None
+    trusted_proxies: str = ""
+
+    @field_validator("currency_symbol")
+    @classmethod
+    def _currency_symbol(cls, value: str) -> str:
+        clean = value.strip()
+        if not clean:
+            raise ValueError("currency_symbol no puede ser vacío.")
+        return clean
 
     @model_validator(mode="after")
     def validate_production_secret(self) -> "Settings":
@@ -54,6 +63,10 @@ class Settings(BaseSettings):
         if url.startswith("postgresql://"):
             return "postgresql+psycopg://" + url.removeprefix("postgresql://")
         return url
+
+    @property
+    def trusted_proxy_list(self) -> list[str]:
+        return [item.strip() for item in self.trusted_proxies.split(",") if item.strip()]
 
     @property
     def cors_origin_list(self) -> list[str]:

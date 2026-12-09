@@ -25,6 +25,13 @@ def clean_username(value: str) -> str:
     return clean
 
 
+def clean_password(value: str) -> str:
+    clean = value.strip()
+    if len(clean) < 8:
+        raise ValueError("La contraseña debe tener al menos 8 caracteres.")
+    return clean
+
+
 class UserCreate(BaseModel):
     username: str = Field(min_length=1, max_length=150)
     password: str = Field(min_length=8, max_length=128)
@@ -41,6 +48,11 @@ class UserCreate(BaseModel):
     @classmethod
     def _email(cls, value: str | None) -> str | None:
         return clean_email(value)
+
+    @field_validator("password")
+    @classmethod
+    def _password(cls, value: str) -> str:
+        return clean_password(value)
 
 
 class UserUpdate(BaseModel):
@@ -62,6 +74,11 @@ class UserUpdate(BaseModel):
 
 class AdminPasswordChange(BaseModel):
     new_password: str = Field(min_length=8, max_length=128)
+
+    @field_validator("new_password")
+    @classmethod
+    def _password(cls, value: str) -> str:
+        return clean_password(value)
 
 
 class UserAdminOut(UserOut):

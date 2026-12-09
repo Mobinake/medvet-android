@@ -1,4 +1,5 @@
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models.catalog import Breed, Color, Specie
@@ -42,7 +43,10 @@ def seed_catalogs(db: Session) -> None:
             if color_name not in existing_colors:
                 db.add(Color(name=color_name, specie_id=specie.id))
 
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
 
 
 if __name__ == "__main__":
