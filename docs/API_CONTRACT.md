@@ -38,7 +38,7 @@ Especificación de la API HTTP JSON expuesta por `server/` (FastAPI + PostgreSQL
 
 ---
 
-## 2. Endpoints implementados en Bosquejo v0.1 (`server/`)
+## 2. Endpoints implementados (`server/`)
 
 Estos endpoints **existen hoy y están probados** en `server/`:
 
@@ -46,12 +46,37 @@ Estos endpoints **existen hoy y están probados** en `server/`:
 | :--- | :--- | :--- | :--- |
 | `GET` | `/health` | Pública | Verifica salud de la app y conexión a PostgreSQL (`SELECT 1`). Devuelve `200` (`status: "ok"`, `database: "ok"`) o `503` (`status: "degraded"`, `database: "error"`). |
 | `GET` | `/api/v1/info` | Pública | Metadatos del servidor: versión, entorno, `timezone`, `currency_symbol` y estado de módulos (`ready`, `skeleton`, `planned`). |
-| `POST` | `/api/v1/auth/login` | Pública | Recibe `{ "username": "...", "password": "..." }` y devuelve `access_token`, `refresh_token`, `token_type: "bearer"`, `expires_in` y `user`. |
-| `POST` | `/api/v1/auth/refresh` | Pública (refresh token) | Recibe `{ "refresh_token": "..." }` y emite un nuevo `access_token` (y `refresh_token`). |
-| `GET` | `/api/v1/auth/me` | Bearer | Devuelve el usuario autenticado actual (`id`, `username`, `email`, `full_name`, `role`, `is_active`). |
+| `POST` | `/api/v1/auth/login` | Pública | Recibe `{ "username": "...", "password": "..." }` y devuelve `access_token`, `refresh_token`, `token_type: "bearer"`, `expires_in` y `user`. Bloquea con `429` tras 5 fallos en 30 min por `username + IP` (cabecera `Retry-After`). |
+| `POST` | `/api/v1/auth/refresh` | Pública (refresh token) | Recibe `{ "refresh_token": "..." }`, rota el token y emite un nuevo par. Un refresh ya usado o revocado devuelve `401`. |
+| `POST` | `/api/v1/auth/logout` | Bearer | Recibe `{ "refresh_token": "..." }` y revoca ese refresh token (`204`). |
+| `POST` | `/api/v1/auth/change-password` | Bearer | Recibe `{ "current_password": "...", "new_password": "..." }`; revoca todos los refresh tokens del usuario (`204`). |
+| `GET` | `/api/v1/auth/me` | Bearer | Devuelve el usuario autenticado (`id`, `username`, `email`, `full_name`, `role`, `is_active`) más `permissions`: la matriz RBAC del rol. |
+| `GET` | `/api/v1/users` | Permiso `custom_user.view_user` | Listado paginado (`q`, `inactivos=1`, `limit`, `offset`) con `items`, `total`, `limit` y `offset`. |
+| `POST` | `/api/v1/users` | Permiso `custom_user.add_user` | Alta de usuario. Email único case-insensitive, incluyendo cuentas inactivas. |
+| `GET` | `/api/v1/users/{id}` | Permiso `custom_user.view_user` | Detalle de usuario (incluye `inactive_username`). |
+| `PATCH` | `/api/v1/users/{id}` | Permiso `custom_user.change_user` | Edición parcial (`username`, `email`, `full_name`, `role`). |
+| `DELETE` | `/api/v1/users/{id}` | Permiso `custom_user.change_user` | Soft-delete: guarda `inactive_username` y renombra el `username`. Bloquea la auto-desactivación (`409`). |
+| `POST` | `/api/v1/users/{id}/activate` | Permiso `custom_user.change_user` | Reactivación: restaura el `username` original si sigue libre (`409` si no). |
+| `POST` | `/api/v1/users/{id}/password` | Permiso `custom_user.change_user` | Cambio de clave por administrador; revoca las sesiones del usuario. |
+| `GET` | `/api/v1/config/clinic` | Bearer | Configuración clínica global (`currency_symbol`, `pagination`, `document_footer`, `logo_url`). |
+| `PATCH` | `/api/v1/config/clinic` | Permiso `configuration.change_page` | Actualiza la configuración clínica (parcial). |
 | `GET` | `/api/v1/clients` | Bearer | Listado inicial de clientes (`limit`, `offset`) desde PostgreSQL. |
 | `GET` | `/api/v1/animals` | Bearer | Listado inicial de animales (`owner_id`, `limit`, `offset`) desde PostgreSQL. |
 | `GET` | `/api/v1/appointments` | Bearer | Listado inicial de citas (`status`, `limit`, `offset`) desde PostgreSQL. |
+
+### Matriz RBAC
+
+Espejo de `medvet/custom_user` (`GRUPOS` + `PERMISOS_EXCLUIDOS`), servida en `GET /api/v1/auth/me` como codenames `<app>.<acción>_<modelo>`:
+
+| Rol | Apps con permiso |
+| :--- | :--- |
+| `admin` | Todas (`admin` es superusuario). |
+| `administracion` | `client`, `animal`, `appointment`, `services`, `payment`, `inventory`, `invoicing`, `custom_user`, `configuration` |
+| `veterinario` | `animal`, `appointment`, `services` — **sin** `animal.delete_animal` |
+| `recepcion` | `client`, `animal`, `appointment`, `services`, `payment` |
+
+Un editor con rol `administracion` recibe `403` al intentar modificar cuentas con rol `admin`.
+
 
 ### Ejemplo `GET /api/v1/info`
 

@@ -28,3 +28,4 @@ class User(TimestampMixin, Base):
         nullable=False,
     )
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    inactive_username: Mapped[str] = mapped_column(String(150), default="", nullable=False)
