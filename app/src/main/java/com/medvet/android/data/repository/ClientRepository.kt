@@ -1,7 +1,7 @@
 package com.medvet.android.data.repository
 
 import com.medvet.android.core.sync.SyncEngine
-import com.medvet.android.core.sync.SyncScheduler
+import com.medvet.android.core.sync.SyncTrigger
 import com.medvet.android.data.local.ClientContactEntity
 import com.medvet.android.data.local.ClientDao
 import com.medvet.android.data.local.ClientEntity
@@ -43,7 +43,7 @@ data class ClientDraft(
 class ClientRepository @Inject constructor(
     private val clientDao: ClientDao,
     private val pendingOpDao: PendingOpDao,
-    private val scheduler: SyncScheduler,
+    private val scheduler: SyncTrigger,
 ) {
     fun observe(query: String): Flow<List<ClientWithContacts>> = clientDao.observe(query)
 

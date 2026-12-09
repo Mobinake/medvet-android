@@ -78,6 +78,14 @@ class ApiFailureTest {
     }
 
     @Test
+    fun `404 se mapea a recurso inexistente`() {
+        val failure = httpError(404, "{\"detail\":\"La mascota no existe.\"}")
+            .toApiFailure()
+        assertTrue(failure is ApiFailure.NotFound)
+        assertEquals("La mascota no existe.", (failure as ApiFailure.NotFound).detail)
+    }
+
+    @Test
     fun `500 se mapea a error de servidor`() {
         val failure = httpError(500, "").toApiFailure()
         assertTrue(failure is ApiFailure.Server)

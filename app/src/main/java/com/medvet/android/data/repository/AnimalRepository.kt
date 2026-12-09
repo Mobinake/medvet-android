@@ -1,7 +1,7 @@
 package com.medvet.android.data.repository
 
 import com.medvet.android.core.sync.SyncEngine
-import com.medvet.android.core.sync.SyncScheduler
+import com.medvet.android.core.sync.SyncTrigger
 import com.medvet.android.data.local.AnimalDao
 import com.medvet.android.data.local.AnimalEntity
 import com.medvet.android.data.local.PendingOpDao
@@ -33,7 +33,7 @@ data class AnimalDraft(
 class AnimalRepository @Inject constructor(
     private val animalDao: AnimalDao,
     private val pendingOpDao: PendingOpDao,
-    private val scheduler: SyncScheduler,
+    private val scheduler: SyncTrigger,
     private val api: com.medvet.android.data.remote.MedVetApi,
 ) {
     fun observe(query: String): Flow<List<AnimalEntity>> = animalDao.observe(query)

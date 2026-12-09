@@ -3,7 +3,7 @@ package com.medvet.android.feature.settings
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.medvet.android.BuildConfig
-import com.medvet.android.core.datastore.ServerUrlStore
+import com.medvet.android.core.datastore.ServerUrlStorage
 import com.medvet.android.core.network.ApiFailure
 import com.medvet.android.core.session.AuthGateway
 import com.medvet.android.data.repository.ClinicConfigRepository
@@ -33,7 +33,7 @@ data class SettingsUiState(
 class SettingsViewModel @Inject constructor(
     private val auth: AuthGateway,
     private val clinicRepository: ClinicConfigRepository,
-    private val serverUrlStore: ServerUrlStore,
+    private val serverUrlStore: ServerUrlStorage,
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(SettingsUiState())
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
