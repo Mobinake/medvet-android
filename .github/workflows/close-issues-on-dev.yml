@@ -1,0 +1,52 @@
+name: Cerrar issues al mergear a dev
+
+on:
+  pull_request:
+    types: [closed]
+    branches: [dev]
+
+permissions:
+  issues: write
+  pull-requests: write
+
+jobs:
+  cerrar-issues:
+    if: github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    steps:
+      - name: Cerrar issues referenciados en el cuerpo del PR
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const pr = context.payload.pull_request;
+            const cuerpo = pr.body || "";
+            const patron = /(?:closes|cierra|fixes|resuelve|resolves)\s+((?:#\d+[,\s]*)+)/gi;
+            const numeros = new Set();
+            for (const bloque of cuerpo.matchAll(patron)) {
+              for (const numero of bloque[1].matchAll(/#(\d+)/g)) {
+                numeros.add(Number(numero[1]));
+              }
+            }
+            for (const issueNumber of numeros) {
+              const { data: issue } = await github.rest.issues.get({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: issueNumber,
+              });
+              if (issue.pull_request || issue.state === "closed") {
+                continue;
+              }
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: issueNumber,
+                body: `Cerrado por #${pr.number} al integrarse en \`dev\`.`,
+              });
+              await github.rest.issues.update({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: issueNumber,
+                state: "closed",
+                state_reason: "completed",
+              });
+            }
