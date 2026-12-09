@@ -34,6 +34,11 @@ import com.medvet.android.domain.model.Permissions
 import com.medvet.android.domain.model.UserAccount
 import com.medvet.android.domain.navigation.NavSection
 import com.medvet.android.domain.navigation.visibleSections
+import com.medvet.android.feature.animals.AnimalFormScreen
+import com.medvet.android.feature.animals.AnimalsScreen
+import com.medvet.android.feature.clients.ClientDetailScreen
+import com.medvet.android.feature.clients.ClientFormScreen
+import com.medvet.android.feature.clients.ClientsScreen
 import com.medvet.android.feature.home.HomeScreen
 import com.medvet.android.feature.profile.ProfileScreen
 import com.medvet.android.feature.settings.SettingsScreen
@@ -99,6 +104,37 @@ fun MainShell(
                 modifier = Modifier.padding(innerPadding),
             ) {
                 composable<HomeRoute> { HomeScreen() }
+                composable<ClientsRoute> {
+                    ClientsScreen(
+                        onOpen = { localId -> navController.navigate(ClientDetailRoute(localId)) },
+                        onNew = { navController.navigate(ClientFormRoute()) },
+                    )
+                }
+                composable<ClientDetailRoute> {
+                    ClientDetailScreen(
+                        onEdit = { localId -> navController.navigate(ClientFormRoute(localId)) },
+                        onNewAnimal = { localId ->
+                            navController.navigate(AnimalFormRoute(ownerLocalId = localId))
+                        },
+                    )
+                }
+                composable<ClientFormRoute> {
+                    ClientFormScreen(onDone = { navController.popBackStack() })
+                }
+                composable<AnimalsRoute> {
+                    AnimalsScreen(
+                        onOpen = { localId ->
+                            navController.navigate(AnimalFormRoute(localId = localId))
+                        },
+                        onNew = { navController.navigate(AnimalFormRoute()) },
+                    )
+                }
+                composable<AnimalFormRoute> {
+                    AnimalFormScreen(
+                        canDelete = user.hasPermission(Permissions.ANIMAL_DELETE),
+                        onClose = { navController.popBackStack() },
+                    )
+                }
                 composable<UsersRoute> {
                     if (user.hasPermission(Permissions.USER_VIEW)) {
                         UsersScreen(user = user)
@@ -132,6 +168,8 @@ private fun ForbiddenScreen() {
 
 private fun NavSection.route(): Any = when (this) {
     NavSection.HOME -> HomeRoute
+    NavSection.CLIENTS -> ClientsRoute
+    NavSection.ANIMALS -> AnimalsRoute
     NavSection.USERS -> UsersRoute
     NavSection.SETTINGS -> SettingsRoute
     NavSection.PROFILE -> ProfileRoute

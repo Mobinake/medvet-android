@@ -17,6 +17,8 @@
     <string name="error_required">Preencha este campo.</string>
 
     <string name="nav_home">Início</string>
+    <string name="nav_clients">Clientes</string>
+    <string name="nav_animals">Animais</string>
     <string name="nav_users">Usuários</string>
     <string name="nav_settings">Configurações</string>
     <string name="nav_profile">Perfil</string>
@@ -66,4 +68,36 @@
     <string name="role_administracion">Administração</string>
     <string name="role_veterinario">Veterinário</string>
     <string name="role_recepcion">Recepção</string>
+
+    <string name="client_new">Novo cliente</string>
+    <string name="client_edit">Editar cliente</string>
+    <string name="animal_new">Novo animal</string>
+    <string name="animal_edit">Editar animal</string>
+    <string name="field_cedula">Cédula</string>
+    <string name="field_city">Cidade</string>
+    <string name="field_phone">Telefone</string>
+    <string name="field_note">Nota</string>
+    <string name="field_birthdate">Nascimento (AAAA-MM-DD)</string>
+    <string name="field_microchip">Microchip</string>
+    <string name="field_specie">Espécie</string>
+    <string name="field_breed">Raça</string>
+    <string name="field_color">Cor</string>
+    <string name="field_owner">Proprietário</string>
+    <string name="field_sex">Sexo</string>
+    <string name="field_fur">Pelo</string>
+    <string name="sex_male">Macho</string>
+    <string name="sex_female">Fêmea</string>
+    <string name="fur_short">Curto</string>
+    <string name="fur_long">Longo</string>
+    <string name="contacts">Contatos</string>
+    <string name="contact_add">Adicionar contato</string>
+    <string name="delete">Excluir</string>
+    <string name="age">Idade</string>
+    <string name="sync_pending">Pendente de sincronizar</string>
+    <string name="sync_conflict">Conflito de sincronização</string>
+    <string name="animal_delete_confirm">Excluir o animal?</string>
+    <string name="dependencies">Dependências: %1$d</string>
+    <string name="search">Buscar</string>
+    <string name="empty_list">Nenhum dado para mostrar.</string>
+    <string name="duplicate_name_warning">Já existe outro cliente com esse nome.</string>
 </resources>
