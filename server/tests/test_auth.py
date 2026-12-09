@@ -31,7 +31,7 @@ def test_login_refresh_and_protected_endpoints(
     # Endpoints de dominio autenticados: el veterinario no administra clientes
     assert client.get("/api/v1/clients", headers=headers).status_code == 403
     assert client.get("/api/v1/animals", headers=headers).json()["items"] == []
-    assert client.get("/api/v1/appointments", headers=headers).json() == []
+    assert client.get("/api/v1/appointments", headers=headers).json()["items"] == []
 
     # Refresh token válido
     refreshed = client.post(

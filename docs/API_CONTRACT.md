@@ -76,7 +76,13 @@ Estos endpoints **existen hoy y están probados** en `server/`:
 | `POST` | `/api/v1/animals` | Permiso `animal.add_animal` | Alta con FKs de catálogo (`422` si raza/color no pertenecen a la especie) e `Idempotency-Key`. |
 | `GET`/`PATCH`/`DELETE` | `/api/v1/animals/{id}` | `animal.view_animal` / `animal.change_animal` / `animal.delete_animal` | Detalle, edición y borrado; el rol `veterinario` recibe `403` al borrar. |
 | `GET` | `/api/v1/animals/{id}/delete-check` | Permiso `animal.view_animal` | Conteo de dependencias (`citas`, `total`). |
-| `GET` | `/api/v1/appointments` | Bearer | Listado inicial de citas (`status`, `limit`, `offset`) desde PostgreSQL. |
+| `GET` | `/api/v1/appointments` | Permiso `appointment.view_appointment` | Listado con `date`, `view=day\|week`, `status`, `professional_id`, `updated_since`, paginado. |
+| `POST` | `/api/v1/appointments` | Permiso `appointment.add_appointment` | Alta; solapamiento con cita bloqueante (`pending`, `confirmed`, `in_consultation`, `attended`) devuelve `409` con `code: CONFLICT_APPOINTMENT_OVERLAP`. |
+| `GET`/`PATCH` | `/api/v1/appointments/{id}` | `appointment.view_appointment` / `appointment.change_appointment` | Detalle y edición; una cita `attended` no se puede modificar (`409 APPOINTMENT_ATTENDED_LOCKED`). |
+| `POST` | `/api/v1/appointments/{id}/transition` | Permiso `appointment.change_appointment` | Cambios de estado: `cancelled`/`no_show` no se reactivan (`APPOINTMENT_CLOSED`), `attended` exige consulta enlazada (`APPOINTMENT_REQUIRES_CONSULTATION`). |
+| `DELETE` | `/api/v1/appointments/{id}` | Permiso `appointment.delete_appointment` | `204` si no tiene consulta; con consulta devuelve `200` y la marca `cancelled`. |
+| `GET` | `/api/v1/appointments/pulse?date=` | Permiso `appointment.view_appointment` | Conteo por estado del día y próximas 8 citas bloqueantes no atendidas. |
+| `GET` | `/api/v1/dashboard/summary?date=` | Permiso `appointment.view_appointment` | KPIs del día (conteos, total, bloqueantes, cerradas); `veterinario` solo ve sus citas. |
 
 ### Matriz RBAC
 
@@ -119,12 +125,6 @@ Un editor con rol `administracion` recibe `403` al intentar modificar cuentas co
 ## 3. Endpoints planificados (Fases 1 a 4)
 
 Se implementarán de forma incremental con sus tests y migraciones Alembic correspondientes:
-
-### Fase 2 — Agenda y Pulso del día
-- `GET /api/v1/appointments/pulse?date=YYYY-MM-DD` (conteos por estado y próximos turnos del día)
-- `POST /api/v1/appointments`, `PATCH /api/v1/appointments/{id}`, `POST /api/v1/appointments/{id}/transition`
-  - Transiciones explícitas de los 6 estados (`pending`, `confirmed`, `in_consultation`, `attended`, `cancelled`, `no_show`).
-  - Lock transaccional anti-solapamiento sobre `BLOCKING_STATUSES` devolviendo `409` ante cruce de horario.
 
 ### Fase 3 — Servicios, Historia Clínica y Sync Offline
 - `GET /api/v1/catalogs/consultation-types`, `/vaccine-types`, `/exam-names`
