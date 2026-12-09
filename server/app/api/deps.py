@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from typing import Annotated
 
 from fastapi import Depends, HTTPException, status
@@ -6,6 +7,7 @@ from jwt import InvalidTokenError
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
+from app.core.permissions import has_permission
 from app.core.security import decode_token
 from app.models.user import User
 
@@ -38,3 +40,15 @@ def get_current_user(
             detail="Usuario inactivo o inexistente.",
         )
     return user
+
+
+def require_permission(codename: str) -> Callable[[User], User]:
+    def _checker(current_user: Annotated[User, Depends(get_current_user)]) -> User:
+        if not has_permission(current_user.role, codename):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Permiso insuficiente: {codename}.",
+            )
+        return current_user
+
+    return _checker
