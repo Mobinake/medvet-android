@@ -9,6 +9,21 @@ data object HomeRoute
 data object UsersRoute
 
 @Serializable
+data object ClientsRoute
+
+@Serializable
+data class ClientDetailRoute(val localId: String)
+
+@Serializable
+data class ClientFormRoute(val localId: String? = null)
+
+@Serializable
+data object AnimalsRoute
+
+@Serializable
+data class AnimalFormRoute(val localId: String? = null, val ownerLocalId: String? = null)
+
+@Serializable
 data object SettingsRoute
 
 @Serializable

@@ -34,4 +34,12 @@ object Permissions {
     const val USER_ADD = "custom_user.add_user"
     const val USER_CHANGE = "custom_user.change_user"
     const val CONFIG_CLINIC_CHANGE = "configuration.change_page"
+    const val CLIENT_VIEW = "client.view_client"
+    const val CLIENT_ADD = "client.add_client"
+    const val CLIENT_CHANGE = "client.change_client"
+    const val CLIENT_DELETE = "client.delete_client"
+    const val ANIMAL_VIEW = "animal.view_animal"
+    const val ANIMAL_ADD = "animal.add_animal"
+    const val ANIMAL_CHANGE = "animal.change_animal"
+    const val ANIMAL_DELETE = "animal.delete_animal"
 }

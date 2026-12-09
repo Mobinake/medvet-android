@@ -1,0 +1,418 @@
+package com.medvet.android.core.sync
+
+import com.medvet.android.data.local.AnimalDao
+import com.medvet.android.data.local.AnimalEntity
+import com.medvet.android.data.local.BreedEntity
+import com.medvet.android.data.local.CatalogDao
+import com.medvet.android.data.local.ClientContactEntity
+import com.medvet.android.data.local.ClientDao
+import com.medvet.android.data.local.ClientEntity
+import com.medvet.android.data.local.ClientWithContacts
+import com.medvet.android.data.local.ColorEntity
+import com.medvet.android.data.local.PendingOpDao
+import com.medvet.android.data.local.PendingSyncOpEntity
+import com.medvet.android.data.local.SpecieEntity
+import com.medvet.android.data.local.SyncStatus
+import com.medvet.android.data.remote.MedVetApi
+import com.medvet.android.data.remote.dto.AdminPasswordDto
+import com.medvet.android.data.remote.dto.AnimalDeleteCheckDto
+import com.medvet.android.data.remote.dto.AnimalDto
+import com.medvet.android.data.remote.dto.AnimalPageDto
+import com.medvet.android.data.remote.dto.AnimalWriteDto
+import com.medvet.android.data.remote.dto.BreedDto
+import com.medvet.android.data.remote.dto.ChangePasswordRequestDto
+import com.medvet.android.data.remote.dto.ClinicConfigDto
+import com.medvet.android.data.remote.dto.ClinicConfigUpdateDto
+import com.medvet.android.data.remote.dto.ClientDeleteCheckDto
+import com.medvet.android.data.remote.dto.ClientDto
+import com.medvet.android.data.remote.dto.ClientPageDto
+import com.medvet.android.data.remote.dto.ClientWriteDto
+import com.medvet.android.data.remote.dto.ColorDto
+import com.medvet.android.data.remote.dto.LoginRequestDto
+import com.medvet.android.data.remote.dto.MeDto
+import com.medvet.android.data.remote.dto.RefreshRequestDto
+import com.medvet.android.data.remote.dto.SpecieDto
+import com.medvet.android.data.remote.dto.TokenResponseDto
+import com.medvet.android.data.remote.dto.UserCreateDto
+import com.medvet.android.data.remote.dto.UserDto
+import com.medvet.android.data.remote.dto.UserPageDto
+import com.medvet.android.data.remote.dto.UserUpdateDto
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.runBlocking
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import retrofit2.HttpException
+
+class SyncEngineTest {
+    private val clients = FakeClientDao()
+    private val animals = FakeAnimalDao()
+    private val pending = FakePendingOpDao()
+    private val api = FakeApi()
+
+    private fun engine(): SyncEngine = SyncEngine(
+        api = api,
+        catalogDao = FakeCatalogDao(),
+        clientDao = clients,
+        animalDao = animals,
+        pendingOpDao = pending,
+        stateStore = MemorySyncState(),
+    )
+
+    @Test
+    fun `push de cliente usa la idempotency key y marca synced`() = runBlocking {
+        val op = pendingOp(operation = SyncEngine.OP_CREATE, entityLocalId = "local-1")
+        clients.rows["local-1"] = clientRow("local-1")
+        pending.rows += op
+        api.createdClientId = 77
+
+        engine().push()
+
+        assertEquals(listOf("key-local-1"), api.clientKeys)
+        assertEquals(77, clients.rows["local-1"]?.serverId)
+        assertEquals(SyncStatus.SYNCED, clients.rows["local-1"]?.syncStatus)
+        assertTrue(pending.rows.isEmpty())
+    }
+
+    @Test
+    fun `409 deja el cliente en FAILED_CONFLICT y conserva la operacion`() = runBlocking {
+        clients.rows["local-1"] = clientRow("local-1")
+        pending.rows += pendingOp(operation = SyncEngine.OP_CREATE, entityLocalId = "local-1")
+        api.clientErrorCode = 409
+
+        engine().push()
+
+        assertEquals(SyncStatus.FAILED_CONFLICT, clients.rows["local-1"]?.syncStatus)
+        assertEquals(1, pending.rows.size)
+        assertNotNull(pending.rows.first().lastError)
+    }
+
+    @Test
+    fun `animal espera al propietario sin id de servidor`() = runBlocking {
+        clients.rows["owner-1"] = clientRow("owner-1")
+        animals.rows["animal-1"] = animalRow("animal-1", "owner-1")
+        pending.rows += pendingOp(operation = SyncEngine.OP_CREATE, entityLocalId = "animal-1", type = SyncEngine.ENTITY_ANIMAL)
+
+        engine().push()
+
+        assertTrue(api.animalWrites.isEmpty())
+        assertEquals(1, pending.rows.size)
+        assertEquals(1, pending.rows.first().attempts)
+    }
+
+    @Test
+    fun `pull no pisa registros pendientes`() = runBlocking {
+        clients.rows["server-1"] = clientRow("server-1").copy(
+            serverId = 1,
+            syncStatus = SyncStatus.PENDING_UPDATE,
+        )
+        api.clientList = listOf(clientDto(1, "Nombre del servidor"))
+
+        engine().pull()
+
+        assertEquals("Cliente local", clients.rows["server-1"]?.name)
+    }
+
+    private fun clientRow(localId: String) = ClientEntity(
+        localId = localId,
+        name = "Cliente local",
+        syncStatus = SyncStatus.PENDING_CREATE,
+    )
+
+    private fun animalRow(localId: String, owner: String) = AnimalEntity(
+        localId = localId,
+        ownerLocalId = owner,
+        specieId = 1,
+        breedId = 1,
+        name = "Firulais",
+        syncStatus = SyncStatus.PENDING_CREATE,
+    )
+
+    private fun pendingOp(
+        operation: String,
+        entityLocalId: String,
+        type: String = SyncEngine.ENTITY_CLIENT,
+    ) = PendingSyncOpEntity(
+        id = "op-$entityLocalId",
+        entityType = type,
+        entityLocalId = entityLocalId,
+        operation = operation,
+        idempotencyKey = "key-$entityLocalId",
+        createdAt = 1L,
+    )
+
+    private fun clientDto(id: Int, name: String) = ClientDto(id = id, name = name)
+}
+
+private class MemorySyncState : SyncStateStore {
+    private var clients: String? = null
+    private var animals: String? = null
+
+    override suspend fun lastClientsSync(): String? = clients
+
+    override suspend fun setLastClientsSync(value: String) {
+        clients = value
+    }
+
+    override suspend fun lastAnimalsSync(): String? = animals
+
+    override suspend fun setLastAnimalsSync(value: String) {
+        animals = value
+    }
+}
+
+private class FakePendingOpDao : PendingOpDao {
+    val rows = mutableListOf<PendingSyncOpEntity>()
+
+    override suspend fun insert(op: PendingSyncOpEntity) {
+        rows.add(op)
+    }
+
+    override suspend fun all(): List<PendingSyncOpEntity> = rows.toList()
+
+    override suspend fun forEntity(localId: String): List<PendingSyncOpEntity> =
+        rows.filter { it.entityLocalId == localId }
+
+    override suspend fun delete(id: String) {
+        rows.removeAll { it.id == id }
+    }
+
+    override suspend fun deleteForEntity(localId: String) {
+        rows.removeAll { it.entityLocalId == localId }
+    }
+
+    override suspend fun markAttempt(id: String, error: String?) {
+        val index = rows.indexOfFirst { it.id == id }
+        if (index >= 0) rows[index] = rows[index].copy(attempts = rows[index].attempts + 1, lastError = error)
+    }
+
+    override fun observePendingCount(): Flow<Int> = flowOf(rows.size)
+}
+
+private class FakeClientDao : ClientDao {
+    val rows = mutableMapOf<String, ClientEntity>()
+    val contacts = mutableMapOf<String, List<ClientContactEntity>>()
+
+    override suspend fun get(localId: String): ClientWithContacts? = rows[localId]?.let {
+        ClientWithContacts(it, contacts[localId].orEmpty())
+    }
+
+    override suspend fun findByServerId(serverId: Int): ClientEntity? =
+        rows.values.firstOrNull { it.serverId == serverId }
+
+    override suspend fun upsert(client: ClientEntity) {
+        rows[client.localId] = client
+    }
+
+    override suspend fun clearContacts(localId: String) {
+        contacts[localId] = emptyList()
+    }
+
+    override suspend fun upsertContacts(list: List<ClientContactEntity>) {
+        list.groupBy { it.clientLocalId }.forEach { (clientId, items) ->
+            contacts[clientId] = contacts[clientId].orEmpty() + items
+        }
+    }
+
+    override suspend fun markSynced(localId: String, serverId: Int) {
+        rows[localId] = rows.getValue(localId).copy(serverId = serverId, syncStatus = SyncStatus.SYNCED)
+    }
+
+    override suspend fun markStatus(localId: String, status: SyncStatus) {
+        rows[localId] = rows.getValue(localId).copy(syncStatus = status)
+    }
+
+    override suspend fun delete(localId: String) {
+        rows.remove(localId)
+    }
+
+    override suspend fun animalCount(localId: String): Int = 0
+
+    override suspend fun countSameName(name: String, localId: String): Int = 0
+
+    override fun observe(query: String): Flow<List<ClientWithContacts>> = flowOf(emptyList())
+
+    override fun observeOne(localId: String): Flow<ClientWithContacts?> = flowOf(null)
+
+    override fun observeAllClients(): Flow<List<ClientEntity>> = flowOf(emptyList())
+}
+
+private class FakeAnimalDao : AnimalDao {
+    val rows = mutableMapOf<String, AnimalEntity>()
+
+    override suspend fun get(localId: String): AnimalEntity? = rows[localId]
+
+    override suspend fun findByServerId(serverId: Int): AnimalEntity? =
+        rows.values.firstOrNull { it.serverId == serverId }
+
+    override suspend fun upsert(animal: AnimalEntity) {
+        rows[animal.localId] = animal
+    }
+
+    override suspend fun markSynced(localId: String, serverId: Int) {
+        rows[localId] = rows.getValue(localId).copy(serverId = serverId, syncStatus = SyncStatus.SYNCED)
+    }
+
+    override suspend fun markStatus(localId: String, status: SyncStatus) {
+        rows[localId] = rows.getValue(localId).copy(syncStatus = status)
+    }
+
+    override suspend fun delete(localId: String) {
+        rows.remove(localId)
+    }
+
+    override suspend fun reassignOwner(localId: String, ownerLocalId: String) {
+        rows[localId] = rows.getValue(localId).copy(ownerLocalId = ownerLocalId)
+    }
+
+    override fun observe(query: String): Flow<List<AnimalEntity>> = flowOf(emptyList())
+
+    override fun observeByOwner(ownerLocalId: String): Flow<List<AnimalEntity>> = flowOf(emptyList())
+
+    override fun observeOne(localId: String): Flow<AnimalEntity?> = flowOf(null)
+}
+
+private class FakeCatalogDao : CatalogDao {
+    override suspend fun upsertSpecies(items: List<SpecieEntity>) = Unit
+
+    override suspend fun upsertBreeds(items: List<BreedEntity>) = Unit
+
+    override suspend fun upsertColors(items: List<ColorEntity>) = Unit
+
+    override suspend fun specieName(id: Int): String? = null
+
+    override suspend fun breedName(id: Int): String? = null
+
+    override suspend fun colorName(id: Int): String? = null
+
+    override fun observeSpecies(): Flow<List<SpecieEntity>> = flowOf(emptyList())
+
+    override fun observeBreeds(specieId: Int): Flow<List<BreedEntity>> = flowOf(emptyList())
+
+    override fun observeColors(specieId: Int): Flow<List<ColorEntity>> = flowOf(emptyList())
+}
+
+private class FakeApi : MedVetApi {
+    var createdClientId = 1
+    var clientErrorCode: Int? = null
+    val clientKeys = mutableListOf<String>()
+    var clientList: List<ClientDto> = emptyList()
+    val animalWrites = mutableListOf<AnimalWriteDto>()
+
+    override suspend fun createClient(
+        idempotencyKey: String,
+        body: ClientWriteDto,
+    ): ClientDto {
+        clientKeys += idempotencyKey
+        clientErrorCode?.let { throw httpError(it) }
+        return ClientDto(id = createdClientId, name = body.name)
+    }
+
+    override suspend fun clients(
+        query: String?,
+        updatedSince: String?,
+        limit: Int,
+        offset: Int,
+    ): ClientPageDto = ClientPageDto(clientList, clientList.size, limit, offset)
+
+    override suspend fun createAnimal(
+        idempotencyKey: String,
+        body: AnimalWriteDto,
+    ): AnimalDto {
+        animalWrites += body
+        return AnimalDto(
+            id = 5,
+            ownerId = body.ownerId,
+            specieId = body.specieId,
+            breedId = body.breedId,
+            name = body.name,
+        )
+    }
+
+    override suspend fun animals(
+        query: String?,
+        ownerId: Int?,
+        updatedSince: String?,
+        limit: Int,
+        offset: Int,
+    ): AnimalPageDto = AnimalPageDto(emptyList(), 0, limit, offset)
+
+    override suspend fun species(): List<SpecieDto> = emptyList()
+
+    override suspend fun breeds(specieId: Int?): List<BreedDto> = emptyList()
+
+    override suspend fun colors(specieId: Int?): List<ColorDto> = emptyList()
+
+    private fun httpError(code: Int): HttpException {
+        val request = Request.Builder().url("https://medvet.local/api/v1/clients").build()
+        val raw = Response.Builder()
+            .request(request)
+            .protocol(Protocol.HTTP_1_1)
+            .code(code)
+            .message("error")
+            .build()
+        return HttpException(
+            retrofit2.Response.error<Any>("{}".toResponseBody("application/json".toMediaType()), raw),
+        )
+    }
+
+    override suspend fun updateClient(
+        id: Int,
+        idempotencyKey: String,
+        body: ClientWriteDto,
+    ): ClientDto = TODO("no usado")
+
+    override suspend fun deleteClient(id: Int) = TODO("no usado")
+
+    override suspend fun clientDeleteCheck(id: Int): ClientDeleteCheckDto = TODO("no usado")
+
+    override suspend fun updateAnimal(
+        id: Int,
+        idempotencyKey: String,
+        body: AnimalWriteDto,
+    ): AnimalDto = TODO("no usado")
+
+    override suspend fun deleteAnimal(id: Int) = TODO("no usado")
+
+    override suspend fun animalDeleteCheck(id: Int): AnimalDeleteCheckDto = TODO("no usado")
+
+    override suspend fun login(body: LoginRequestDto): TokenResponseDto = TODO("no usado")
+
+    override suspend fun refresh(body: RefreshRequestDto): TokenResponseDto = TODO("no usado")
+
+    override suspend fun logout(body: RefreshRequestDto) = TODO("no usado")
+
+    override suspend fun changePassword(body: ChangePasswordRequestDto) = TODO("no usado")
+
+    override suspend fun me(): MeDto = TODO("no usado")
+
+    override suspend fun users(
+        query: String?,
+        includeInactive: Int?,
+        limit: Int,
+        offset: Int,
+    ): UserPageDto = TODO("no usado")
+
+    override suspend fun createUser(body: UserCreateDto): UserDto = TODO("no usado")
+
+    override suspend fun updateUser(id: Int, body: UserUpdateDto): UserDto = TODO("no usado")
+
+    override suspend fun deactivateUser(id: Int) = TODO("no usado")
+
+    override suspend fun activateUser(id: Int): UserDto = TODO("no usado")
+
+    override suspend fun resetUserPassword(id: Int, body: AdminPasswordDto) = TODO("no usado")
+
+    override suspend fun clinicConfig(): ClinicConfigDto = TODO("no usado")
+
+    override suspend fun updateClinicConfig(body: ClinicConfigUpdateDto): ClinicConfigDto =
+        TODO("no usado")
+}

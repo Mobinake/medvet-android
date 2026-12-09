@@ -1,6 +1,15 @@
 package com.medvet.android.data.remote
 
 import com.medvet.android.data.remote.dto.AdminPasswordDto
+import com.medvet.android.data.remote.dto.AnimalDeleteCheckDto
+import com.medvet.android.data.remote.dto.AnimalPageDto
+import com.medvet.android.data.remote.dto.AnimalWriteDto
+import com.medvet.android.data.remote.dto.BreedDto
+import com.medvet.android.data.remote.dto.ClientDeleteCheckDto
+import com.medvet.android.data.remote.dto.ClientPageDto
+import com.medvet.android.data.remote.dto.ClientWriteDto
+import com.medvet.android.data.remote.dto.ColorDto
+import com.medvet.android.data.remote.dto.SpecieDto
 import com.medvet.android.data.remote.dto.ChangePasswordRequestDto
 import com.medvet.android.data.remote.dto.ClinicConfigDto
 import com.medvet.android.data.remote.dto.ClinicConfigUpdateDto
@@ -15,6 +24,7 @@ import com.medvet.android.data.remote.dto.UserUpdateDto
 import retrofit2.http.Body
 import retrofit2.http.DELETE
 import retrofit2.http.GET
+import retrofit2.http.Header
 import retrofit2.http.PATCH
 import retrofit2.http.POST
 import retrofit2.http.Path
@@ -64,4 +74,68 @@ interface MedVetApi {
 
     @PATCH("api/v1/config/clinic")
     suspend fun updateClinicConfig(@Body body: ClinicConfigUpdateDto): ClinicConfigDto
+
+    @GET("api/v1/catalogs/species")
+    suspend fun species(): List<SpecieDto>
+
+    @GET("api/v1/catalogs/breeds")
+    suspend fun breeds(@Query("specie_id") specieId: Int? = null): List<BreedDto>
+
+    @GET("api/v1/catalogs/colors")
+    suspend fun colors(@Query("specie_id") specieId: Int? = null): List<ColorDto>
+
+    @GET("api/v1/clients")
+    suspend fun clients(
+        @Query("q") query: String? = null,
+        @Query("updated_since") updatedSince: String? = null,
+        @Query("limit") limit: Int = 200,
+        @Query("offset") offset: Int = 0,
+    ): ClientPageDto
+
+    @POST("api/v1/clients")
+    suspend fun createClient(
+        @Header("Idempotency-Key") idempotencyKey: String,
+        @Body body: ClientWriteDto,
+    ): com.medvet.android.data.remote.dto.ClientDto
+
+    @PATCH("api/v1/clients/{id}")
+    suspend fun updateClient(
+        @Path("id") id: Int,
+        @Header("Idempotency-Key") idempotencyKey: String,
+        @Body body: ClientWriteDto,
+    ): com.medvet.android.data.remote.dto.ClientDto
+
+    @DELETE("api/v1/clients/{id}")
+    suspend fun deleteClient(@Path("id") id: Int)
+
+    @GET("api/v1/clients/{id}/delete-check")
+    suspend fun clientDeleteCheck(@Path("id") id: Int): ClientDeleteCheckDto
+
+    @GET("api/v1/animals")
+    suspend fun animals(
+        @Query("q") query: String? = null,
+        @Query("owner_id") ownerId: Int? = null,
+        @Query("updated_since") updatedSince: String? = null,
+        @Query("limit") limit: Int = 200,
+        @Query("offset") offset: Int = 0,
+    ): AnimalPageDto
+
+    @POST("api/v1/animals")
+    suspend fun createAnimal(
+        @Header("Idempotency-Key") idempotencyKey: String,
+        @Body body: AnimalWriteDto,
+    ): com.medvet.android.data.remote.dto.AnimalDto
+
+    @PATCH("api/v1/animals/{id}")
+    suspend fun updateAnimal(
+        @Path("id") id: Int,
+        @Header("Idempotency-Key") idempotencyKey: String,
+        @Body body: AnimalWriteDto,
+    ): com.medvet.android.data.remote.dto.AnimalDto
+
+    @DELETE("api/v1/animals/{id}")
+    suspend fun deleteAnimal(@Path("id") id: Int)
+
+    @GET("api/v1/animals/{id}/delete-check")
+    suspend fun animalDeleteCheck(@Path("id") id: Int): AnimalDeleteCheckDto
 }

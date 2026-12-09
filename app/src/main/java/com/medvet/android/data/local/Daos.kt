@@ -1,0 +1,164 @@
+package com.medvet.android.data.local
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Transaction
+import androidx.room.TypeConverter
+import kotlinx.coroutines.flow.Flow
+
+class Converters {
+    @TypeConverter
+    fun fromSyncStatus(status: SyncStatus): String = status.name
+
+    @TypeConverter
+    fun toSyncStatus(value: String): SyncStatus = SyncStatus.valueOf(value)
+}
+
+@Dao
+interface CatalogDao {
+    @Query("SELECT * FROM species ORDER BY name")
+    fun observeSpecies(): Flow<List<SpecieEntity>>
+
+    @Query("SELECT * FROM breeds WHERE specieId = :specieId ORDER BY name")
+    fun observeBreeds(specieId: Int): Flow<List<BreedEntity>>
+
+    @Query("SELECT * FROM colors WHERE specieId = :specieId ORDER BY name")
+    fun observeColors(specieId: Int): Flow<List<ColorEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSpecies(items: List<SpecieEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertBreeds(items: List<BreedEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertColors(items: List<ColorEntity>)
+
+    @Query("SELECT name FROM species WHERE id = :id")
+    suspend fun specieName(id: Int): String?
+
+    @Query("SELECT name FROM breeds WHERE id = :id")
+    suspend fun breedName(id: Int): String?
+
+    @Query("SELECT name FROM colors WHERE id = :id")
+    suspend fun colorName(id: Int): String?
+}
+
+@Dao
+interface ClientDao {
+    @Transaction
+    @Query(
+        """
+        SELECT * FROM clients
+        WHERE (:query = '' OR name LIKE '%' || :query || '%' OR cedula LIKE '%' || :query || '%'
+            OR IFNULL(email, '') LIKE '%' || :query || '%' OR phone LIKE '%' || :query || '%')
+        ORDER BY name
+        """,
+    )
+    fun observe(query: String): Flow<List<ClientWithContacts>>
+
+    @Transaction
+    @Query("SELECT * FROM clients WHERE localId = :localId")
+    fun observeOne(localId: String): Flow<ClientWithContacts?>
+
+    @Transaction
+    @Query("SELECT * FROM clients WHERE localId = :localId")
+    suspend fun get(localId: String): ClientWithContacts?
+
+    @Query("SELECT * FROM clients WHERE serverId = :serverId LIMIT 1")
+    suspend fun findByServerId(serverId: Int): ClientEntity?
+
+    @Query("SELECT * FROM clients ORDER BY name")
+    fun observeAllClients(): Flow<List<ClientEntity>>
+
+    @Query("SELECT COUNT(*) FROM animals WHERE ownerLocalId = :localId")
+    suspend fun animalCount(localId: String): Int
+
+    @Query(
+        "SELECT COUNT(*) FROM clients WHERE localId <> :localId AND LOWER(name) = LOWER(:name)",
+    )
+    suspend fun countSameName(name: String, localId: String): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(client: ClientEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertContacts(contacts: List<ClientContactEntity>)
+
+    @Query("DELETE FROM client_contacts WHERE clientLocalId = :localId")
+    suspend fun clearContacts(localId: String)
+
+    @Query("DELETE FROM clients WHERE localId = :localId")
+    suspend fun delete(localId: String)
+
+    @Query("UPDATE clients SET serverId = :serverId, syncStatus = 'SYNCED' WHERE localId = :localId")
+    suspend fun markSynced(localId: String, serverId: Int)
+
+    @Query("UPDATE clients SET syncStatus = :status WHERE localId = :localId")
+    suspend fun markStatus(localId: String, status: SyncStatus)
+}
+
+@Dao
+interface AnimalDao {
+    @Query(
+        """
+        SELECT * FROM animals
+        WHERE (:query = '' OR name LIKE '%' || :query || '%' OR microchip LIKE '%' || :query || '%')
+        ORDER BY name
+        """,
+    )
+    fun observe(query: String): Flow<List<AnimalEntity>>
+
+    @Query("SELECT * FROM animals WHERE ownerLocalId = :ownerLocalId ORDER BY name")
+    fun observeByOwner(ownerLocalId: String): Flow<List<AnimalEntity>>
+
+    @Query("SELECT * FROM animals WHERE localId = :localId")
+    fun observeOne(localId: String): Flow<AnimalEntity?>
+
+    @Query("SELECT * FROM animals WHERE localId = :localId")
+    suspend fun get(localId: String): AnimalEntity?
+
+    @Query("SELECT * FROM animals WHERE serverId = :serverId LIMIT 1")
+    suspend fun findByServerId(serverId: Int): AnimalEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(animal: AnimalEntity)
+
+    @Query("DELETE FROM animals WHERE localId = :localId")
+    suspend fun delete(localId: String)
+
+    @Query("UPDATE animals SET serverId = :serverId, syncStatus = 'SYNCED' WHERE localId = :localId")
+    suspend fun markSynced(localId: String, serverId: Int)
+
+    @Query("UPDATE animals SET syncStatus = :status WHERE localId = :localId")
+    suspend fun markStatus(localId: String, status: SyncStatus)
+
+    @Query("UPDATE animals SET ownerLocalId = :ownerLocalId WHERE localId = :localId")
+    suspend fun reassignOwner(localId: String, ownerLocalId: String)
+}
+
+@Dao
+interface PendingOpDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(op: PendingSyncOpEntity)
+
+    @Query("SELECT * FROM pending_sync_ops ORDER BY createdAt")
+    suspend fun all(): List<PendingSyncOpEntity>
+
+    @Query("SELECT * FROM pending_sync_ops WHERE entityLocalId = :localId")
+    suspend fun forEntity(localId: String): List<PendingSyncOpEntity>
+
+    @Query("DELETE FROM pending_sync_ops WHERE id = :id")
+    suspend fun delete(id: String)
+
+    @Query("DELETE FROM pending_sync_ops WHERE entityLocalId = :localId")
+    suspend fun deleteForEntity(localId: String)
+
+    @Query("UPDATE pending_sync_ops SET attempts = attempts + 1, lastError = :error WHERE id = :id")
+    suspend fun markAttempt(id: String, error: String?)
+
+    @Query("SELECT COUNT(*) FROM pending_sync_ops")
+    fun observePendingCount(): Flow<Int>
+}

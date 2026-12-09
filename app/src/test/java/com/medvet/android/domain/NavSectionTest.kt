@@ -24,11 +24,23 @@ class NavSectionTest {
     @Test
     fun `recepcion no ve el modulo de usuarios`() {
         val sections = visibleSections(
-            user(UserRole.RECEPCION, setOf("client.view_client", "payment.view_payment")),
+            user(
+                UserRole.RECEPCION,
+                setOf("client.view_client", "animal.view_animal", "payment.view_payment"),
+            ),
         )
         assertFalse(sections.contains(NavSection.USERS))
         assertTrue(sections.contains(NavSection.HOME))
         assertTrue(sections.contains(NavSection.SETTINGS))
+        assertTrue(sections.contains(NavSection.CLIENTS))
+        assertTrue(sections.contains(NavSection.ANIMALS))
+    }
+
+    @Test
+    fun `veterinario ve animales pero no clientes`() {
+        val sections = visibleSections(user(UserRole.VETERINARIO, setOf("animal.view_animal")))
+        assertTrue(sections.contains(NavSection.ANIMALS))
+        assertFalse(sections.contains(NavSection.CLIENTS))
     }
 
     @Test
