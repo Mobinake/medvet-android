@@ -1,28 +1,243 @@
+from datetime import datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from fastapi.responses import JSONResponse
+from sqlalchemy import func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_permission
+from app.core import idempotency
 from app.core.database import get_db
+from app.core.datetimes import naive_utc
 from app.models.animal import Animal
+from app.models.appointment import Appointment
+from app.models.catalog import Breed, Color, Specie
+from app.models.client import Client
 from app.models.user import User
-from app.schemas.domain import AnimalOut
+from app.schemas.animals import (
+    AnimalIn,
+    AnimalListOut,
+    AnimalOut,
+    AnimalUpdate,
+    DeleteDetailOut,
+)
 
 router = APIRouter(prefix="/animals", tags=["animals"])
 
+ADD = "animal.add_animal"
+CHANGE = "animal.change_animal"
+DELETE = "animal.delete_animal"
 
-@router.get("", response_model=list[AnimalOut])
+
+def _get_animal(db: Session, animal_id: int) -> Animal:
+    animal = db.get(Animal, animal_id)
+    if animal is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Animal inexistente.",
+        )
+    return animal
+
+
+def _invalid(detail: str) -> HTTPException:
+    return HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=detail)
+
+
+def _validate_refs(
+    db: Session,
+    *,
+    owner_id: int,
+    specie_id: int,
+    breed_id: int,
+    color_id: int | None,
+) -> None:
+    if db.get(Client, owner_id) is None:
+        raise _invalid("El cliente indicado no existe.")
+    if db.get(Specie, specie_id) is None:
+        raise _invalid("La especie indicada no existe.")
+    breed = db.get(Breed, breed_id)
+    if breed is None:
+        raise _invalid("La raza indicada no existe.")
+    if breed.specie_id != specie_id:
+        raise _invalid("La raza no pertenece a la especie indicada.")
+    if color_id is not None:
+        color = db.get(Color, color_id)
+        if color is None:
+            raise _invalid("El color indicado no existe.")
+        if color.specie_id != specie_id:
+            raise _invalid("El color no pertenece a la especie indicada.")
+
+
+@router.get("", response_model=AnimalListOut)
 def list_animals(
     db: Annotated[Session, Depends(get_db)],
     _: Annotated[User, Depends(get_current_user)],
+    q: str | None = None,
     owner_id: int | None = Query(default=None, ge=1),
+    updated_since: datetime | None = None,
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
-) -> list[AnimalOut]:
+) -> AnimalListOut:
     stmt = select(Animal)
     if owner_id is not None:
         stmt = stmt.where(Animal.owner_id == owner_id)
-    rows = db.scalars(stmt.order_by(Animal.id.desc()).offset(offset).limit(limit)).all()
-    return [AnimalOut.model_validate(item) for item in rows]
+    if q and q.strip():
+        term = f"%{q.strip()}%"
+        stmt = stmt.where(or_(Animal.name.ilike(term), Animal.microchip.ilike(term)))
+    if updated_since is not None:
+        stmt = stmt.where(Animal.updated_at > naive_utc(updated_since))
+
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    rows = db.scalars(stmt.order_by(Animal.id.desc()).limit(limit).offset(offset)).all()
+    return AnimalListOut(
+        items=[AnimalOut.model_validate(row) for row in rows],
+        total=total,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.post("", response_model=AnimalOut, status_code=status.HTTP_201_CREATED)
+def create_animal(
+    payload: AnimalIn,
+    request: Request,
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(require_permission(ADD))],
+) -> Response | Animal:
+    key = request.headers.get("Idempotency-Key")
+    if key:
+        cached = idempotency.lookup(db, key, user.id)
+        if cached is not None:
+            return JSONResponse(status_code=cached[0], content=cached[1])
+
+    _validate_refs(
+        db,
+        owner_id=payload.owner_id,
+        specie_id=payload.specie_id,
+        breed_id=payload.breed_id,
+        color_id=payload.color_id,
+    )
+    animal = Animal(**payload.model_dump())
+    db.add(animal)
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Microchip duplicado o datos inválidos.",
+        ) from exc
+    db.refresh(animal)
+
+    body = AnimalOut.model_validate(animal).model_dump(mode="json")
+    if key:
+        idempotency.remember(
+            db,
+            key=key,
+            user_id=user.id,
+            method=request.method,
+            path=request.url.path,
+            status_code=status.HTTP_201_CREATED,
+            body=body,
+        )
+    return JSONResponse(status_code=status.HTTP_201_CREATED, content=body)
+
+
+@router.get("/{animal_id}", response_model=AnimalOut)
+def get_animal(
+    animal_id: int,
+    db: Annotated[Session, Depends(get_db)],
+    _: Annotated[User, Depends(get_current_user)],
+) -> Animal:
+    return _get_animal(db, animal_id)
+
+
+@router.patch("/{animal_id}", response_model=AnimalOut)
+def update_animal(
+    animal_id: int,
+    payload: AnimalUpdate,
+    request: Request,
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(require_permission(CHANGE))],
+) -> Response | Animal:
+    key = request.headers.get("Idempotency-Key")
+    if key:
+        cached = idempotency.lookup(db, key, user.id)
+        if cached is not None:
+            return JSONResponse(status_code=cached[0], content=cached[1])
+
+    animal = _get_animal(db, animal_id)
+    data = payload.model_dump(exclude_unset=True)
+    _validate_refs(
+        db,
+        owner_id=data.get("owner_id", animal.owner_id),
+        specie_id=data.get("specie_id", animal.specie_id),
+        breed_id=data.get("breed_id", animal.breed_id),
+        color_id=data.get("color_id", animal.color_id),
+    )
+    for field, value in data.items():
+        setattr(animal, field, value)
+
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Microchip duplicado o datos inválidos.",
+        ) from exc
+    db.refresh(animal)
+
+    body = AnimalOut.model_validate(animal).model_dump(mode="json")
+    if key:
+        idempotency.remember(
+            db,
+            key=key,
+            user_id=user.id,
+            method=request.method,
+            path=request.url.path,
+            status_code=status.HTTP_200_OK,
+            body=body,
+        )
+    return JSONResponse(status_code=status.HTTP_200_OK, content=body)
+
+
+@router.get("/{animal_id}/delete-check", response_model=DeleteDetailOut)
+def animal_delete_check(
+    animal_id: int,
+    db: Annotated[Session, Depends(get_db)],
+    _: Annotated[User, Depends(get_current_user)],
+) -> DeleteDetailOut:
+    animal = _get_animal(db, animal_id)
+    citas = (
+        db.scalar(
+            select(func.count()).select_from(Appointment).where(Appointment.animal_id == animal.id),
+        )
+        or 0
+    )
+    return DeleteDetailOut(citas=citas, total=citas)
+
+
+@router.delete("/{animal_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_animal(
+    animal_id: int,
+    db: Annotated[Session, Depends(get_db)],
+    _: Annotated[User, Depends(require_permission(DELETE))],
+) -> Response:
+    animal = _get_animal(db, animal_id)
+    citas = (
+        db.scalar(
+            select(func.count()).select_from(Appointment).where(Appointment.animal_id == animal.id),
+        )
+        or 0
+    )
+    if citas:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"El animal tiene {citas} cita(s) asociada(s): no se puede eliminar.",
+        )
+    db.delete(animal)
+    db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

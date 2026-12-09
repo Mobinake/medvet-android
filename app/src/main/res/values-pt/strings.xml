@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MedVet</string>
+
+    <string name="login_title">MedVet</string>
+    <string name="login_subtitle">Acesse com sua conta da clínica</string>
+    <string name="login_username">Usuário</string>
+    <string name="login_password">Senha</string>
+    <string name="login_submit">Entrar</string>
+    <string name="login_in_progress">Entrando…</string>
+
+    <string name="error_credentials">Usuário ou senha incorretos.</string>
+    <string name="error_lockout">Muitas tentativas falhas. Aguarde alguns minutos antes de tentar novamente.</string>
+    <string name="error_forbidden">Seu perfil não tem permissão para esta ação.</string>
+    <string name="error_network">Não foi possível conectar ao servidor.</string>
+    <string name="error_generic">Ocorreu um erro inesperado.</string>
+    <string name="error_required">Preencha este campo.</string>
+
+    <string name="nav_home">Início</string>
+    <string name="nav_clients">Clientes</string>
+    <string name="nav_animals">Animais</string>
+    <string name="nav_users">Usuários</string>
+    <string name="nav_settings">Configurações</string>
+    <string name="nav_profile">Perfil</string>
+
+    <string name="home_title">Pulso do dia</string>
+    <string name="home_placeholder">Os indicadores da agenda chegam no próximo bloco.</string>
+
+    <string name="profile_title">Perfil</string>
+    <string name="profile_role">Perfil</string>
+    <string name="profile_logout">Sair</string>
+
+    <string name="settings_title">Configurações</string>
+    <string name="settings_language">Idioma</string>
+    <string name="settings_server">URL do servidor (só debug)</string>
+    <string name="settings_server_save">Salvar URL</string>
+    <string name="settings_clinic">Configuração clínica</string>
+    <string name="settings_currency">Símbolo da moeda</string>
+    <string name="settings_pagination">Paginação padrão</string>
+    <string name="settings_footer">Rodapé do documento</string>
+    <string name="settings_save">Salvar</string>
+    <string name="settings_password">Trocar senha</string>
+    <string name="settings_current_password">Senha atual</string>
+    <string name="settings_new_password">Nova senha</string>
+    <string name="settings_password_updated">Senha atualizada.</string>
+    <string name="settings_saved">Alterações salvas.</string>
+
+    <string name="users_title">Usuários</string>
+    <string name="users_search">Buscar por usuário, email ou nome</string>
+    <string name="users_include_inactive">Incluir inativos</string>
+    <string name="users_new">Novo usuário</string>
+    <string name="users_edit">Editar</string>
+    <string name="users_deactivate">Desativar</string>
+    <string name="users_activate">Reativar</string>
+    <string name="users_reset_password">Trocar senha</string>
+    <string name="users_empty">Nenhum usuário para mostrar.</string>
+    <string name="users_active">Ativo</string>
+    <string name="users_inactive">Inativo</string>
+
+    <string name="field_full_name">Nome completo</string>
+    <string name="field_email">Email</string>
+    <string name="field_role">Perfil</string>
+    <string name="save">Salvar</string>
+    <string name="cancel">Cancelar</string>
+    <string name="retry">Tentar novamente</string>
+
+    <string name="role_admin">Administrador</string>
+    <string name="role_administracion">Administração</string>
+    <string name="role_veterinario">Veterinário</string>
+    <string name="role_recepcion">Recepção</string>
+
+    <string name="client_new">Novo cliente</string>
+    <string name="client_edit">Editar cliente</string>
+    <string name="animal_new">Novo animal</string>
+    <string name="animal_edit">Editar animal</string>
+    <string name="field_cedula">Cédula</string>
+    <string name="field_city">Cidade</string>
+    <string name="field_phone">Telefone</string>
+    <string name="field_note">Nota</string>
+    <string name="field_birthdate">Nascimento (AAAA-MM-DD)</string>
+    <string name="field_microchip">Microchip</string>
+    <string name="field_specie">Espécie</string>
+    <string name="field_breed">Raça</string>
+    <string name="field_color">Cor</string>
+    <string name="field_owner">Proprietário</string>
+    <string name="field_sex">Sexo</string>
+    <string name="field_fur">Pelo</string>
+    <string name="sex_male">Macho</string>
+    <string name="sex_female">Fêmea</string>
+    <string name="fur_short">Curto</string>
+    <string name="fur_long">Longo</string>
+    <string name="contacts">Contatos</string>
+    <string name="contact_add">Adicionar contato</string>
+    <string name="delete">Excluir</string>
+    <string name="age">Idade</string>
+    <string name="sync_pending">Pendente de sincronizar</string>
+    <string name="sync_conflict">Conflito de sincronização</string>
+    <string name="animal_delete_confirm">Excluir o animal?</string>
+    <string name="dependencies">Dependências: %1$d</string>
+    <string name="search">Buscar</string>
+    <string name="empty_list">Nenhum dado para mostrar.</string>
+    <string name="duplicate_name_warning">Já existe outro cliente com esse nome.</string>
+</resources>

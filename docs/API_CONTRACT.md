@@ -38,7 +38,7 @@ Especificación de la API HTTP JSON expuesta por `server/` (FastAPI + PostgreSQL
 
 ---
 
-## 2. Endpoints implementados en Bosquejo v0.1 (`server/`)
+## 2. Endpoints implementados (`server/`)
 
 Estos endpoints **existen hoy y están probados** en `server/`:
 
@@ -46,12 +46,57 @@ Estos endpoints **existen hoy y están probados** en `server/`:
 | :--- | :--- | :--- | :--- |
 | `GET` | `/health` | Pública | Verifica salud de la app y conexión a PostgreSQL (`SELECT 1`). Devuelve `200` (`status: "ok"`, `database: "ok"`) o `503` (`status: "degraded"`, `database: "error"`). |
 | `GET` | `/api/v1/info` | Pública | Metadatos del servidor: versión, entorno, `timezone`, `currency_symbol` y estado de módulos (`ready`, `skeleton`, `planned`). |
-| `POST` | `/api/v1/auth/login` | Pública | Recibe `{ "username": "...", "password": "..." }` y devuelve `access_token`, `refresh_token`, `token_type: "bearer"`, `expires_in` y `user`. |
-| `POST` | `/api/v1/auth/refresh` | Pública (refresh token) | Recibe `{ "refresh_token": "..." }` y emite un nuevo `access_token` (y `refresh_token`). |
-| `GET` | `/api/v1/auth/me` | Bearer | Devuelve el usuario autenticado actual (`id`, `username`, `email`, `full_name`, `role`, `is_active`). |
-| `GET` | `/api/v1/clients` | Bearer | Listado inicial de clientes (`limit`, `offset`) desde PostgreSQL. |
-| `GET` | `/api/v1/animals` | Bearer | Listado inicial de animales (`owner_id`, `limit`, `offset`) desde PostgreSQL. |
-| `GET` | `/api/v1/appointments` | Bearer | Listado inicial de citas (`status`, `limit`, `offset`) desde PostgreSQL. |
+| `POST` | `/api/v1/auth/login` | Pública | Recibe `{ "username": "...", "password": "..." }` y devuelve `access_token`, `refresh_token`, `token_type: "bearer"`, `expires_in` y `user`. Bloquea con `429` tras 5 fallos en 30 min por `username + IP` (cabecera `Retry-After`). |
+| `POST` | `/api/v1/auth/refresh` | Pública (refresh token) | Recibe `{ "refresh_token": "..." }`, rota el token y emite un nuevo par. Un refresh ya usado o revocado devuelve `401`. |
+| `POST` | `/api/v1/auth/logout` | Bearer | Recibe `{ "refresh_token": "..." }` y revoca ese refresh token (`204`). |
+| `POST` | `/api/v1/auth/change-password` | Bearer | Recibe `{ "current_password": "...", "new_password": "..." }`; revoca todos los refresh tokens del usuario (`204`). |
+| `GET` | `/api/v1/auth/me` | Bearer | Devuelve el usuario autenticado (`id`, `username`, `email`, `full_name`, `role`, `is_active`) más `permissions`: la matriz RBAC del rol. |
+| `GET` | `/api/v1/users` | Permiso `custom_user.view_user` | Listado paginado (`q`, `inactivos=1`, `limit`, `offset`) con `items`, `total`, `limit` y `offset`. |
+| `POST` | `/api/v1/users` | Permiso `custom_user.add_user` | Alta de usuario. Email único case-insensitive, incluyendo cuentas inactivas. |
+| `GET` | `/api/v1/users/{id}` | Permiso `custom_user.view_user` | Detalle de usuario (incluye `inactive_username`). |
+| `PATCH` | `/api/v1/users/{id}` | Permiso `custom_user.change_user` | Edición parcial (`username`, `email`, `full_name`, `role`). |
+| `DELETE` | `/api/v1/users/{id}` | Permiso `custom_user.change_user` | Soft-delete: guarda `inactive_username` y renombra el `username`. Bloquea la auto-desactivación (`409`). |
+| `POST` | `/api/v1/users/{id}/activate` | Permiso `custom_user.change_user` | Reactivación: restaura el `username` original si sigue libre (`409` si no). |
+| `POST` | `/api/v1/users/{id}/password` | Permiso `custom_user.change_user` | Cambio de clave por administrador; revoca las sesiones del usuario. |
+| `GET` | `/api/v1/config/clinic` | Bearer | Configuración clínica global (`currency_symbol`, `pagination`, `document_footer`, `logo_url`). |
+| `PATCH` | `/api/v1/config/clinic` | Permiso `configuration.change_page` | Actualiza la configuración clínica (parcial). |
+| `GET` | `/api/v1/catalogs/species` | Bearer | Especies del catálogo (seed idempotente de base). |
+| `POST` | `/api/v1/catalogs/species` | Permiso `animal.add_specie` | Alta de especie (`409` si el nombre existe). |
+| `PATCH`/`DELETE` | `/api/v1/catalogs/species/{id}` | `animal.change_specie` / `animal.delete_specie` | Edición y borrado (cascada a razas/colores; `409` si hay animales). |
+| `GET` | `/api/v1/catalogs/breeds` | Bearer | Razas, filtrables por `?specie_id=`. |
+| `POST` | `/api/v1/catalogs/breeds` | Permiso `animal.add_breed` | Alta de raza por especie. |
+| `GET` | `/api/v1/catalogs/colors` | Bearer | Colores, filtrables por `?specie_id=`. |
+| `POST` | `/api/v1/catalogs/colors` | Permiso `animal.add_color` | Alta de color por especie. |
+| `GET` | `/api/v1/clients` | Permiso `client.view_client` | Listado paginado con `q` (nombre, cédula, email, teléfono) y `updated_since`. |
+| `POST` | `/api/v1/clients` | Permiso `client.add_client` | Alta con contactos anidados y `Idempotency-Key`; aviso no bloqueante `warnings: ["duplicate_name"]`. |
+| `GET`/`PATCH`/`DELETE` | `/api/v1/clients/{id}` | `client.view_client` / `client.change_client` / `client.delete_client` | Detalle, edición (reemplaza contactos si se envían) y borrado (`409` si tiene animales). |
+| `GET` | `/api/v1/clients/{id}/delete-check` | Permiso `client.view_client` | Conteo de dependencias antes de borrar. |
+| `GET` | `/api/v1/clients/export.csv` | Permiso `client.view_client` | Export CSV `clientes.csv`. |
+| `GET` | `/api/v1/animals` | Permiso `animal.view_animal` | Listado paginado con `q`, `owner_id` y `updated_since`. |
+| `POST` | `/api/v1/animals` | Permiso `animal.add_animal` | Alta con FKs de catálogo (`422` si raza/color no pertenecen a la especie) e `Idempotency-Key`. |
+| `GET`/`PATCH`/`DELETE` | `/api/v1/animals/{id}` | `animal.view_animal` / `animal.change_animal` / `animal.delete_animal` | Detalle, edición y borrado; el rol `veterinario` recibe `403` al borrar. |
+| `GET` | `/api/v1/animals/{id}/delete-check` | Permiso `animal.view_animal` | Conteo de dependencias (`citas`, `total`). |
+| `GET` | `/api/v1/appointments` | Permiso `appointment.view_appointment` | Listado con `date`, `view=day\|week`, `status`, `professional_id`, `updated_since`, paginado. |
+| `POST` | `/api/v1/appointments` | Permiso `appointment.add_appointment` | Alta; solapamiento con cita bloqueante (`pending`, `confirmed`, `in_consultation`, `attended`) devuelve `409` con `code: CONFLICT_APPOINTMENT_OVERLAP`. |
+| `GET`/`PATCH` | `/api/v1/appointments/{id}` | `appointment.view_appointment` / `appointment.change_appointment` | Detalle y edición; una cita `attended` no se puede modificar (`409 APPOINTMENT_ATTENDED_LOCKED`). |
+| `POST` | `/api/v1/appointments/{id}/transition` | Permiso `appointment.change_appointment` | Cambios de estado: `cancelled`/`no_show` no se reactivan (`APPOINTMENT_CLOSED`), `attended` exige consulta enlazada (`APPOINTMENT_REQUIRES_CONSULTATION`). |
+| `DELETE` | `/api/v1/appointments/{id}` | Permiso `appointment.delete_appointment` | `204` si no tiene consulta; con consulta devuelve `200` y la marca `cancelled`. |
+| `GET` | `/api/v1/appointments/pulse?date=` | Permiso `appointment.view_appointment` | Conteo por estado del día y próximas 8 citas bloqueantes no atendidas. |
+| `GET` | `/api/v1/dashboard/summary?date=` | Permiso `appointment.view_appointment` | KPIs del día (conteos, total, bloqueantes, cerradas); `veterinario` solo ve sus citas. |
+
+### Matriz RBAC
+
+Espejo de `medvet/custom_user` (`GRUPOS` + `PERMISOS_EXCLUIDOS`), servida en `GET /api/v1/auth/me` como codenames `<app>.<acción>_<modelo>`:
+
+| Rol | Apps con permiso |
+| :--- | :--- |
+| `admin` | Todas (`admin` es superusuario). |
+| `administracion` | `client`, `animal`, `appointment`, `services`, `payment`, `inventory`, `invoicing`, `custom_user`, `configuration` |
+| `veterinario` | `animal`, `appointment`, `services` — **sin** `animal.delete_animal` |
+| `recepcion` | `client`, `animal`, `appointment`, `services`, `payment` |
+
+Un editor con rol `administracion` recibe `403` al intentar modificar cuentas con rol `admin`.
+
 
 ### Ejemplo `GET /api/v1/info`
 
@@ -80,17 +125,6 @@ Estos endpoints **existen hoy y están probados** en `server/`:
 ## 3. Endpoints planificados (Fases 1 a 4)
 
 Se implementarán de forma incremental con sus tests y migraciones Alembic correspondientes:
-
-### Fase 1 — Catálogos, Clientes y Animales completos
-- `GET /api/v1/catalogs/species`, `/breeds?specie_id=...`, `/colors?specie_id=...`
-- `POST /api/v1/clients`, `GET /api/v1/clients/{id}`, `PATCH /api/v1/clients/{id}` (incluye `ClientContact` y `updated_since`)
-- `POST /api/v1/animals`, `GET /api/v1/animals/{id}`, `PATCH /api/v1/animals/{id}`, `DELETE /api/v1/animals/{id}` (bloqueado para rol `veterinario`)
-
-### Fase 2 — Agenda y Pulso del día
-- `GET /api/v1/appointments/pulse?date=YYYY-MM-DD` (conteos por estado y próximos turnos del día)
-- `POST /api/v1/appointments`, `PATCH /api/v1/appointments/{id}`, `POST /api/v1/appointments/{id}/transition`
-  - Transiciones explícitas de los 6 estados (`pending`, `confirmed`, `in_consultation`, `attended`, `cancelled`, `no_show`).
-  - Lock transaccional anti-solapamiento sobre `BLOCKING_STATUSES` devolviendo `409` ante cruce de horario.
 
 ### Fase 3 — Servicios, Historia Clínica y Sync Offline
 - `GET /api/v1/catalogs/consultation-types`, `/vaccine-types`, `/exam-names`

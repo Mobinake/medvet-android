@@ -1,5 +1,6 @@
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, NamedTuple
+from uuid import uuid4
 
 import jwt
 from argon2 import PasswordHasher
@@ -28,6 +29,7 @@ def _create_token(
     role: str,
     token_type: str,
     expires_delta: timedelta,
+    jti: str | None = None,
 ) -> str:
     settings = get_settings()
     now = datetime.now(UTC)
@@ -38,6 +40,8 @@ def _create_token(
         "iat": int(now.timestamp()),
         "exp": int((now + expires_delta).timestamp()),
     }
+    if jti is not None:
+        payload["jti"] = jti
     return jwt.encode(payload, settings.secret_key, algorithm=settings.jwt_algorithm)
 
 
@@ -51,14 +55,24 @@ def create_access_token(user_id: int, role: str) -> str:
     )
 
 
-def create_refresh_token(user_id: int, role: str) -> str:
+class RefreshTokenData(NamedTuple):
+    token: str
+    jti: str
+    expires_at: datetime
+
+
+def create_refresh_token(user_id: int, role: str) -> RefreshTokenData:
     settings = get_settings()
-    return _create_token(
+    jti = str(uuid4())
+    expires_at = datetime.now(UTC) + timedelta(days=settings.refresh_token_expire_days)
+    token = _create_token(
         subject=str(user_id),
         role=role,
         token_type="refresh",
         expires_delta=timedelta(days=settings.refresh_token_expire_days),
+        jti=jti,
     )
+    return RefreshTokenData(token=token, jti=jti, expires_at=expires_at)
 
 
 def decode_token(token: str, *, expected_type: str) -> dict[str, Any]:

@@ -1,32 +1,338 @@
+from datetime import UTC, datetime, time, timedelta
 from typing import Annotated
+from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, Query
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from sqlalchemy import func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user
+from app.api.deps import require_permission
+from app.core.config import get_settings
 from app.core.database import get_db
-from app.models.appointment import Appointment, AppointmentStatus
+from app.core.datetimes import naive_utc
+from app.core.errors import AppointmentOverlapError, DomainError
+from app.core.slots import local_days, lock_days
+from app.models.animal import Animal
+from app.models.appointment import (
+    BLOCKING_STATUSES,
+    CLOSED_STATUSES,
+    Appointment,
+    AppointmentStatus,
+)
 from app.models.user import User
-from app.schemas.domain import AppointmentOut
+from app.schemas.appointments import (
+    AppointmentIn,
+    AppointmentListOut,
+    AppointmentOut,
+    AppointmentUpdate,
+    DeleteResultOut,
+    PulseOut,
+    TransitionIn,
+)
 
 router = APIRouter(prefix="/appointments", tags=["appointments"])
 
+READ = "appointment.view_appointment"
+ADD = "appointment.add_appointment"
+CHANGE = "appointment.change_appointment"
+DELETE = "appointment.delete_appointment"
 
-@router.get("", response_model=list[AppointmentOut])
+MAX_SPAN_SECONDS = 24 * 3600
+
+
+def _tz() -> ZoneInfo:
+    return ZoneInfo(get_settings().timezone)
+
+
+def _detalle_choque(conflict: Appointment) -> str:
+    return (
+        "El horario se superpone con otra cita de las "
+        f"{conflict.start_at:%H:%M} a las {conflict.end_at:%H:%M} ({conflict.status})."
+    )
+
+
+def _get_appointment(db: Session, appointment_id: int) -> Appointment:
+    appointment = db.get(Appointment, appointment_id)
+    if appointment is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Cita inexistente.")
+    return appointment
+
+
+def _assert_no_overlap(
+    db: Session,
+    *,
+    start_at: datetime,
+    end_at: datetime,
+    professional_id: int | None,
+    exclude_id: int | None = None,
+) -> None:
+    stmt = select(Appointment).where(
+        Appointment.start_at < end_at,
+        Appointment.end_at > start_at,
+        Appointment.status.in_(BLOCKING_STATUSES),
+    )
+    if professional_id is not None:
+        stmt = stmt.where(
+            or_(
+                Appointment.professional_id == professional_id,
+                Appointment.professional_id.is_(None),
+            ),
+        )
+    if exclude_id is not None:
+        stmt = stmt.where(Appointment.id != exclude_id)
+    conflict = db.scalar(stmt.limit(1))
+    if conflict is not None:
+        raise AppointmentOverlapError(_detalle_choque(conflict))
+
+
+def _assert_animal(db: Session, animal_id: int) -> None:
+    if db.get(Animal, animal_id) is None:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "El animal indicado no existe.")
+
+
+@router.get("/pulse", response_model=PulseOut)
+def pulse(
+    db: Annotated[Session, Depends(get_db)],
+    _: Annotated[User, Depends(require_permission(READ))],
+    day: Annotated[datetime | None, Query(alias="date")] = None,
+) -> PulseOut:
+    target = day.date() if day else datetime.now(_tz()).date()
+    start_local = datetime.combine(target, time.min, tzinfo=_tz())
+    start = naive_utc(start_local)
+    end = naive_utc(start_local + timedelta(days=1))
+
+    rows = db.scalars(
+        select(Appointment).where(Appointment.start_at >= start, Appointment.start_at < end),
+    ).all()
+    counts = {item.value: 0 for item in AppointmentStatus}
+    for row in rows:
+        counts[row.status] = counts.get(row.status, 0) + 1
+
+    now = naive_utc(datetime.now(UTC))
+    proximas = db.scalars(
+        select(Appointment)
+        .where(
+            Appointment.status.in_(BLOCKING_STATUSES),
+            Appointment.status.notin_(
+                (AppointmentStatus.ATTENDED.value, AppointmentStatus.IN_CONSULTATION.value),
+            ),
+            Appointment.start_at >= now,
+        )
+        .order_by(Appointment.start_at)
+        .limit(8),
+    ).all()
+
+    return PulseOut(
+        date=target,
+        counts=counts,
+        next=[AppointmentOut.model_validate(row) for row in proximas],
+    )
+
+
+@router.get("", response_model=AppointmentListOut)
 def list_appointments(
     db: Annotated[Session, Depends(get_db)],
-    _: Annotated[User, Depends(get_current_user)],
-    status: Annotated[AppointmentStatus | None, Query()] = None,
-    limit: Annotated[int, Query(ge=1, le=200)] = 50,
-    offset: Annotated[int, Query(ge=0)] = 0,
-) -> list[AppointmentOut]:
+    _: Annotated[User, Depends(require_permission(READ))],
+    day: Annotated[datetime | None, Query(alias="date")] = None,
+    view: str = Query(default="day", pattern="^(day|week)$"),
+    status_filter: str | None = Query(default=None, alias="status"),
+    professional_id: int | None = Query(default=None, ge=1),
+    updated_since: datetime | None = None,
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+) -> AppointmentListOut:
     stmt = select(Appointment)
-    if status is not None:
-        stmt = stmt.where(Appointment.status == status.value)
-    rows = db.scalars(
-        stmt.order_by(Appointment.start_at.asc(), Appointment.id.asc())
-        .offset(offset)
-        .limit(limit)
-    ).all()
-    return [AppointmentOut.model_validate(item) for item in rows]
+    if day is not None:
+        start_local = datetime.combine(day.date(), time.min, tzinfo=_tz())
+        span = timedelta(days=7 if view == "week" else 1)
+        stmt = stmt.where(
+            Appointment.start_at >= naive_utc(start_local),
+            Appointment.start_at < naive_utc(start_local + span),
+        )
+    if status_filter:
+        if status_filter not in {item.value for item in AppointmentStatus}:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Estado inválido.")
+        stmt = stmt.where(Appointment.status == status_filter)
+    if professional_id is not None:
+        stmt = stmt.where(Appointment.professional_id == professional_id)
+    if updated_since is not None:
+        stmt = stmt.where(Appointment.updated_at > naive_utc(updated_since))
+
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    rows = db.scalars(stmt.order_by(Appointment.start_at).limit(limit).offset(offset)).all()
+    return AppointmentListOut(
+        items=[AppointmentOut.model_validate(row) for row in rows],
+        total=total,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.post("", response_model=AppointmentOut, status_code=status.HTTP_201_CREATED)
+def create_appointment(
+    payload: AppointmentIn,
+    db: Annotated[Session, Depends(get_db)],
+    _: Annotated[User, Depends(require_permission(ADD))],
+) -> Appointment:
+    _assert_animal(db, payload.animal_id)
+    start = naive_utc(payload.start_at)
+    end = naive_utc(payload.end_at)
+
+    lock_days(db, local_days(payload.start_at, payload.end_at, get_settings().timezone))
+    _assert_no_overlap(
+        db,
+        start_at=start,
+        end_at=end,
+        professional_id=payload.professional_id,
+    )
+
+    appointment = Appointment(
+        animal_id=payload.animal_id,
+        professional_id=payload.professional_id,
+        consultation_type_name=payload.consultation_type_name.strip(),
+        start_at=start,
+        end_at=end,
+        status=AppointmentStatus.PENDING.value,
+        notes=payload.notes,
+    )
+    db.add(appointment)
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise AppointmentOverlapError(
+            "El horario ya está ocupado por otra cita activa con el mismo inicio.",
+        ) from exc
+    db.refresh(appointment)
+    return appointment
+
+
+@router.get("/{appointment_id}", response_model=AppointmentOut)
+def get_appointment(
+    appointment_id: int,
+    db: Annotated[Session, Depends(get_db)],
+    _: Annotated[User, Depends(require_permission(READ))],
+) -> Appointment:
+    return _get_appointment(db, appointment_id)
+
+
+@router.patch("/{appointment_id}", response_model=AppointmentOut)
+def update_appointment(
+    appointment_id: int,
+    payload: AppointmentUpdate,
+    db: Annotated[Session, Depends(get_db)],
+    _: Annotated[User, Depends(require_permission(CHANGE))],
+) -> Appointment:
+    appointment = _get_appointment(db, appointment_id)
+    if appointment.status == AppointmentStatus.ATTENDED.value:
+        raise DomainError(
+            "No se puede modificar una cita atendida.",
+            code="APPOINTMENT_ATTENDED_LOCKED",
+        )
+
+    data = payload.model_dump(exclude_unset=True)
+    if "animal_id" in data:
+        _assert_animal(db, data["animal_id"])
+
+    start = naive_utc(data.get("start_at", appointment.start_at))
+    end = naive_utc(data.get("end_at", appointment.end_at))
+    if end <= start:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "La hora de fin debe ser posterior a la de inicio.",
+        )
+    if (end - start).total_seconds() > MAX_SPAN_SECONDS:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "Una cita no puede durar más de 24 horas.",
+        )
+
+    if appointment.status not in CLOSED_STATUSES:
+        lock_days(db, local_days(start, end, get_settings().timezone))
+        _assert_no_overlap(
+            db,
+            start_at=start,
+            end_at=end,
+            professional_id=data.get("professional_id", appointment.professional_id),
+            exclude_id=appointment.id,
+        )
+
+    for field, value in data.items():
+        setattr(appointment, field, value)
+    appointment.start_at = start
+    appointment.end_at = end
+
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise AppointmentOverlapError(
+            "El horario ya está ocupado por otra cita activa con el mismo inicio.",
+        ) from exc
+    db.refresh(appointment)
+    return appointment
+
+
+@router.post("/{appointment_id}/transition", response_model=AppointmentOut)
+def transition_appointment(
+    appointment_id: int,
+    payload: TransitionIn,
+    db: Annotated[Session, Depends(get_db)],
+    _: Annotated[User, Depends(require_permission(CHANGE))],
+) -> Appointment:
+    appointment = _get_appointment(db, appointment_id)
+    nuevo = payload.status
+    previo = appointment.status
+
+    if previo == AppointmentStatus.ATTENDED.value and nuevo != AppointmentStatus.ATTENDED.value:
+        raise DomainError(
+            "No se puede cambiar el estado de una cita atendida.",
+            code="APPOINTMENT_ATTENDED_LOCKED",
+        )
+    if previo in CLOSED_STATUSES and nuevo != previo:
+        raise DomainError(
+            "Una cita cancelada o no-show no se reactiva: creá una cita nueva.",
+            code="APPOINTMENT_CLOSED",
+        )
+    if nuevo == AppointmentStatus.ATTENDED.value and appointment.consultation_id is None:
+        raise DomainError(
+            "Para marcar la cita como atendida hace falta una consulta enlazada.",
+            code="APPOINTMENT_REQUIRES_CONSULTATION",
+        )
+
+    if nuevo not in CLOSED_STATUSES:
+        lock_days(db, local_days(appointment.start_at, appointment.end_at, get_settings().timezone))
+        _assert_no_overlap(
+            db,
+            start_at=naive_utc(appointment.start_at),
+            end_at=naive_utc(appointment.end_at),
+            professional_id=appointment.professional_id,
+            exclude_id=appointment.id,
+        )
+
+    appointment.status = nuevo
+    db.commit()
+    db.refresh(appointment)
+    return appointment
+
+
+@router.delete("/{appointment_id}", response_model=DeleteResultOut)
+def delete_appointment(
+    appointment_id: int,
+    db: Annotated[Session, Depends(get_db)],
+    _: Annotated[User, Depends(require_permission(DELETE))],
+) -> Response | DeleteResultOut:
+    appointment = _get_appointment(db, appointment_id)
+    if appointment.consultation_id is not None:
+        appointment.status = AppointmentStatus.CANCELLED.value
+        db.commit()
+        db.refresh(appointment)
+        return DeleteResultOut(
+            result="cancelled",
+            appointment=AppointmentOut.model_validate(appointment),
+        )
+
+    db.delete(appointment)
+    db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
