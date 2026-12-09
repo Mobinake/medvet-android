@@ -1,0 +1,107 @@
+# Contrato API REST v1 — `medvet-android`
+
+Especificación de la API HTTP JSON expuesta por `server/` (FastAPI + PostgreSQL) para ser consumida por la app Android (Retrofit + `kotlinx.serialization`).
+
+---
+
+## 1. Convenciones globales
+
+- **Base URL**:
+  - Producción (Railway): `https://<dominio-railway>` (ver [`RAILWAY.md`](RAILWAY.md)).
+  - Emulador Android local: `http://10.0.2.2:8000` (solo en build `debug`).
+- **Prefijo versionado**: `/api/v1` (excepto `/health`, `/docs`, `/openapi.json`).
+- **Formato de payloads**: JSON `snake_case`, UTF-8.
+- **Fechas y horas**: ISO-8601 con offset/UTC explícito (`2026-12-09T18:00:00Z`). El backend almacena en UTC; la clínica opera por defecto en `America/Asuncion`.
+- **Moneda**: enteros o decimales exactos según corresponda; Paraguay (`₲` Guaraníes) opera sin decimales efectivos en caja (`DECIMAL(12, 2)` en BD para compatibilidad general).
+- **Autenticación**: `Authorization: Bearer <access_token>` (JWT HS256).
+- **Idempotencia en mutaciones offline**: las peticiones `POST`/`PATCH` disparadas desde la cola offline incluirán cabecera `Idempotency-Key: <uuid-v4>` (planificado para Fase 1+).
+- **Delta Sync**: los endpoints de listado paginado aceptarán `updated_since=<ISO-8601>` para descargar solo cambios recientes.
+
+### Formato estándar de errores
+
+```json
+{
+  "detail": "Descripción legible del error",
+  "code": "CONFLICT_APPOINTMENT_OVERLAP"
+}
+```
+
+| HTTP | Significado | Acción esperada en Android |
+| :--- | :--- | :--- |
+| `400` / `422` | Validación de esquema o regla de negocio inválida | Mostrar error de campo; si venía de cola sync, marcar `FAILED_CONFLICT`. |
+| `401` | Token ausente, expirado o inválido | `TokenAuthenticator` intenta `/auth/refresh`; si falla, limpia sesión y va a Login. |
+| `403` | Rol/permiso insuficiente | Mostrar aviso de permiso insuficiente. |
+| `404` | Recurso inexistente | Remover caché obsoleta o informar al usuario. |
+| `409` | Conflicto de estado/unicidad (ej. solapamiento de cita, cédula/microchip duplicado) | No reintentar automáticamente; marcar `FAILED_CONFLICT` para resolución humana. |
+| `429` | Límite de intentos excedido (rate limit / lockout login) | Respetar espera antes de reintentar. |
+| `503` | Servicio o PostgreSQL temporalmente no disponible | En `WorkManager`, devolver `Result.retry()` con backoff exponencial. |
+
+---
+
+## 2. Endpoints implementados en Bosquejo v0.1 (`server/`)
+
+Estos endpoints **existen hoy y están probados** en `server/`:
+
+| Método | Ruta | Auth | Descripción |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/health` | Pública | Verifica salud de la app y conexión a PostgreSQL (`SELECT 1`). Devuelve `200` (`status: "ok"`, `database: "ok"`) o `503` (`status: "degraded"`, `database: "error"`). |
+| `GET` | `/api/v1/info` | Pública | Metadatos del servidor: versión, entorno, `timezone`, `currency_symbol` y estado de módulos (`ready`, `skeleton`, `planned`). |
+| `POST` | `/api/v1/auth/login` | Pública | Recibe `{ "username": "...", "password": "..." }` y devuelve `access_token`, `refresh_token`, `token_type: "bearer"`, `expires_in` y `user`. |
+| `POST` | `/api/v1/auth/refresh` | Pública (refresh token) | Recibe `{ "refresh_token": "..." }` y emite un nuevo `access_token` (y `refresh_token`). |
+| `GET` | `/api/v1/auth/me` | Bearer | Devuelve el usuario autenticado actual (`id`, `username`, `email`, `full_name`, `role`, `is_active`). |
+| `GET` | `/api/v1/clients` | Bearer | Listado inicial de clientes (`limit`, `offset`) desde PostgreSQL. |
+| `GET` | `/api/v1/animals` | Bearer | Listado inicial de animales (`owner_id`, `limit`, `offset`) desde PostgreSQL. |
+| `GET` | `/api/v1/appointments` | Bearer | Listado inicial de citas (`status`, `limit`, `offset`) desde PostgreSQL. |
+
+### Ejemplo `GET /api/v1/info`
+
+```json
+{
+  "service": "medvet-android-api",
+  "version": "0.1.0",
+  "environment": "production",
+  "timezone": "America/Asuncion",
+  "currency_symbol": "₲",
+  "modules": {
+    "health": "ready",
+    "auth": "ready",
+    "clients": "skeleton",
+    "animals": "skeleton",
+    "appointments": "skeleton",
+    "services": "planned",
+    "payments": "planned",
+    "inventory": "planned"
+  }
+}
+```
+
+---
+
+## 3. Endpoints planificados (Fases 1 a 4)
+
+Se implementarán de forma incremental con sus tests y migraciones Alembic correspondientes:
+
+### Fase 1 — Catálogos, Clientes y Animales completos
+- `GET /api/v1/catalogs/species`, `/breeds?specie_id=...`, `/colors?specie_id=...`
+- `POST /api/v1/clients`, `GET /api/v1/clients/{id}`, `PATCH /api/v1/clients/{id}` (incluye `ClientContact` y `updated_since`)
+- `POST /api/v1/animals`, `GET /api/v1/animals/{id}`, `PATCH /api/v1/animals/{id}`, `DELETE /api/v1/animals/{id}` (bloqueado para rol `veterinario`)
+
+### Fase 2 — Agenda y Pulso del día
+- `GET /api/v1/appointments/pulse?date=YYYY-MM-DD` (conteos por estado y próximos turnos del día)
+- `POST /api/v1/appointments`, `PATCH /api/v1/appointments/{id}`, `POST /api/v1/appointments/{id}/transition`
+  - Transiciones explícitas de los 6 estados (`pending`, `confirmed`, `in_consultation`, `attended`, `cancelled`, `no_show`).
+  - Lock transaccional anti-solapamiento sobre `BLOCKING_STATUSES` devolviendo `409` ante cruce de horario.
+
+### Fase 3 — Servicios, Historia Clínica y Sync Offline
+- `GET /api/v1/catalogs/consultation-types`, `/vaccine-types`, `/exam-names`
+- `GET /api/v1/animals/{animal_id}/history` (línea temporal unificada: citas, consultas, vacunas, exámenes)
+- `POST /api/v1/animals/{animal_id}/consultations` (con `appointment_id` opcional que marca la cita como `attended`)
+- `POST /api/v1/animals/{animal_id}/vaccines` (calcula fecha de refuerzo si aplica)
+- `POST /api/v1/animals/{animal_id}/exams` + subida de archivo adjunto (`multipart/form-data`)
+- `GET /api/v1/sync/pull?updated_since=...` y `POST /api/v1/sync/push` (con `Idempotency-Key` y reporte por ítem `applied` / `conflict`).
+
+### Fase 4 — Pagos e Inventario FIFO
+- `GET /api/v1/payments/unpaid` (basado en la regla de pago derivado)
+- `POST /api/v1/payments` (transacción atómica: recalcula `service_cost`, cuotas `1..6`, crea `PaymentRegister`, `Payment` y emite `Invoice` bajo `InvoiceSerie`)
+- `GET /api/v1/inventory/products`, `/products/{id}/batches`
+- `POST /api/v1/inventory/movements` (`entry`, `sale`, `adjustment`, `loss` consumiendo `StockBatch` por FIFO).
