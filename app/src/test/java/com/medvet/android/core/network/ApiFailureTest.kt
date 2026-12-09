@@ -46,6 +46,33 @@ class ApiFailureTest {
     }
 
     @Test
+    fun `422 con detalle de pydantic en array arma un mensaje legible`() {
+        val body = "{\"detail\":[{\"loc\":[\"body\",\"name\"],\"msg\":\"El nombre es obligatorio.\",\"type\":\"value_error\"}]}"
+
+        val failure = httpError(422, body).toApiFailure()
+
+        assertTrue(failure is ApiFailure.Validation)
+        assertEquals("name: El nombre es obligatorio.", (failure as ApiFailure.Validation).detail)
+    }
+
+    @Test
+    fun `422 con varios errores los concatena`() {
+        val body = "{\"detail\":[{\"loc\":[\"body\",\"city\"],\"msg\":\"no admite null\"},{\"loc\":[\"body\",\"country\"],\"msg\":\"largo inválido\"}]}"
+
+        val detail = (httpError(422, body).toApiFailure() as ApiFailure.Validation).detail
+
+        assertEquals("city: no admite null; country: largo inválido", detail)
+    }
+
+    @Test
+    fun `400 se mapea a bad request`() {
+        val failure = httpError(400, "{\"detail\":\"La contraseña actual no coincide.\"}").toApiFailure()
+
+        assertTrue(failure is ApiFailure.BadRequest)
+        assertEquals("La contraseña actual no coincide.", (failure as ApiFailure.BadRequest).detail)
+    }
+
+    @Test
     fun `ioexception se mapea a red`() {
         assertTrue(IOException("offline").toApiFailure() is ApiFailure.Network)
     }

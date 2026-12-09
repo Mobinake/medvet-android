@@ -5,8 +5,11 @@ import androidx.room.Room
 import com.medvet.android.data.local.AnimalDao
 import com.medvet.android.data.local.CatalogDao
 import com.medvet.android.data.local.ClientDao
+import com.medvet.android.data.local.LocalDataCleaner
+import com.medvet.android.data.local.MIGRATION_1_2
 import com.medvet.android.data.local.MedVetDatabase
 import com.medvet.android.data.local.PendingOpDao
+import com.medvet.android.data.local.RoomDataCleaner
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -20,7 +23,9 @@ object DatabaseModule {
     @Provides
     @Singleton
     fun provideDatabase(@ApplicationContext context: Context): MedVetDatabase =
-        Room.databaseBuilder(context, MedVetDatabase::class.java, "medvet.db").build()
+        Room.databaseBuilder(context, MedVetDatabase::class.java, "medvet.db")
+            .addMigrations(MIGRATION_1_2)
+            .build()
 
     @Provides
     fun provideCatalogDao(db: MedVetDatabase): CatalogDao = db.catalogDao()
@@ -33,4 +38,7 @@ object DatabaseModule {
 
     @Provides
     fun providePendingOpDao(db: MedVetDatabase): PendingOpDao = db.pendingOpDao()
+
+    @Provides
+    fun provideLocalDataCleaner(db: MedVetDatabase): LocalDataCleaner = RoomDataCleaner(db)
 }

@@ -37,7 +37,12 @@ import com.medvet.android.data.remote.dto.UserCreateDto
 import com.medvet.android.data.remote.dto.UserDto
 import com.medvet.android.data.remote.dto.UserPageDto
 import com.medvet.android.data.remote.dto.UserUpdateDto
+import com.medvet.android.core.session.AuthGateway
+import com.medvet.android.core.session.SessionState
+import com.medvet.android.domain.model.UserAccount
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import okhttp3.MediaType.Companion.toMediaType
@@ -58,13 +63,14 @@ class SyncEngineTest {
     private val pending = FakePendingOpDao()
     private val api = FakeApi()
 
-    private fun engine(): SyncEngine = SyncEngine(
+    private fun engine(auth: FakeAuth = FakeAuth.permissive()): SyncEngine = SyncEngine(
         api = api,
         catalogDao = FakeCatalogDao(),
         clientDao = clients,
         animalDao = animals,
         pendingOpDao = pending,
         stateStore = MemorySyncState(),
+        auth = auth,
     )
 
     @Test
@@ -121,6 +127,74 @@ class SyncEngineTest {
         assertEquals("Cliente local", clients.rows["server-1"]?.name)
     }
 
+    @Test
+    fun `push de actualizacion usa updateClient y marca synced`() = runBlocking {
+        clients.rows["local-1"] = clientRow("local-1").copy(serverId = 9, syncStatus = SyncStatus.PENDING_UPDATE)
+        pending.rows += pendingOp(operation = SyncEngine.OP_UPDATE, entityLocalId = "local-1")
+
+        engine().push()
+
+        assertEquals(listOf(9), api.updatedClientIds)
+        assertEquals(SyncStatus.SYNCED, clients.rows["local-1"]?.syncStatus)
+        assertTrue(pending.rows.isEmpty())
+    }
+
+    @Test
+    fun `pull de cliente sin permiso no llama al endpoint de clientes`() = runBlocking {
+        api.clientList = listOf(clientDto(1, "Invisible"))
+
+        engine(FakeAuth(emptySet())).pull()
+
+        assertEquals(0, api.clientCalls)
+        assertNull(clients.rows["server-1"])
+    }
+
+    @Test
+    fun `pull conserva el animal aunque falte el dueno local`() = runBlocking {
+        api.animalList = listOf(
+            AnimalDto(id = 3, ownerId = 42, specieId = 1, breedId = 1, name = "Michi"),
+        )
+
+        engine().pull()
+
+        val animal = animals.rows["server-3"]
+        assertEquals("server-42", animal?.ownerLocalId)
+        assertNotNull(clients.rows["server-42"])
+    }
+
+    @Test
+    fun `422 deja el cliente en FAILED_CONFLICT`() = runBlocking {
+        clients.rows["local-1"] = clientRow("local-1")
+        pending.rows += pendingOp(operation = SyncEngine.OP_CREATE, entityLocalId = "local-1")
+        api.clientErrorCode = 422
+
+        engine().push()
+
+        assertEquals(SyncStatus.FAILED_CONFLICT, clients.rows["local-1"]?.syncStatus)
+    }
+
+    @Test
+    fun `pull pagina hasta agotar total y guarda el mayor updated_at del servidor`() = runBlocking {
+        api.clientList = (1..250).map { id ->
+            clientDto(id, "Cliente $id").copy(updatedAt = "2026-12-09T10:00:0${id % 10}Z")
+        }
+
+        val state = MemorySyncState()
+        SyncEngine(
+            api = api,
+            catalogDao = FakeCatalogDao(),
+            clientDao = clients,
+            animalDao = animals,
+            pendingOpDao = pending,
+            stateStore = state,
+            auth = FakeAuth.permissive(),
+        ).pull()
+
+        assertEquals(2, api.clientCalls)
+        assertEquals(250, clients.rows.size)
+        assertEquals("2026-12-09T10:00:09Z", state.lastClientsSync())
+    }
+
     private fun clientRow(localId: String) = ClientEntity(
         localId = localId,
         name = "Cliente local",
@@ -155,6 +229,8 @@ class SyncEngineTest {
 private class MemorySyncState : SyncStateStore {
     private var clients: String? = null
     private var animals: String? = null
+
+    suspend fun lastClientsSyncValue(): String? = clients
 
     override suspend fun lastClientsSync(): String? = clients
 
@@ -195,6 +271,9 @@ private class FakePendingOpDao : PendingOpDao {
     }
 
     override fun observePendingCount(): Flow<Int> = flowOf(rows.size)
+
+    override fun observeFailedOps(entityType: String): Flow<List<PendingSyncOpEntity>> =
+        flowOf(rows.filter { it.entityType == entityType })
 }
 
 private class FakeClientDao : ClientDao {
@@ -305,7 +384,10 @@ private class FakeApi : MedVetApi {
     var clientErrorCode: Int? = null
     val clientKeys = mutableListOf<String>()
     var clientList: List<ClientDto> = emptyList()
+    var animalList: List<AnimalDto> = emptyList()
+    var clientCalls = 0
     val animalWrites = mutableListOf<AnimalWriteDto>()
+    val updatedClientIds = mutableListOf<Int>()
 
     override suspend fun createClient(
         idempotencyKey: String,
@@ -321,7 +403,10 @@ private class FakeApi : MedVetApi {
         updatedSince: String?,
         limit: Int,
         offset: Int,
-    ): ClientPageDto = ClientPageDto(clientList, clientList.size, limit, offset)
+    ): ClientPageDto {
+        clientCalls += 1
+        return ClientPageDto(clientList.drop(offset).take(limit), clientList.size, limit, offset)
+    }
 
     override suspend fun createAnimal(
         idempotencyKey: String,
@@ -343,7 +428,7 @@ private class FakeApi : MedVetApi {
         updatedSince: String?,
         limit: Int,
         offset: Int,
-    ): AnimalPageDto = AnimalPageDto(emptyList(), 0, limit, offset)
+    ): AnimalPageDto = AnimalPageDto(animalList.drop(offset).take(limit), animalList.size, limit, offset)
 
     override suspend fun species(): List<SpecieDto> = emptyList()
 
@@ -368,7 +453,11 @@ private class FakeApi : MedVetApi {
         id: Int,
         idempotencyKey: String,
         body: ClientWriteDto,
-    ): ClientDto = TODO("no usado")
+    ): ClientDto {
+        updatedClientIds += id
+        clientErrorCode?.let { throw httpError(it) }
+        return ClientDto(id = id, name = body.name)
+    }
 
     override suspend fun deleteClient(id: Int) = TODO("no usado")
 
@@ -378,7 +467,13 @@ private class FakeApi : MedVetApi {
         id: Int,
         idempotencyKey: String,
         body: AnimalWriteDto,
-    ): AnimalDto = TODO("no usado")
+    ): AnimalDto = AnimalDto(
+        id = id,
+        ownerId = body.ownerId,
+        specieId = body.specieId,
+        breedId = body.breedId,
+        name = body.name,
+    )
 
     override suspend fun deleteAnimal(id: Int) = TODO("no usado")
 
@@ -415,4 +510,39 @@ private class FakeApi : MedVetApi {
 
     override suspend fun updateClinicConfig(body: ClinicConfigUpdateDto): ClinicConfigDto =
         TODO("no usado")
+}
+
+class FakeAuth(permissions: Set<String>) : AuthGateway {
+    private val _state = MutableStateFlow<SessionState>(
+        SessionState.LoggedIn(
+            UserAccount(
+                id = 1,
+                username = "test",
+                email = null,
+                fullName = "Test",
+                role = null,
+                isActive = true,
+                permissions = permissions,
+            ),
+        ),
+    )
+    override val state: StateFlow<SessionState> = _state
+
+    override suspend fun bootstrap() = Unit
+
+    override suspend fun login(username: String, password: String): Result<Unit> =
+        Result.failure(UnsupportedOperationException("no usado"))
+
+    override suspend fun logout() = Unit
+
+    override suspend fun changePassword(currentPassword: String, newPassword: String): Result<Unit> =
+        Result.failure(UnsupportedOperationException("no usado"))
+
+    override suspend fun refreshProfile() = Unit
+
+    override suspend fun overrideServerUrl(url: String): Boolean = true
+
+    companion object {
+        fun permissive() = FakeAuth(setOf("client.view_client", "animal.view_animal"))
+    }
 }

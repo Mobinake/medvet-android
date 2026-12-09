@@ -1,7 +1,14 @@
 package com.medvet.android.core.network
 
-import com.medvet.android.data.remote.dto.ErrorDto
 import java.io.IOException
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import retrofit2.HttpException
 
 sealed class ApiFailure(message: String? = null, cause: Throwable? = null) : Exception(message, cause) {
@@ -19,6 +26,8 @@ sealed class ApiFailure(message: String? = null, cause: Throwable? = null) : Exc
 
     class Validation(val detail: String? = null) : ApiFailure(detail ?: "Datos inválidos")
 
+    class BadRequest(val detail: String? = null) : ApiFailure(detail ?: "Solicitud inválida")
+
     class Server(val statusCode: Int, val detail: String? = null) : ApiFailure(detail ?: "Error $statusCode")
 
     class Network(cause: Throwable) : ApiFailure("Sin conexión con el servidor", cause)
@@ -34,11 +43,9 @@ fun Throwable.toApiFailure(): ApiFailure {
 }
 
 private fun fromHttp(error: HttpException): ApiFailure {
-    val detail = runCatching {
-        error.response()?.errorBody()?.string()
-            ?.let { body -> kotlinx.serialization.json.Json { ignoreUnknownKeys = true }.decodeFromString<ErrorDto>(body).detail }
-    }.getOrNull()
+    val detail = error.response()?.errorBody()?.string()?.let(::parseDetail)
     return when (error.code()) {
+        400 -> ApiFailure.BadRequest(detail)
         401 -> ApiFailure.Unauthorized()
         403 -> ApiFailure.Forbidden(detail)
         404 -> ApiFailure.NotFound(detail)
@@ -47,4 +54,25 @@ private fun fromHttp(error: HttpException): ApiFailure {
         429 -> ApiFailure.LockedOut(error.response()?.headers()?.get("Retry-After")?.toIntOrNull())
         else -> ApiFailure.Server(error.code(), detail)
     }
+}
+
+private val detailJson = Json { ignoreUnknownKeys = true; isLenient = true }
+
+fun parseDetail(body: String): String? {
+    val root = runCatching { detailJson.parseToJsonElement(body) }.getOrNull() as? JsonObject ?: return null
+    return when (val detail = root["detail"]) {
+        is JsonPrimitive -> detail.contentOrNull
+        is JsonArray -> detail.mapNotNull(::itemMessage).joinToString("; ").ifBlank { null }
+        else -> null
+    }
+}
+
+private fun itemMessage(item: kotlinx.serialization.json.JsonElement): String? {
+    val obj = item as? JsonObject ?: return (item as? JsonPrimitive)?.contentOrNull
+    val message = obj["msg"]?.jsonPrimitive?.contentOrNull ?: return null
+    val field = obj["loc"]?.jsonArray
+        ?.mapNotNull { it.jsonPrimitive.contentOrNull }
+        ?.filterNot { it == "body" }
+        ?.joinToString(".")
+    return if (field.isNullOrBlank()) message else "$field: $message"
 }
