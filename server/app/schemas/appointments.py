@@ -1,0 +1,105 @@
+from datetime import date, datetime
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from app.models.appointment import MAX_APPOINTMENT_SPAN_HOURS, AppointmentStatus
+
+MAX_SPAN_SECONDS = MAX_APPOINTMENT_SPAN_HOURS * 3600
+
+
+def _validate_span(start_at: datetime, end_at: datetime) -> None:
+    if end_at <= start_at:
+        raise ValueError("La hora de fin debe ser posterior a la de inicio.")
+    if (end_at - start_at).total_seconds() > MAX_SPAN_SECONDS:
+        raise ValueError("Una cita no puede durar más de 24 horas.")
+
+
+class AppointmentIn(BaseModel):
+    animal_id: int = Field(ge=1)
+    professional_id: int | None = Field(default=None, ge=1)
+    consultation_type_name: str = Field(default="Consulta general", min_length=1, max_length=120)
+    start_at: datetime
+    end_at: datetime
+    notes: str = ""
+
+    @field_validator("end_at")
+    @classmethod
+    def _span(cls, value: datetime, info) -> datetime:
+        start = info.data.get("start_at")
+        if start is not None:
+            _validate_span(start, value)
+        return value
+
+
+class AppointmentUpdate(BaseModel):
+    animal_id: int | None = Field(default=None, ge=1)
+    professional_id: int | None = Field(default=None, ge=1)
+    consultation_type_name: str | None = Field(default=None, min_length=1, max_length=120)
+    start_at: datetime | None = None
+    end_at: datetime | None = None
+    notes: str | None = None
+
+
+class AppointmentOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    animal_id: int
+    professional_id: int | None
+    consultation_type_name: str
+    start_at: datetime
+    end_at: datetime
+    status: str
+    notes: str
+    consultation_id: int | None
+
+
+class AppointmentListOut(BaseModel):
+    items: list[AppointmentOut]
+    total: int
+    limit: int
+    offset: int
+
+
+class TransitionIn(BaseModel):
+    status: Literal[
+        "pending",
+        "confirmed",
+        "in_consultation",
+        "attended",
+        "cancelled",
+        "no_show",
+    ]
+
+
+class PulseOut(BaseModel):
+    date: date
+    counts: dict[str, int]
+    next: list[AppointmentOut]
+
+
+class DashboardSummaryOut(BaseModel):
+    date: date
+    counts: dict[str, int]
+    total: int
+    blocking: int
+    closed: int
+
+
+class DeleteResultOut(BaseModel):
+    result: Literal["deleted", "cancelled"]
+    appointment: AppointmentOut | None = None
+
+
+__all__ = [
+    "AppointmentIn",
+    "AppointmentListOut",
+    "AppointmentOut",
+    "AppointmentStatus",
+    "AppointmentUpdate",
+    "DashboardSummaryOut",
+    "DeleteResultOut",
+    "PulseOut",
+    "TransitionIn",
+]

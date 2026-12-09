@@ -1,7 +1,7 @@
 from contextlib import asynccontextmanager
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, status
+from fastapi import Depends, FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import select
@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.api.v1.router import api_v1_router
 from app.core.config import get_settings
 from app.core.database import SessionLocal, check_db_health, get_db
+from app.core.errors import DomainError
 from app.core.security import hash_password
 from app.models.user import User, UserRole
 from app.schemas.health import HealthOut
@@ -64,6 +65,13 @@ def create_app() -> FastAPI:
             allow_credentials=not allow_wildcard,
             allow_methods=["*"],
             allow_headers=["*"],
+        )
+
+    @app.exception_handler(DomainError)
+    async def _domain_error(_: Request, exc: DomainError) -> JSONResponse:
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={"detail": exc.detail, "code": exc.code},
         )
 
     @app.get("/health", response_model=HealthOut, tags=["health"])
