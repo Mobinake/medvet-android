@@ -1,0 +1,299 @@
+package com.medvet.android.feature.users
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.medvet.android.R
+import com.medvet.android.domain.model.Permissions
+import com.medvet.android.domain.model.UserAccount
+import com.medvet.android.domain.model.UserRole
+import com.medvet.android.ui.label
+import com.medvet.android.ui.messageRes
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun UsersScreen(
+    user: UserAccount,
+    viewModel: UsersViewModel = hiltViewModel(),
+) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    var editorTarget by remember { mutableStateOf<UserAccount?>(null) }
+    var editorOpen by remember { mutableStateOf(false) }
+    var passwordTarget by remember { mutableStateOf<UserAccount?>(null) }
+
+    val canChange = user.hasPermission(Permissions.USER_CHANGE)
+    val canAdd = user.hasPermission(Permissions.USER_ADD)
+
+    LaunchedEffect(state.saved) {
+        if (state.saved) viewModel.consumeSaved()
+    }
+
+    Scaffold(
+        topBar = { TopAppBar(title = { Text(stringResource(R.string.users_title)) }) },
+        floatingActionButton = {
+            if (canAdd) {
+                FloatingActionButton(onClick = { editorTarget = null; editorOpen = true }) {
+                    Text("+")
+                }
+            }
+        },
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedTextField(
+                value = state.query,
+                onValueChange = viewModel::onQueryChange,
+                label = { Text(stringResource(R.string.users_search)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            FilterChip(
+                selected = state.includeInactive,
+                onClick = { viewModel.onIncludeInactiveChange(!state.includeInactive) },
+                label = { Text(stringResource(R.string.users_include_inactive)) },
+            )
+            state.error?.let {
+                Text(text = stringResource(it.messageRes()), color = MaterialTheme.colorScheme.error)
+            }
+
+            if (state.items.isEmpty() && !state.loading) {
+                Text(text = stringResource(R.string.users_empty))
+            }
+
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(state.items, key = { it.id }) { item ->
+                    UserCard(
+                        user = item,
+                        canChange = canChange,
+                        onEdit = { editorTarget = item; editorOpen = true },
+                        onToggleActive = {
+                            if (item.isActive) viewModel.deactivate(item.id) else viewModel.activate(item.id)
+                        },
+                        onResetPassword = { passwordTarget = item },
+                    )
+                }
+            }
+        }
+    }
+
+    if (editorOpen) {
+        UserEditorDialog(
+            existing = editorTarget,
+            onDismiss = { editorOpen = false },
+            onSubmit = { username, password, email, fullName, role ->
+                val target = editorTarget
+                if (target == null) {
+                    viewModel.createUser(username, password, email, fullName, role)
+                } else {
+                    viewModel.updateUser(target.id, email, fullName, role)
+                }
+                editorOpen = false
+            },
+        )
+    }
+
+    passwordTarget?.let { target ->
+        PasswordDialog(
+            onDismiss = { passwordTarget = null },
+            onSubmit = { newPassword ->
+                viewModel.resetPassword(target.id, newPassword)
+                passwordTarget = null
+            },
+        )
+    }
+}
+
+@Composable
+private fun UserCard(
+    user: UserAccount,
+    canChange: Boolean,
+    onEdit: () -> Unit,
+    onToggleActive: () -> Unit,
+    onResetPassword: () -> Unit,
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = user.fullName.ifBlank { user.username },
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                Text(text = "@${user.username}", style = MaterialTheme.typography.bodySmall)
+                Text(
+                    text = "${user.role.label()} · " + stringResource(
+                        if (user.isActive) R.string.users_active else R.string.users_inactive,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            if (canChange) {
+                TextButton(onClick = { menuOpen = true }) {
+                    Text("⋮")
+                }
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.users_edit)) },
+                        onClick = { menuOpen = false; onEdit() },
+                    )
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                stringResource(
+                                    if (user.isActive) R.string.users_deactivate else R.string.users_activate,
+                                ),
+                            )
+                        },
+                        onClick = { menuOpen = false; onToggleActive() },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.users_reset_password)) },
+                        onClick = { menuOpen = false; onResetPassword() },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun UserEditorDialog(
+    existing: UserAccount?,
+    onDismiss: () -> Unit,
+    onSubmit: (username: String, password: String, email: String?, fullName: String, role: String) -> Unit,
+) {
+    var username by remember { mutableStateOf(existing?.username.orEmpty()) }
+    var password by remember { mutableStateOf("") }
+    var email by remember { mutableStateOf(existing?.email.orEmpty()) }
+    var fullName by remember { mutableStateOf(existing?.fullName.orEmpty()) }
+    var role by remember { mutableStateOf(existing?.role?.wire ?: UserRole.RECEPCION.wire) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(stringResource(if (existing == null) R.string.users_new else R.string.users_edit))
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = username,
+                    onValueChange = { username = it },
+                    label = { Text(stringResource(R.string.login_username)) },
+                    singleLine = true,
+                    enabled = existing == null,
+                )
+                if (existing == null) {
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = { password = it },
+                        label = { Text(stringResource(R.string.login_password)) },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                    )
+                }
+                OutlinedTextField(
+                    value = fullName,
+                    onValueChange = { fullName = it },
+                    label = { Text(stringResource(R.string.field_full_name)) },
+                    singleLine = true,
+                )
+                OutlinedTextField(
+                    value = email,
+                    onValueChange = { email = it },
+                    label = { Text(stringResource(R.string.field_email)) },
+                    singleLine = true,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(UserRole.VETERINARIO, UserRole.RECEPCION, UserRole.ADMINISTRACION).forEach { option ->
+                        FilterChip(
+                            selected = role == option.wire,
+                            onClick = { role = option.wire },
+                            label = { Text(option.label()) },
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSubmit(username, password, email.ifBlank { null }, fullName, role) },
+                enabled = username.isNotBlank() && (existing != null || password.length >= 8),
+            ) {
+                Text(stringResource(R.string.save))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
+        },
+    )
+}
+
+@Composable
+private fun PasswordDialog(onDismiss: () -> Unit, onSubmit: (String) -> Unit) {
+    var password by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.users_reset_password)) },
+        text = {
+            OutlinedTextField(
+                value = password,
+                onValueChange = { password = it },
+                label = { Text(stringResource(R.string.settings_new_password)) },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+            )
+        },
+        confirmButton = {
+            Button(onClick = { onSubmit(password) }, enabled = password.length >= 8) {
+                Text(stringResource(R.string.save))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
+        },
+    )
+}

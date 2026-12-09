@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MedVet</string>
+
+    <string name="login_title">MedVet</string>
+    <string name="login_subtitle">Ingresá con tu cuenta de la clínica</string>
+    <string name="login_username">Usuario</string>
+    <string name="login_password">Contraseña</string>
+    <string name="login_submit">Ingresar</string>
+    <string name="login_in_progress">Ingresando…</string>
+
+    <string name="error_credentials">Usuario o contraseña incorrectos.</string>
+    <string name="error_lockout">Demasiados intentos fallidos. Esperá unos minutos antes de reintentar.</string>
+    <string name="error_forbidden">Tu rol no tiene permiso para esta acción.</string>
+    <string name="error_network">No se pudo conectar con el servidor.</string>
+    <string name="error_generic">Ocurrió un error inesperado.</string>
+    <string name="error_required">Completá este campo.</string>
+
+    <string name="nav_home">Inicio</string>
+    <string name="nav_users">Usuarios</string>
+    <string name="nav_settings">Ajustes</string>
+    <string name="nav_profile">Perfil</string>
+
+    <string name="home_title">Pulso del día</string>
+    <string name="home_placeholder">Los indicadores de agenda llegan en el próximo bloque.</string>
+
+    <string name="profile_title">Perfil</string>
+    <string name="profile_role">Rol</string>
+    <string name="profile_logout">Cerrar sesión</string>
+
+    <string name="settings_title">Ajustes</string>
+    <string name="settings_language">Idioma</string>
+    <string name="settings_server">URL del servidor (solo debug)</string>
+    <string name="settings_server_save">Guardar URL</string>
+    <string name="settings_clinic">Configuración clínica</string>
+    <string name="settings_currency">Símbolo de moneda</string>
+    <string name="settings_pagination">Paginación por defecto</string>
+    <string name="settings_footer">Pie de documento</string>
+    <string name="settings_save">Guardar</string>
+    <string name="settings_password">Cambiar contraseña</string>
+    <string name="settings_current_password">Contraseña actual</string>
+    <string name="settings_new_password">Contraseña nueva</string>
+    <string name="settings_password_updated">Contraseña actualizada.</string>
+    <string name="settings_saved">Cambios guardados.</string>
+
+    <string name="users_title">Usuarios</string>
+    <string name="users_search">Buscar por usuario, email o nombre</string>
+    <string name="users_include_inactive">Incluir inactivos</string>
+    <string name="users_new">Nuevo usuario</string>
+    <string name="users_edit">Editar</string>
+    <string name="users_deactivate">Desactivar</string>
+    <string name="users_activate">Reactivar</string>
+    <string name="users_reset_password">Cambiar clave</string>
+    <string name="users_empty">Sin usuarios para mostrar.</string>
+    <string name="users_active">Activo</string>
+    <string name="users_inactive">Inactivo</string>
+
+    <string name="field_full_name">Nombre completo</string>
+    <string name="field_email">Email</string>
+    <string name="field_role">Rol</string>
+    <string name="save">Guardar</string>
+    <string name="cancel">Cancelar</string>
+    <string name="retry">Reintentar</string>
+
+    <string name="role_admin">Administrador</string>
+    <string name="role_administracion">Administración</string>
+    <string name="role_veterinario">Veterinario</string>
+    <string name="role_recepcion">Recepción</string>
+</resources>

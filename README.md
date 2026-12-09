@@ -2,7 +2,7 @@
 
 Port nativo **Android (Kotlin + Jetpack Compose)** y backend **API REST (FastAPI + PostgreSQL)** de **MedVet**, orientado al **uso interno de la clínica veterinaria** (roles `veterinario`, `recepcion`, `administracion` y `admin`), con arquitectura **offline-first** y sincronización diferida hacia servidor propio en Railway.
 
-> **Estado actual:** Fase 0 (Bootstrap). Documentación fundacional Android, contrato API y bosquejo inicial del servidor en `server/` listos. Sin código Android aún (`app/` se crea en Fase 1).
+> **Estado actual:** Fase 1. Backend con auth/RBAC/usuarios/config clínica en `server/` y cliente Android en `app/` con scaffold MAD, login, shell por permisos, perfil, ajustes y ABM de usuarios.
 
 ## Estructura del repositorio
 
@@ -11,6 +11,10 @@ medvet-android/
 ├── AGENTS.md                         # Flujo Git del repo (dev -> main + ramas cortas)
 ├── CONTEXT.md                        # Glosario canónico de dominio (MedVet + sync Android)
 ├── README.md                         # Visión general, stacks y comandos rápidos
+├── app/                              # Cliente Android (Kotlin + Compose)
+│   ├── build.gradle.kts
+│   └── src/main/java/com/medvet/android/
+├── gradle/libs.versions.toml         # Version catalog (AGP, Kotlin, Compose, Hilt, Room)
 ├── docs/
 │   ├── ARCHITECTURE_ANDROID.md       # Stack MAD, capas UDF, Room SSOT, WorkManager y seguridad
 │   ├── DOMAIN_AND_PARITY.md          # Matriz de paridad medvet -> Android, permisos y entidades
@@ -72,3 +76,24 @@ pytest -v
 ```
 
 Endpoints iniciales disponibles en `/health`, `/docs` y `/api/v1/info`.
+
+## Arranque rápido del cliente Android (`app/`)
+
+Requiere JDK 21+ (el JBR de Android Studio sirve) y el SDK en `ANDROID_HOME` (`~/Android/Sdk` con `android-37.0` y `build-tools 36.0.0`).
+
+```bash
+export JAVA_HOME=~/Descargas/android-studio/jbr   # o cualquier JDK 21+
+export ANDROID_HOME=~/Android/Sdk
+
+./gradlew :app:assembleDebug
+./gradlew :app:testDebugUnitTest
+
+# Apuntar el build debug a otro backend (por defecto http://10.0.2.2:8000/)
+./gradlew :app:assembleDebug -PmedvetBaseUrl=http://192.168.0.202:8000/
+
+# Contrato real contra un backend local levantado en 127.0.0.1:8000
+MEDVET_API_URL=http://127.0.0.1:8000/ MEDVET_API_USER=admin \
+MEDVET_API_PASSWORD=... ./gradlew :app:testDebugUnitTest --tests "*BackendContractTest*"
+```
+
+En builds `debug` la URL del servidor también se puede cambiar desde **Ajustes**. En `release` el tráfico es HTTPS estricto (`network_security_config.xml`).
