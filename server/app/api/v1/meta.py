@@ -1,0 +1,28 @@
+from fastapi import APIRouter
+
+from app.core.config import get_settings
+from app.schemas.health import ApiInfoOut
+
+router = APIRouter(tags=["meta"])
+
+
+@router.get("/info", response_model=ApiInfoOut)
+def api_info() -> ApiInfoOut:
+    settings = get_settings()
+    return ApiInfoOut(
+        service=settings.app_name,
+        version=settings.app_version,
+        environment=settings.environment,
+        timezone=settings.timezone,
+        currency_symbol=settings.currency_symbol,
+        modules={
+            "health": "ready",
+            "auth": "ready",
+            "clients": "skeleton",
+            "animals": "skeleton",
+            "appointments": "skeleton",
+            "services": "planned",
+            "payments": "planned",
+            "inventory": "planned",
+        },
+    )
