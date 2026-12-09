@@ -1,0 +1,38 @@
+# Python / Server
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.db
+*.sqlite3
+*.sqlite
+.env
+.env.*
+!.env.example
+
+# Android / Gradle (futuro cliente)
+.gradle/
+build/
+*/build/
+local.properties
+.idea/
+*.iml
+*.jks
+*.keystore
+keystore.properties
+captures/
+.cxx/
+*.apk
+*.aab
+
+# Railway / SO / Editor
+.railway/
+.DS_Store
+Thumbs.db
+*.swp
+*~
