@@ -28,9 +28,9 @@ def test_login_refresh_and_protected_endpoints(
     assert me.status_code == 200
     assert me.json()["username"] == "dr.lopez"
 
-    # Endpoints skeleton autenticados
-    assert client.get("/api/v1/clients", headers=headers).json() == []
-    assert client.get("/api/v1/animals", headers=headers).json() == []
+    # Endpoints de dominio autenticados: el veterinario no administra clientes
+    assert client.get("/api/v1/clients", headers=headers).status_code == 403
+    assert client.get("/api/v1/animals", headers=headers).json()["items"] == []
     assert client.get("/api/v1/appointments", headers=headers).json() == []
 
     # Refresh token válido

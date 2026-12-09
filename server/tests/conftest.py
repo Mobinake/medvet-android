@@ -7,7 +7,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from app.core.database import Base, get_db
+from app.core.database import Base, enable_sqlite_foreign_keys, get_db
 from app.core.security import hash_password
 from app.main import create_app
 from app.models.user import User, UserRole
@@ -20,6 +20,7 @@ def db_session() -> Generator[Session, None, None]:
         connect_args={"check_same_thread": False},
         poolclass=StaticPool,
     )
+    enable_sqlite_foreign_keys(engine)
     TestingSessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
     Base.metadata.create_all(bind=engine)
 
@@ -158,3 +159,51 @@ def auth_headers(client: TestClient) -> Callable[[str, str], dict[str, str]]:
         return {"Authorization": f"Bearer {response.json()['access_token']}"}
 
     return _headers
+
+
+@pytest.fixture()
+def catalog_refs(db_session: Session) -> dict[str, int]:
+    from sqlalchemy import select
+
+    from app.core.seed import seed_catalogs
+    from app.models.catalog import Breed, Color, Specie
+
+    seed_catalogs(db_session)
+    specie = db_session.scalar(select(Specie).where(Specie.name == "Canino"))
+    assert specie is not None
+    breed = db_session.scalar(select(Breed).where(Breed.specie_id == specie.id))
+    color = db_session.scalar(select(Color).where(Color.specie_id == specie.id))
+    assert breed is not None and color is not None
+    return {"specie_id": specie.id, "breed_id": breed.id, "color_id": color.id}
+
+
+@pytest.fixture()
+def sample_client(db_session: Session) -> dict[str, int]:
+    from app.models.client import Client
+
+    client = Client(name="Juan Pérez", cedula="1234567", city="Asunción")
+    db_session.add(client)
+    db_session.commit()
+    db_session.refresh(client)
+    return {"id": client.id}
+
+
+@pytest.fixture()
+def invitado_password() -> str:
+    return secrets.token_urlsafe(16)
+
+
+@pytest.fixture()
+def invitado_user(db_session: Session, invitado_password: str) -> User:
+    user = User(
+        username="invitado",
+        email="invitado@medvet.local",
+        full_name="Invitado",
+        hashed_password=hash_password(invitado_password),
+        role="invitado",
+        is_active=True,
+    )
+    db_session.add(user)
+    db_session.commit()
+    db_session.refresh(user)
+    return user

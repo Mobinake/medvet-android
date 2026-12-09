@@ -60,8 +60,22 @@ Estos endpoints **existen hoy y están probados** en `server/`:
 | `POST` | `/api/v1/users/{id}/password` | Permiso `custom_user.change_user` | Cambio de clave por administrador; revoca las sesiones del usuario. |
 | `GET` | `/api/v1/config/clinic` | Bearer | Configuración clínica global (`currency_symbol`, `pagination`, `document_footer`, `logo_url`). |
 | `PATCH` | `/api/v1/config/clinic` | Permiso `configuration.change_page` | Actualiza la configuración clínica (parcial). |
-| `GET` | `/api/v1/clients` | Bearer | Listado inicial de clientes (`limit`, `offset`) desde PostgreSQL. |
-| `GET` | `/api/v1/animals` | Bearer | Listado inicial de animales (`owner_id`, `limit`, `offset`) desde PostgreSQL. |
+| `GET` | `/api/v1/catalogs/species` | Bearer | Especies del catálogo (seed idempotente de base). |
+| `POST` | `/api/v1/catalogs/species` | Permiso `animal.add_specie` | Alta de especie (`409` si el nombre existe). |
+| `PATCH`/`DELETE` | `/api/v1/catalogs/species/{id}` | `animal.change_specie` / `animal.delete_specie` | Edición y borrado (cascada a razas/colores; `409` si hay animales). |
+| `GET` | `/api/v1/catalogs/breeds` | Bearer | Razas, filtrables por `?specie_id=`. |
+| `POST` | `/api/v1/catalogs/breeds` | Permiso `animal.add_breed` | Alta de raza por especie. |
+| `GET` | `/api/v1/catalogs/colors` | Bearer | Colores, filtrables por `?specie_id=`. |
+| `POST` | `/api/v1/catalogs/colors` | Permiso `animal.add_color` | Alta de color por especie. |
+| `GET` | `/api/v1/clients` | Permiso `client.view_client` | Listado paginado con `q` (nombre, cédula, email, teléfono) y `updated_since`. |
+| `POST` | `/api/v1/clients` | Permiso `client.add_client` | Alta con contactos anidados y `Idempotency-Key`; aviso no bloqueante `warnings: ["duplicate_name"]`. |
+| `GET`/`PATCH`/`DELETE` | `/api/v1/clients/{id}` | `client.view_client` / `client.change_client` / `client.delete_client` | Detalle, edición (reemplaza contactos si se envían) y borrado (`409` si tiene animales). |
+| `GET` | `/api/v1/clients/{id}/delete-check` | Permiso `client.view_client` | Conteo de dependencias antes de borrar. |
+| `GET` | `/api/v1/clients/export.csv` | Permiso `client.view_client` | Export CSV `clientes.csv`. |
+| `GET` | `/api/v1/animals` | Permiso `animal.view_animal` | Listado paginado con `q`, `owner_id` y `updated_since`. |
+| `POST` | `/api/v1/animals` | Permiso `animal.add_animal` | Alta con FKs de catálogo (`422` si raza/color no pertenecen a la especie) e `Idempotency-Key`. |
+| `GET`/`PATCH`/`DELETE` | `/api/v1/animals/{id}` | `animal.view_animal` / `animal.change_animal` / `animal.delete_animal` | Detalle, edición y borrado; el rol `veterinario` recibe `403` al borrar. |
+| `GET` | `/api/v1/animals/{id}/delete-check` | Permiso `animal.view_animal` | Conteo de dependencias (`citas`, `total`). |
 | `GET` | `/api/v1/appointments` | Bearer | Listado inicial de citas (`status`, `limit`, `offset`) desde PostgreSQL. |
 
 ### Matriz RBAC
@@ -105,11 +119,6 @@ Un editor con rol `administracion` recibe `403` al intentar modificar cuentas co
 ## 3. Endpoints planificados (Fases 1 a 4)
 
 Se implementarán de forma incremental con sus tests y migraciones Alembic correspondientes:
-
-### Fase 1 — Catálogos, Clientes y Animales completos
-- `GET /api/v1/catalogs/species`, `/breeds?specie_id=...`, `/colors?specie_id=...`
-- `POST /api/v1/clients`, `GET /api/v1/clients/{id}`, `PATCH /api/v1/clients/{id}` (incluye `ClientContact` y `updated_since`)
-- `POST /api/v1/animals`, `GET /api/v1/animals/{id}`, `PATCH /api/v1/animals/{id}`, `DELETE /api/v1/animals/{id}` (bloqueado para rol `veterinario`)
 
 ### Fase 2 — Agenda y Pulso del día
 - `GET /api/v1/appointments/pulse?date=YYYY-MM-DD` (conteos por estado y próximos turnos del día)
