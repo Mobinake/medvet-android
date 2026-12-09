@@ -1,0 +1,143 @@
+from collections.abc import Callable
+
+from fastapi.testclient import TestClient
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.models.animal import Animal
+from app.models.catalog import Breed, Specie
+from app.models.user import User
+
+API = "/api/v1/catalogs"
+
+
+def test_seed_idempotente_y_filtros(
+    client: TestClient,
+    db_session: Session,
+    catalog_refs: dict[str, int],
+    admin_user: User,
+    admin_password: str,
+    auth_headers: Callable[[str, str], dict[str, str]],
+) -> None:
+    headers = auth_headers(admin_user.username, admin_password)
+
+    species = client.get(f"{API}/species", headers=headers).json()
+    assert len(species) >= 6
+
+    from app.core.seed import seed_catalogs
+
+    seed_catalogs(db_session)
+    total_species = db_session.scalar(select(func.count()).select_from(Specie))
+    assert total_species == len(species)
+
+    breeds = client.get(
+        f"{API}/breeds",
+        params={"specie_id": catalog_refs["specie_id"]},
+        headers=headers,
+    ).json()
+    assert breeds
+    assert all(item["specie_id"] == catalog_refs["specie_id"] for item in breeds)
+
+    colors = client.get(
+        f"{API}/colors",
+        params={"specie_id": catalog_refs["specie_id"]},
+        headers=headers,
+    ).json()
+    assert colors
+
+
+def test_alta_de_catalogo_y_duplicado(
+    client: TestClient,
+    db_session: Session,
+    catalog_refs: dict[str, int],
+    admin_user: User,
+    admin_password: str,
+    auth_headers: Callable[[str, str], dict[str, str]],
+) -> None:
+    headers = auth_headers(admin_user.username, admin_password)
+
+    creada = client.post(f"{API}/species", json={"name": "Anfibio"}, headers=headers)
+    assert creada.status_code == 201
+    specie_id = creada.json()["id"]
+
+    duplicada = client.post(f"{API}/species", json={"name": "Anfibio"}, headers=headers)
+    assert duplicada.status_code == 409
+
+    raza = client.post(
+        f"{API}/breeds",
+        json={"name": "Rana verde", "specie_id": specie_id},
+        headers=headers,
+    )
+    assert raza.status_code == 201
+    repetida = client.post(
+        f"{API}/breeds",
+        json={"name": "Rana verde", "specie_id": specie_id},
+        headers=headers,
+    )
+    assert repetida.status_code == 409
+
+
+def test_cascada_especie_raza_color(
+    client: TestClient,
+    db_session: Session,
+    admin_user: User,
+    admin_password: str,
+    auth_headers: Callable[[str, str], dict[str, str]],
+) -> None:
+    headers = auth_headers(admin_user.username, admin_password)
+    creada = client.post(f"{API}/species", json={"name": "Temporal"}, headers=headers)
+    specie_id = creada.json()["id"]
+    client.post(
+        f"{API}/breeds",
+        json={"name": "Raza temporal", "specie_id": specie_id},
+        headers=headers,
+    )
+    client.post(
+        f"{API}/colors",
+        json={"name": "Color temporal", "specie_id": specie_id},
+        headers=headers,
+    )
+
+    borrado = client.delete(f"{API}/species/{specie_id}", headers=headers)
+    assert borrado.status_code == 204
+
+    quedan_razas = db_session.scalar(
+        select(func.count()).select_from(Breed).where(Breed.specie_id == specie_id),
+    )
+    assert quedan_razas == 0
+
+
+def test_no_borra_especie_en_uso(
+    client: TestClient,
+    db_session: Session,
+    catalog_refs: dict[str, int],
+    sample_client: dict[str, int],
+    admin_user: User,
+    admin_password: str,
+    auth_headers: Callable[[str, str], dict[str, str]],
+) -> None:
+    headers = auth_headers(admin_user.username, admin_password)
+    db_session.add(
+        Animal(
+            owner_id=sample_client["id"],
+            specie_id=catalog_refs["specie_id"],
+            breed_id=catalog_refs["breed_id"],
+            color_id=catalog_refs["color_id"],
+            name="Firulais",
+        ),
+    )
+    db_session.commit()
+
+    borrado = client.delete(f"{API}/species/{catalog_refs['specie_id']}", headers=headers)
+    assert borrado.status_code == 409
+
+
+def test_sin_permiso_de_catalogo(
+    client: TestClient,
+    invitado_user: User,
+    invitado_password: str,
+    auth_headers: Callable[[str, str], dict[str, str]],
+) -> None:
+    headers = auth_headers(invitado_user.username, invitado_password)
+    assert client.get(f"{API}/species", headers=headers).status_code == 200
+    assert client.post(f"{API}/species", json={"name": "X"}, headers=headers).status_code == 403

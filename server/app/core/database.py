@@ -1,6 +1,6 @@
 from collections.abc import Generator
 
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.core.config import get_settings
@@ -14,11 +14,25 @@ def _build_engine(database_url: str):
     connect_args: dict[str, object] = {}
     if database_url.startswith("sqlite"):
         connect_args["check_same_thread"] = False
-    return create_engine(
+    engine = create_engine(
         database_url,
         pool_pre_ping=True,
         connect_args=connect_args,
     )
+    enable_sqlite_foreign_keys(engine)
+    return engine
+
+
+def enable_sqlite_foreign_keys(engine) -> None:
+    """SQLite ignora ON DELETE CASCADE sin PRAGMA foreign_keys=ON por conexión."""
+    if engine.dialect.name != "sqlite":
+        return
+
+    @event.listens_for(engine, "connect")
+    def _pragma(dbapi_connection, _connection_record):  # noqa: ANN001 - firma de SQLAlchemy
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
 
 
 settings = get_settings()
