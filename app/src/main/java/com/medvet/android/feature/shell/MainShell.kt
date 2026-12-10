@@ -17,23 +17,24 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.navigation.NavBackStackEntry
+import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.medvet.android.R
 import com.medvet.android.domain.model.Permissions
 import com.medvet.android.domain.model.UserAccount
 import com.medvet.android.domain.navigation.NavSection
 import com.medvet.android.domain.navigation.visibleSections
+import com.medvet.android.feature.animals.AnimalDetailScreen
 import com.medvet.android.feature.animals.AnimalFormScreen
 import com.medvet.android.feature.animals.AnimalsScreen
 import com.medvet.android.feature.clients.ClientDetailScreen
@@ -56,7 +57,8 @@ fun MainShell(
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val sections = remember(user) { visibleSections(user) }
-    var selected by rememberSaveable { mutableStateOf(NavSection.HOME) }
+    val currentEntry by navController.currentBackStackEntryAsState()
+    val selected = currentEntry.currentSection()
 
     ModalNavigationDrawer(
         drawerState = drawerState,
@@ -72,7 +74,6 @@ fun MainShell(
                         label = { Text(stringResource(section.labelRes)) },
                         selected = section == selected,
                         onClick = {
-                            selected = section
                             scope.launch { drawerState.close() }
                             navController.navigate(section.route()) {
                                 popUpTo(navController.graph.startDestinationId) { saveState = true }
@@ -105,35 +106,77 @@ fun MainShell(
             ) {
                 composable<HomeRoute> { HomeScreen() }
                 composable<ClientsRoute> {
-                    ClientsScreen(
-                        onOpen = { localId -> navController.navigate(ClientDetailRoute(localId)) },
-                        onNew = { navController.navigate(ClientFormRoute()) },
-                    )
+                    if (user.hasPermission(Permissions.CLIENT_VIEW)) {
+                        ClientsScreen(
+                            canAdd = user.hasPermission(Permissions.CLIENT_ADD),
+                            onOpen = { localId -> navController.navigate(ClientDetailRoute(localId)) },
+                            onNew = { navController.navigate(ClientFormRoute()) },
+                        )
+                    } else {
+                        ForbiddenScreen()
+                    }
                 }
                 composable<ClientDetailRoute> {
-                    ClientDetailScreen(
-                        onEdit = { localId -> navController.navigate(ClientFormRoute(localId)) },
-                        onNewAnimal = { localId ->
-                            navController.navigate(AnimalFormRoute(ownerLocalId = localId))
-                        },
-                    )
+                    if (user.hasPermission(Permissions.CLIENT_VIEW)) {
+                        ClientDetailScreen(
+                            canEdit = user.hasPermission(Permissions.CLIENT_CHANGE),
+                            canAddAnimal = user.hasPermission(Permissions.ANIMAL_ADD),
+                            canDelete = user.hasPermission(Permissions.CLIENT_DELETE),
+                            onEdit = { localId -> navController.navigate(ClientFormRoute(localId)) },
+                            onNewAnimal = { localId ->
+                                navController.navigate(AnimalFormRoute(ownerLocalId = localId))
+                            },
+                            onOpenAnimal = { localId ->
+                                navController.navigate(AnimalDetailRoute(localId))
+                            },
+                            onDeleted = { navController.popBackStack() },
+                        )
+                    } else {
+                        ForbiddenScreen()
+                    }
                 }
                 composable<ClientFormRoute> {
-                    ClientFormScreen(onDone = { navController.popBackStack() })
+                    if (user.hasPermission(Permissions.CLIENT_ADD) ||
+                        user.hasPermission(Permissions.CLIENT_CHANGE)
+                    ) {
+                        ClientFormScreen(onDone = { navController.popBackStack() })
+                    } else {
+                        ForbiddenScreen()
+                    }
                 }
                 composable<AnimalsRoute> {
-                    AnimalsScreen(
-                        onOpen = { localId ->
-                            navController.navigate(AnimalFormRoute(localId = localId))
-                        },
-                        onNew = { navController.navigate(AnimalFormRoute()) },
-                    )
+                    if (user.hasPermission(Permissions.ANIMAL_VIEW)) {
+                        AnimalsScreen(
+                            canAdd = user.hasPermission(Permissions.ANIMAL_ADD),
+                            onOpen = { localId -> navController.navigate(AnimalDetailRoute(localId)) },
+                            onNew = { navController.navigate(AnimalFormRoute()) },
+                        )
+                    } else {
+                        ForbiddenScreen()
+                    }
+                }
+                composable<AnimalDetailRoute> {
+                    if (user.hasPermission(Permissions.ANIMAL_VIEW)) {
+                        AnimalDetailScreen(
+                            canEdit = user.hasPermission(Permissions.ANIMAL_CHANGE),
+                            onEdit = { localId -> navController.navigate(AnimalFormRoute(localId = localId)) },
+                            onClose = { navController.popBackStack() },
+                        )
+                    } else {
+                        ForbiddenScreen()
+                    }
                 }
                 composable<AnimalFormRoute> {
-                    AnimalFormScreen(
-                        canDelete = user.hasPermission(Permissions.ANIMAL_DELETE),
-                        onClose = { navController.popBackStack() },
-                    )
+                    if (user.hasPermission(Permissions.ANIMAL_ADD) ||
+                        user.hasPermission(Permissions.ANIMAL_CHANGE)
+                    ) {
+                        AnimalFormScreen(
+                            canDelete = user.hasPermission(Permissions.ANIMAL_DELETE),
+                            onClose = { navController.popBackStack() },
+                        )
+                    } else {
+                        ForbiddenScreen()
+                    }
                 }
                 composable<UsersRoute> {
                     if (user.hasPermission(Permissions.USER_VIEW)) {
@@ -163,6 +206,22 @@ private fun ForbiddenScreen() {
             text = stringResource(R.string.error_forbidden),
             color = MaterialTheme.colorScheme.error,
         )
+    }
+}
+
+private fun NavBackStackEntry?.currentSection(): NavSection {
+    val entry = this ?: return NavSection.HOME
+    return when {
+        entry.destination.hasRoute<HomeRoute>() -> NavSection.HOME
+        entry.destination.hasRoute<ClientsRoute>() ||
+            entry.destination.hasRoute<ClientDetailRoute>() ||
+            entry.destination.hasRoute<ClientFormRoute>() -> NavSection.CLIENTS
+        entry.destination.hasRoute<AnimalsRoute>() ||
+            entry.destination.hasRoute<AnimalFormRoute>() ||
+            entry.destination.hasRoute<AnimalDetailRoute>() -> NavSection.ANIMALS
+        entry.destination.hasRoute<UsersRoute>() -> NavSection.USERS
+        entry.destination.hasRoute<SettingsRoute>() -> NavSection.SETTINGS
+        else -> NavSection.PROFILE
     }
 }
 

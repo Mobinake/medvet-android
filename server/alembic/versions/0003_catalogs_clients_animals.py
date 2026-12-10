@@ -6,6 +6,7 @@ Create Date: 2026-12-09 17:30:00
 """
 
 from collections.abc import Sequence
+from datetime import UTC, datetime
 
 import sqlalchemy as sa
 
@@ -162,11 +163,8 @@ def upgrade() -> None:
     )
 
     with op.batch_alter_table("animals") as batch:
-        batch.drop_column("specie")
-        batch.drop_column("breed")
-        batch.drop_column("color")
-        batch.add_column(sa.Column("specie_id", sa.Integer(), nullable=False))
-        batch.add_column(sa.Column("breed_id", sa.Integer(), nullable=False))
+        batch.add_column(sa.Column("specie_id", sa.Integer(), nullable=True))
+        batch.add_column(sa.Column("breed_id", sa.Integer(), nullable=True))
         batch.add_column(sa.Column("color_id", sa.Integer(), nullable=True))
         batch.add_column(sa.Column("fur", sa.String(length=5), nullable=True))
         batch.add_column(
@@ -185,6 +183,15 @@ def upgrade() -> None:
             nullable=False,
             server_default="",
         )
+
+    _backfill_animal_catalogs()
+
+    with op.batch_alter_table("animals") as batch:
+        batch.alter_column("specie_id", existing_type=sa.Integer(), nullable=False)
+        batch.alter_column("breed_id", existing_type=sa.Integer(), nullable=False)
+        batch.drop_column("specie")
+        batch.drop_column("breed")
+        batch.drop_column("color")
         batch.create_foreign_key(
             "fk_animals_specie_id", "species", ["specie_id"], ["id"], ondelete="RESTRICT"
         )
@@ -206,6 +213,90 @@ def upgrade() -> None:
         sqlite_where=sa.text("microchip <> ''"),
         postgresql_where=sa.text("microchip <> ''"),
     )
+
+
+def _backfill_animal_catalogs() -> None:
+    """Resuelve specie/breed/color textuales a IDs antes de aplicar NOT NULL."""
+    bind = op.get_bind()
+    animals = bind.execute(
+        sa.text("SELECT id, specie, breed, color FROM animals"),
+    ).mappings().all()
+    if not animals:
+        return
+
+    species: dict[str, int] = {}
+    for row in bind.execute(sa.text("SELECT id, name FROM species")).mappings():
+        species[row["name"].strip().lower()] = row["id"]
+    breeds: dict[tuple[int, str], int] = {}
+    for row in bind.execute(sa.text("SELECT id, specie_id, name FROM breeds")).mappings():
+        breeds[(row["specie_id"], row["name"].strip().lower())] = row["id"]
+    colors: dict[tuple[int, str], int] = {}
+    for row in bind.execute(sa.text("SELECT id, specie_id, name FROM colors")).mappings():
+        colors[(row["specie_id"], row["name"].strip().lower())] = row["id"]
+
+    now = datetime.now(UTC).replace(tzinfo=None)
+
+    def _specie_id(raw: str | None) -> int:
+        name = (raw or "").strip() or "Sin clasificar"
+        key = name.lower()
+        if key not in species:
+            bind.execute(
+                sa.text(
+                    "INSERT INTO species (name, created_at, updated_at) "
+                    "VALUES (:name, :now, :now)",
+                ),
+                {"name": name, "now": now},
+            )
+            species[key] = bind.execute(
+                sa.text("SELECT id FROM species WHERE lower(name) = :key"),
+                {"key": key},
+            ).scalar_one()
+        return species[key]
+
+    def _catalog_id(
+        table: str,
+        cache: dict[tuple[int, str], int],
+        specie_id: int,
+        raw: str | None,
+        default: str,
+    ) -> int:
+        name = (raw or "").strip() or default
+        key = (specie_id, name.lower())
+        if key not in cache:
+            bind.execute(
+                sa.text(
+                    f"INSERT INTO {table} (name, specie_id, created_at, updated_at) "
+                    "VALUES (:name, :specie_id, :now, :now)",
+                ),
+                {"name": name, "specie_id": specie_id, "now": now},
+            )
+            cache[key] = bind.execute(
+                sa.text(
+                    f"SELECT id FROM {table} WHERE specie_id = :specie_id "
+                    "AND lower(name) = :name",
+                ),
+                {"specie_id": specie_id, "name": key[1]},
+            ).scalar_one()
+        return cache[key]
+
+    for row in animals:
+        specie_id = _specie_id(row["specie"])
+        breed_id = _catalog_id("breeds", breeds, specie_id, row["breed"], "Mestizo")
+        color_id: int | None = None
+        if (row["color"] or "").strip():
+            color_id = _catalog_id("colors", colors, specie_id, row["color"], "Sin definir")
+        bind.execute(
+            sa.text(
+                "UPDATE animals SET specie_id = :specie_id, breed_id = :breed_id, "
+                "color_id = :color_id WHERE id = :id",
+            ),
+            {
+                "specie_id": specie_id,
+                "breed_id": breed_id,
+                "color_id": color_id,
+                "id": row["id"],
+            },
+        )
 
 
 def downgrade() -> None:

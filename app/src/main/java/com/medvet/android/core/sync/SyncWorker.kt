@@ -7,6 +7,7 @@ import androidx.work.WorkerParameters
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import java.io.IOException
+import retrofit2.HttpException
 
 @HiltWorker
 class SyncWorker @AssistedInject constructor(
@@ -20,6 +21,12 @@ class SyncWorker @AssistedInject constructor(
             Result.success()
         } catch (_: IOException) {
             Result.retry()
+        } catch (error: HttpException) {
+            if (error.code() in RETRYABLE_CODES) Result.retry() else Result.failure()
         }
+    }
+
+    private companion object {
+        val RETRYABLE_CODES = setOf(408, 425, 429, 500, 502, 503, 504)
     }
 }

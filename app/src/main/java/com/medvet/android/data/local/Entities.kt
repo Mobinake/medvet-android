@@ -15,14 +15,36 @@ data class SpecieEntity(
     val name: String,
 )
 
-@Entity(tableName = "breeds", indices = [Index("specieId")])
+@Entity(
+    tableName = "breeds",
+    indices = [Index("specieId")],
+    foreignKeys = [
+        ForeignKey(
+            entity = SpecieEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["specieId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+)
 data class BreedEntity(
     @PrimaryKey val id: Int,
     val name: String,
     val specieId: Int,
 )
 
-@Entity(tableName = "colors", indices = [Index("specieId")])
+@Entity(
+    tableName = "colors",
+    indices = [Index("specieId")],
+    foreignKeys = [
+        ForeignKey(
+            entity = SpecieEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["specieId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+)
 data class ColorEntity(
     @PrimaryKey val id: Int,
     val name: String,
@@ -31,7 +53,7 @@ data class ColorEntity(
 
 @Entity(
     tableName = "clients",
-    indices = [Index(value = ["localId"], unique = true), Index("serverId"), Index("name")],
+    indices = [Index("serverId"), Index("name")],
 )
 data class ClientEntity(
     @PrimaryKey val localId: String,
@@ -77,6 +99,32 @@ data class ClientContactEntity(
 @Entity(
     tableName = "animals",
     indices = [Index("ownerLocalId"), Index("serverId"), Index("name")],
+    foreignKeys = [
+        ForeignKey(
+            entity = ClientEntity::class,
+            parentColumns = ["localId"],
+            childColumns = ["ownerLocalId"],
+            onDelete = ForeignKey.RESTRICT,
+        ),
+        ForeignKey(
+            entity = SpecieEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["specieId"],
+            onDelete = ForeignKey.RESTRICT,
+        ),
+        ForeignKey(
+            entity = BreedEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["breedId"],
+            onDelete = ForeignKey.RESTRICT,
+        ),
+        ForeignKey(
+            entity = ColorEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["colorId"],
+            onDelete = ForeignKey.SET_NULL,
+        ),
+    ],
 )
 data class AnimalEntity(
     @PrimaryKey val localId: String,

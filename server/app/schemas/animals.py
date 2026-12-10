@@ -1,9 +1,13 @@
 from datetime import date, datetime
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 SEXES = ("male", "female")
 FURS = ("long", "short")
+
+_NOT_NULL_FIELDS = frozenset(
+    {"owner_id", "specie_id", "breed_id", "name", "spay_neuter", "is_deceased", "note"},
+)
 
 
 def _not_future(value: date | None, field: str) -> date | None:
@@ -120,8 +124,21 @@ class AnimalUpdate(BaseModel):
 
     @field_validator("microchip")
     @classmethod
-    def _microchip(cls, value: str | None) -> str | None:
-        return None if value is None else clean_microchip(value)
+    def _microchip(cls, value: str | None) -> str:
+        return clean_microchip(value)
+
+    @model_validator(mode="after")
+    def _reject_null_on_required(self) -> "AnimalUpdate":
+        nulls = sorted(
+            field
+            for field in self.model_fields_set
+            if field in _NOT_NULL_FIELDS and getattr(self, field) is None
+        )
+        if nulls:
+            raise ValueError(
+                f"Estos campos no admiten null: {', '.join(nulls)}; enviá el valor vacío.",
+            )
+        return self
 
 
 class AnimalOut(BaseModel):

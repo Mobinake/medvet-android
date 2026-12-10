@@ -1,5 +1,7 @@
 package com.medvet.android.core.network
 
+import com.medvet.android.core.session.SessionBus
+import com.medvet.android.core.session.SessionCleaner
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -34,7 +36,7 @@ class TokenAuthenticatorTest {
                 return true
             }
         }
-        val authenticator = TokenAuthenticator(tokens, refresher)
+        val authenticator = TokenAuthenticator(tokens, refresher, FakeCleaner(), SessionBus())
 
         val retried = authenticator.authenticate(null, unauthorized("viejo"))
 
@@ -45,15 +47,21 @@ class TokenAuthenticatorTest {
     @Test
     fun `sin refresh token no reintenta y limpia la sesion`() {
         val tokens = SessionTokens().apply { set("viejo", null) }
+        val cleaner = FakeCleaner()
+        val bus = SessionBus()
         val authenticator = TokenAuthenticator(
             tokens,
             object : TokenRefresher {
                 override fun refreshSync(refreshToken: String): Boolean = false
             },
+            cleaner,
+            bus,
         )
 
         assertEquals(null, authenticator.authenticate(null, unauthorized("viejo")))
         assertEquals(null, tokens.accessToken)
+        assertEquals(true, cleaner.cleared)
+        assertEquals(1, bus.revoked.value)
     }
 
     @Test
@@ -68,7 +76,7 @@ class TokenAuthenticatorTest {
                 return true
             }
         }
-        val authenticator = TokenAuthenticator(tokens, refresher)
+        val authenticator = TokenAuthenticator(tokens, refresher, FakeCleaner(), SessionBus())
         val pool = Executors.newFixedThreadPool(2)
         val start = CountDownLatch(1)
         val results = List(2) {
@@ -84,5 +92,13 @@ class TokenAuthenticatorTest {
 
         assertEquals(1, calls.get())
         assertEquals(listOf("Bearer nuevo", "Bearer nuevo"), retried.map { it?.header("Authorization") })
+    }
+}
+
+private class FakeCleaner : SessionCleaner {
+    var cleared = false
+
+    override suspend fun clearStored() {
+        cleared = true
     }
 }

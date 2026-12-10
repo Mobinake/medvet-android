@@ -1,9 +1,25 @@
 import re
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 _PHONE_PATTERN = re.compile(r"^[0-9+()\-\s]*$")
+
+_NOT_NULL_FIELDS = frozenset(
+    {
+        "name",
+        "phone",
+        "cellphone",
+        "zipcode",
+        "street",
+        "street_complement",
+        "district",
+        "city",
+        "state",
+        "country",
+        "note",
+    },
+)
 
 
 def clean_phone(value: str | None) -> str:
@@ -125,8 +141,8 @@ class ClientUpdate(BaseModel):
 
     @field_validator("cedula")
     @classmethod
-    def _cedula(cls, value: str | None) -> str | None:
-        return None if value is None else clean_cedula(value)
+    def _cedula(cls, value: str | None) -> str:
+        return clean_cedula(value)
 
     @field_validator("email")
     @classmethod
@@ -137,6 +153,19 @@ class ClientUpdate(BaseModel):
     @classmethod
     def _phone(cls, value: str | None) -> str | None:
         return None if value is None else clean_phone(value)
+
+    @model_validator(mode="after")
+    def _reject_null_on_required(self) -> "ClientUpdate":
+        nulls = sorted(
+            field
+            for field in self.model_fields_set
+            if field in _NOT_NULL_FIELDS and getattr(self, field) is None
+        )
+        if nulls:
+            raise ValueError(
+                f"Estos campos no admiten null: {', '.join(nulls)}; enviá el valor vacío.",
+            )
+        return self
 
 
 class ClientOut(BaseModel):

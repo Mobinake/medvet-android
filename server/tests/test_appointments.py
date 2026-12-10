@@ -1,9 +1,11 @@
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.models.appointment import Appointment
 from app.models.user import User
 
@@ -297,7 +299,9 @@ def test_pulso_y_dashboard(
 ) -> None:
     headers = auth_headers(admin_user.username, admin_password)
     animal_id = _animal(client, headers, catalog_refs, sample_client["id"])
-    hoy = datetime.now(UTC).replace(hour=12, minute=0, second=0, microsecond=0)
+    tz = ZoneInfo(get_settings().timezone)
+    hoy_local = datetime.now(tz).replace(hour=12, minute=0, second=0, microsecond=0)
+    hoy = hoy_local.astimezone(UTC)
     fin = hoy + timedelta(minutes=30)
 
     assert (

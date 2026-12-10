@@ -159,7 +159,8 @@ def test_borrado_y_export_csv(
     assert export.status_code == 200
     assert export.headers["content-type"].startswith("text/csv")
     assert "María González" in export.text
-    assert export.text.splitlines()[0].startswith("id,nombre,cedula")
+    assert export.text.startswith("\ufeff")
+    assert export.text.lstrip("\ufeff").splitlines()[0].startswith("id,nombre,cedula")
 
     assert client.delete(f"{API}/{client_id}", headers=headers).status_code == 204
     assert client.get(f"{API}/{client_id}", headers=headers).status_code == 404

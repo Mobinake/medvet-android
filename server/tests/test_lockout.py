@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.v1.auth import LOCKOUT_WINDOW
+from app.core.config import get_settings
 from app.models.security import LoginAttempt
 from app.models.user import User
 
@@ -43,7 +44,10 @@ def test_bloqueo_es_por_username_mas_ip(
     client: TestClient,
     vet_user: User,
     vet_password: str,
+    monkeypatch: Any,
 ) -> None:
+    monkeypatch.setattr(get_settings(), "trusted_proxies", "testclient")
+
     for _ in range(5):
         assert _login(client, vet_user.username, "clave-incorrecta", ip="10.0.0.1").status_code in (
             401,

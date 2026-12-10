@@ -44,6 +44,14 @@ def _assert_manageable(editor: User, target: User) -> None:
         )
 
 
+def _assert_can_assign_role(editor: User, role: UserRole) -> None:
+    if role == UserRole.ADMIN and not _is_privileged(editor):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Solo un administrador puede crear o promover cuentas admin.",
+        )
+
+
 def _assert_username_free(db: Session, username: str, exclude_id: int | None = None) -> None:
     stmt = select(User.id).where(User.username == username)
     if exclude_id is not None:
@@ -118,8 +126,9 @@ def list_users(
 def create_user(
     payload: UserCreate,
     db: Annotated[Session, Depends(get_db)],
-    _: Annotated[User, Depends(require_permission("custom_user.add_user"))],
+    editor: Annotated[User, Depends(require_permission("custom_user.add_user"))],
 ) -> User:
+    _assert_can_assign_role(editor, payload.role)
     _assert_username_free(db, payload.username)
     _assert_email_free(db, payload.email)
 
@@ -173,14 +182,30 @@ def update_user(
     if "full_name" in data and data["full_name"] is not None:
         target.full_name = data["full_name"].strip()
     if "role" in data and data["role"] is not None:
-        if target.id == editor.id and data["role"] != UserRole.ADMIN:
+        new_role = data["role"]
+        _assert_can_assign_role(editor, new_role)
+        if not _is_privileged(editor) and new_role.value != target.role:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Solo un administrador puede cambiar roles.",
+            )
+        if target.id == editor.id and new_role != UserRole.ADMIN and _is_privileged(editor):
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="No podés quitarte el rol admin a vos mismo.",
             )
-        target.role = data["role"].value
+        if new_role.value != target.role:
+            target.token_version += 1
+        target.role = new_role.value
 
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Usuario o email duplicado.",
+        ) from exc
     db.refresh(target)
     return target
 
@@ -242,7 +267,14 @@ def activate_user(
         target.inactive_username = ""
 
     target.is_active = True
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="El nombre de usuario original ya está en uso.",
+        ) from exc
     db.refresh(target)
     return target
 
@@ -257,6 +289,7 @@ def admin_change_password(
     target = _get_target(db, user_id)
     _assert_manageable(editor, target)
     target.hashed_password = hash_password(payload.new_password)
+    target.token_version += 1
     _revoke_refresh_tokens(db, target.id)
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

@@ -1,5 +1,7 @@
 package com.medvet.android.core.sync
 
+import com.medvet.android.core.session.AuthGateway
+import com.medvet.android.core.session.SessionState
 import com.medvet.android.data.local.AnimalDao
 import com.medvet.android.data.local.AnimalEntity
 import com.medvet.android.data.local.BreedEntity
@@ -19,7 +21,6 @@ import com.medvet.android.data.remote.dto.ClientDto
 import com.medvet.android.data.remote.dto.ClientWriteDto
 import com.medvet.android.data.remote.dto.ContactDto
 import java.io.IOException
-import java.time.Instant
 import javax.inject.Inject
 import javax.inject.Singleton
 import retrofit2.HttpException
@@ -32,6 +33,7 @@ class SyncEngine @Inject constructor(
     private val animalDao: AnimalDao,
     private val pendingOpDao: PendingOpDao,
     private val stateStore: SyncStateStore,
+    private val auth: AuthGateway,
 ) {
     suspend fun sync() {
         push()
@@ -52,36 +54,92 @@ class SyncEngine @Inject constructor(
         catalogDao.upsertSpecies(api.species().map { SpecieEntity(it.id, it.name) })
         catalogDao.upsertBreeds(api.breeds().map { BreedEntity(it.id, it.name, it.specieId) })
         catalogDao.upsertColors(api.colors().map { ColorEntity(it.id, it.name, it.specieId) })
-        pullClients()
+        if (currentPermissions().contains(PERMISSION_CLIENT_VIEW)) {
+            pullClients()
+        }
         pullAnimals()
     }
 
+    private fun currentPermissions(): Set<String> =
+        (auth.state.value as? SessionState.LoggedIn)?.user?.permissions ?: emptySet()
+
     private suspend fun pullClients() {
-        val since = stateStore.lastClientsSync()
-        val page = api.clients(updatedSince = since)
-        page.items.forEach { dto ->
-            val existing = clientDao.findByServerId(dto.id)
-            if (existing != null && existing.syncStatus != SyncStatus.SYNCED) return@forEach
-            val localId = existing?.localId ?: "server-${dto.id}"
-            clientDao.upsert(dto.toEntity(localId, existing))
-            clientDao.clearContacts(localId)
-            clientDao.upsertContacts(
-                dto.contacts.map { ClientContactEntity(clientLocalId = localId, name = it.name, phone = it.phone, cellphone = it.cellphone) },
+        var offset = 0
+        var maxUpdated: String? = null
+        while (true) {
+            val page = api.clients(
+                updatedSince = stateStore.lastClientsSync(),
+                limit = PAGE_SIZE,
+                offset = offset,
             )
+            page.items.forEach { dto ->
+                maxUpdated = later(maxUpdated, dto.updatedAt)
+                val existing = clientDao.findByServerId(dto.id)
+                if (existing != null && existing.syncStatus != SyncStatus.SYNCED) return@forEach
+                val localId = existing?.localId ?: "server-${dto.id}"
+                clientDao.upsert(dto.toEntity(localId, existing))
+                clientDao.clearContacts(localId)
+                clientDao.upsertContacts(
+                    dto.contacts.map {
+                        ClientContactEntity(
+                            clientLocalId = localId,
+                            name = it.name,
+                            phone = it.phone,
+                            cellphone = it.cellphone,
+                        )
+                    },
+                )
+            }
+            offset += page.items.size
+            if (page.items.isEmpty() || offset >= page.total) break
         }
-        stateStore.setLastClientsSync(Instant.now().toString())
+        maxUpdated?.let { stateStore.setLastClientsSync(it) }
     }
 
     private suspend fun pullAnimals() {
-        val since = stateStore.lastAnimalsSync()
-        val page = api.animals(updatedSince = since)
-        page.items.forEach { dto ->
-            val existing = animalDao.findByServerId(dto.id)
-            if (existing != null && existing.syncStatus != SyncStatus.SYNCED) return@forEach
-            val owner = clientDao.findByServerId(dto.ownerId) ?: return@forEach
-            animalDao.upsert(dto.toEntity(existing?.localId ?: "server-${dto.id}", owner.localId, existing))
+        var offset = 0
+        var maxUpdated: String? = null
+        while (true) {
+            val page = api.animals(
+                updatedSince = stateStore.lastAnimalsSync(),
+                limit = PAGE_SIZE,
+                offset = offset,
+            )
+            page.items.forEach { dto ->
+                maxUpdated = later(maxUpdated, dto.updatedAt)
+                val existing = animalDao.findByServerId(dto.id)
+                if (existing != null && existing.syncStatus != SyncStatus.SYNCED) return@forEach
+                val ownerLocalId = ownerLocalId(dto.ownerId)
+                animalDao.upsert(
+                    dto.toEntity(existing?.localId ?: "server-${dto.id}", ownerLocalId, existing),
+                )
+            }
+            offset += page.items.size
+            if (page.items.isEmpty() || offset >= page.total) break
         }
-        stateStore.setLastAnimalsSync(Instant.now().toString())
+        maxUpdated?.let { stateStore.setLastAnimalsSync(it) }
+    }
+
+    private suspend fun ownerLocalId(ownerServerId: Int): String {
+        val existing = clientDao.findByServerId(ownerServerId)
+        if (existing != null) return existing.localId
+        // why: el animal importa aunque el rol no pueda listar clientes — #30
+        val placeholderId = "server-$ownerServerId"
+        val placeholder = ClientEntity(
+            localId = placeholderId,
+            serverId = ownerServerId,
+            name = "Cliente #$ownerServerId",
+            syncStatus = SyncStatus.SYNCED,
+            updatedAt = System.currentTimeMillis(),
+        )
+        clientDao.upsert(placeholder)
+        return placeholderId
+    }
+
+    private fun later(current: String?, candidate: String): String? {
+        if (candidate.isBlank()) return current
+        if (current.isNullOrBlank()) return candidate
+        return maxOf(current, candidate)
     }
 
     private suspend fun pushClient(op: PendingSyncOpEntity) {
@@ -264,6 +322,8 @@ class SyncEngine @Inject constructor(
         const val OP_UPDATE = "update"
         const val OP_DELETE = "delete"
 
+        private const val PAGE_SIZE = 200
+        private const val PERMISSION_CLIENT_VIEW = "client.view_client"
         private val CONFLICT_CODES = setOf(400, 409, 422)
     }
 }

@@ -12,11 +12,15 @@ import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
+interface SyncTrigger {
+    fun requestSync()
+}
+
 @Singleton
 class SyncScheduler @Inject constructor(
     @param:ApplicationContext private val context: Context,
-) {
-    fun requestSync() {
+) : SyncTrigger {
+    override fun requestSync() {
         val request = OneTimeWorkRequestBuilder<SyncWorker>()
             .setConstraints(
                 Constraints.Builder()
@@ -27,7 +31,7 @@ class SyncScheduler @Inject constructor(
             .build()
         WorkManager.getInstance(context).enqueueUniqueWork(
             WORK_NAME,
-            ExistingWorkPolicy.KEEP,
+            ExistingWorkPolicy.APPEND_OR_REPLACE,
             request,
         )
     }

@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
@@ -12,6 +13,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -27,8 +29,9 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.medvet.android.BuildConfig
 import com.medvet.android.R
-import com.medvet.android.ui.messageRes
+import com.medvet.android.ui.messageText
 
 @Composable
 fun LoginScreen(viewModel: LoginViewModel = hiltViewModel()) {
@@ -39,6 +42,7 @@ fun LoginScreen(viewModel: LoginViewModel = hiltViewModel()) {
             .fillMaxSize()
             .safeDrawingPadding()
             .verticalScroll(rememberScrollState())
+            .imePadding()
             .padding(horizontal = 24.dp, vertical = 32.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -85,7 +89,7 @@ fun LoginScreen(viewModel: LoginViewModel = hiltViewModel()) {
         val error = state.error
         if (error != null) {
             Text(
-                text = stringResource(error.messageRes()),
+                text = error.messageText(),
                 color = MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.bodyMedium,
             )
@@ -111,6 +115,28 @@ fun LoginScreen(viewModel: LoginViewModel = hiltViewModel()) {
                 Text(stringResource(R.string.login_in_progress))
             } else {
                 Text(stringResource(R.string.login_submit))
+            }
+        }
+
+        if (BuildConfig.DEBUG) {
+            HorizontalDivider()
+            Text("URL del servidor (debug)", style = MaterialTheme.typography.titleSmall)
+            OutlinedTextField(
+                value = state.serverUrl,
+                onValueChange = viewModel::onServerUrlChange,
+                label = { Text(stringResource(R.string.settings_server)) },
+                singleLine = true,
+                isError = state.serverUrlError != null,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            state.serverUrlError?.let {
+                Text(text = it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            }
+            if (state.hostChanged) {
+                Text("Host actualizado. Ingresá con tu cuenta del nuevo servidor.")
+            }
+            Button(onClick = viewModel::saveServerUrl, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.settings_server_save))
             }
         }
     }

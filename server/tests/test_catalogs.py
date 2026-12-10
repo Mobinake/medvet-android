@@ -77,6 +77,33 @@ def test_alta_de_catalogo_y_duplicado(
     assert repetida.status_code == 409
 
 
+def test_catalogo_nombres_solo_espacios_devuelve_422(
+    client: TestClient,
+    catalog_refs: dict[str, int],
+    admin_user: User,
+    admin_password: str,
+    auth_headers: Callable[[str, str], dict[str, str]],
+) -> None:
+    headers = auth_headers(admin_user.username, admin_password)
+
+    especie = client.post(f"{API}/species", json={"name": "   "}, headers=headers)
+    assert especie.status_code == 422
+
+    raza = client.post(
+        f"{API}/breeds",
+        json={"name": "   ", "specie_id": catalog_refs["specie_id"]},
+        headers=headers,
+    )
+    assert raza.status_code == 422
+
+    color = client.post(
+        f"{API}/colors",
+        json={"name": "   ", "specie_id": catalog_refs["specie_id"]},
+        headers=headers,
+    )
+    assert color.status_code == 422
+
+
 def test_cascada_especie_raza_color(
     client: TestClient,
     db_session: Session,

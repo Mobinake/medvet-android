@@ -1,9 +1,12 @@
 package com.medvet.android.feature.auth
 
 import androidx.lifecycle.SavedStateHandle
+import com.medvet.android.core.datastore.ServerUrlStorage
 import com.medvet.android.core.network.ApiFailure
 import com.medvet.android.core.session.AuthGateway
 import com.medvet.android.core.session.SessionState
+import com.medvet.android.data.local.LocalDataCleaner
+import com.medvet.android.testing.FakeSyncStateStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -42,7 +45,7 @@ class LoginViewModelTest {
     @Test
     fun `login exitoso limpia el error y la contrasena`() = runTest(dispatcher) {
         val gateway = FakeAuthGateway(Result.success(Unit))
-        val viewModel = LoginViewModel(gateway, SavedStateHandle())
+        val viewModel = viewModel(gateway, SavedStateHandle())
 
         viewModel.onUsernameChange(usuario)
         viewModel.onPasswordChange(clave)
@@ -59,7 +62,7 @@ class LoginViewModelTest {
     @Test
     fun `401 se traduce a credenciales invalidas`() = runTest(dispatcher) {
         val gateway = FakeAuthGateway(Result.failure(ApiFailure.InvalidCredentials()))
-        val viewModel = LoginViewModel(gateway, SavedStateHandle())
+        val viewModel = viewModel(gateway, SavedStateHandle())
 
         viewModel.onUsernameChange(usuario)
         viewModel.onPasswordChange(clave + "x")
@@ -73,7 +76,7 @@ class LoginViewModelTest {
     @Test
     fun `429 se traduce a cuenta bloqueada`() = runTest(dispatcher) {
         val gateway = FakeAuthGateway(Result.failure(ApiFailure.LockedOut(120)))
-        val viewModel = LoginViewModel(gateway, SavedStateHandle())
+        val viewModel = viewModel(gateway, SavedStateHandle())
 
         viewModel.onUsernameChange(usuario)
         viewModel.onPasswordChange(clave + "x")
@@ -88,7 +91,7 @@ class LoginViewModelTest {
     @Test
     fun `campos vacios no llaman al backend`() = runTest(dispatcher) {
         val gateway = FakeAuthGateway(Result.success(Unit))
-        val viewModel = LoginViewModel(gateway, SavedStateHandle())
+        val viewModel = viewModel(gateway, SavedStateHandle())
 
         viewModel.submit()
         advanceUntilIdle()
@@ -100,13 +103,50 @@ class LoginViewModelTest {
     @Test
     fun `el usuario sobrevive a process death via SavedStateHandle`() = runTest(dispatcher) {
         val handle = SavedStateHandle()
-        val first = LoginViewModel(FakeAuthGateway(Result.success(Unit)), handle)
+        val first = viewModel(FakeAuthGateway(Result.success(Unit)), handle)
         first.onUsernameChange(usuario)
 
-        val recreated = LoginViewModel(FakeAuthGateway(Result.success(Unit)), handle)
+        val recreated = viewModel(FakeAuthGateway(Result.success(Unit)), handle)
 
         assertEquals(usuario, recreated.uiState.value.username)
     }
+
+    @Test
+    fun `cambio de host limpia el estado de sincronizacion`() = runTest(dispatcher) {
+        val syncState = FakeSyncStateStore()
+        syncState.setLastClientsSync("2026-12-01T10:00:00Z")
+        syncState.setLastAnimalsSync("2026-12-02T10:00:00Z")
+        val viewModel = viewModel(FakeAuthGateway(Result.success(Unit)), SavedStateHandle(), syncState)
+
+        viewModel.onServerUrlChange("https://otro.medvet.local/")
+        viewModel.saveServerUrl()
+        advanceUntilIdle()
+
+        assertEquals(1, syncState.clearCalls)
+        assertNull(syncState.lastClientsSync())
+        assertNull(syncState.lastAnimalsSync())
+        assertTrue(viewModel.uiState.value.hostChanged)
+    }
+}
+
+private fun viewModel(
+    auth: AuthGateway,
+    handle: SavedStateHandle,
+    syncState: FakeSyncStateStore = FakeSyncStateStore(),
+) = LoginViewModel(auth, FakeServerUrl(), FakeCleaner(), syncState, handle)
+
+private class FakeServerUrl : ServerUrlStorage {
+    private var url: String? = null
+
+    override suspend fun read(): String? = url
+
+    override suspend fun write(url: String) {
+        this.url = url
+    }
+}
+
+private class FakeCleaner : LocalDataCleaner {
+    override suspend fun clearAll() = Unit
 }
 
 private class FakeAuthGateway(private val result: Result<Unit>) : AuthGateway {

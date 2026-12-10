@@ -87,7 +87,6 @@ data class ClinicConfigUpdateDto(
     @SerialName("currency_symbol") val currencySymbol: String? = null,
     val pagination: Int? = null,
     @SerialName("document_footer") val documentFooter: String? = null,
-    @SerialName("logo_url") val logoUrl: String? = null,
 )
 
 @Serializable

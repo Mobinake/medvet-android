@@ -30,6 +30,7 @@ def _create_token(
     token_type: str,
     expires_delta: timedelta,
     jti: str | None = None,
+    token_version: int | None = None,
 ) -> str:
     settings = get_settings()
     now = datetime.now(UTC)
@@ -42,16 +43,19 @@ def _create_token(
     }
     if jti is not None:
         payload["jti"] = jti
+    if token_version is not None:
+        payload["ver"] = token_version
     return jwt.encode(payload, settings.secret_key, algorithm=settings.jwt_algorithm)
 
 
-def create_access_token(user_id: int, role: str) -> str:
+def create_access_token(user_id: int, role: str, token_version: int = 0) -> str:
     settings = get_settings()
     return _create_token(
         subject=str(user_id),
         role=role,
         token_type="access",
         expires_delta=timedelta(minutes=settings.access_token_expire_minutes),
+        token_version=token_version,
     )
 
 
