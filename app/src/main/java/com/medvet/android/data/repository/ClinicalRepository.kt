@@ -139,6 +139,19 @@ class ClinicalRepository @Inject constructor(
 
     fun observeExamBoosters(): Flow<List<VaccineEntity>> = vaccineDao.observeBoosters()
 
+    suspend fun consultation(localId: String): ConsultationEntity? = consultationDao.get(localId)
+
+    suspend fun vaccine(localId: String): VaccineEntity? = vaccineDao.get(localId)
+
+    suspend fun exam(localId: String): ExamEntity? = examDao.get(localId)
+
+    suspend fun examNamesFor(examLocalId: String): List<ExamNameEntity> {
+        val ids = examDao.nameLocalIds(examLocalId)
+        // why: Room no acepta IN () y un examen recien creado puede no tener refs — #49
+        if (ids.isEmpty()) return emptyList()
+        return catalogDao.examNames(ids)
+    }
+
     suspend fun saveConsultation(draft: ConsultationDraft): Result<String> {
         val type = catalogDao.consultationType(draft.consultationTypeId)
             ?: return Result.failure(IllegalStateException("El tipo de consulta no está disponible."))

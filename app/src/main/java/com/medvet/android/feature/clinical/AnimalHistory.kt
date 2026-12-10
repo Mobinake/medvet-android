@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -21,27 +20,107 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.medvet.android.R
+import com.medvet.android.core.attachments.attachmentMimeType
 import com.medvet.android.data.local.TimelineRow
 import com.medvet.android.data.repository.ClinicalRepository
+import com.medvet.android.data.repository.ExamAttachmentRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 @HiltViewModel
 class AnimalHistoryViewModel @Inject constructor(
     private val repository: ClinicalRepository,
+    private val attachments: ExamAttachmentRepository,
     savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
     val timeline: StateFlow<List<TimelineRow>> = repository
         .observeTimeline(savedStateHandle["localId"] ?: "")
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    private val _detail = MutableStateFlow<ClinicalDetailUiState>(ClinicalDetailUiState.Hidden)
+    val detail: StateFlow<ClinicalDetailUiState> = _detail.asStateFlow()
+
     fun retry(kind: String, localId: String) {
         viewModelScope.launch { repository.retry(kind, localId) }
     }
+
+    fun openDetail(kind: String, localId: String) {
+        _detail.value = ClinicalDetailUiState.Loading
+        viewModelScope.launch {
+            _detail.value = when (kind) {
+                "consultation" -> repository.consultation(localId)
+                    ?.let { ClinicalDetailUiState.Consultation(it) }
+                    ?: missingDetail()
+
+                "vaccine" -> repository.vaccine(localId)
+                    ?.let { ClinicalDetailUiState.Vaccine(it) }
+                    ?: missingDetail()
+
+                else -> {
+                    val exam = repository.exam(localId)
+                    if (exam == null) {
+                        missingDetail()
+                    } else {
+                        ClinicalDetailUiState.Exam(
+                            row = exam,
+                            examNames = repository.examNamesFor(localId).map { it.name },
+                            attachment = attachmentState(exam, attachments::cached),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun closeDetail() {
+        _detail.value = ClinicalDetailUiState.Hidden
+    }
+
+    fun downloadAttachment() {
+        val current = _detail.value as? ClinicalDetailUiState.Exam ?: return
+        val serverId = current.row.serverId ?: return
+        if (current.attachment.downloading) return
+        _detail.value = current.copy(
+            attachment = current.attachment.copy(downloading = true, error = null),
+        )
+        viewModelScope.launch {
+            attachments.download(serverId, current.row.attachmentName).fold(
+                onSuccess = { file ->
+                    updateAttachment(
+                        current.attachment.copy(
+                            fileName = current.row.attachmentName ?: file.name,
+                            mimeType = attachmentMimeType(
+                                null,
+                                current.row.attachmentName ?: file.name,
+                            ),
+                            file = file,
+                            downloading = false,
+                            pendingUpload = false,
+                            error = null,
+                        ),
+                    )
+                },
+                onFailure = { error ->
+                    updateAttachment(
+                        current.attachment.copy(downloading = false, error = attachmentErrorMessage(error)),
+                    )
+                },
+            )
+        }
+    }
+
+    private fun updateAttachment(attachment: AttachmentUiState) {
+        val current = _detail.value as? ClinicalDetailUiState.Exam ?: return
+        _detail.value = current.copy(attachment = attachment)
+    }
+
+    private fun missingDetail() = ClinicalDetailUiState.Failed("No se encontró el registro clínico.")
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -57,6 +136,7 @@ fun AnimalHistorySection(
     viewModel: AnimalHistoryViewModel = hiltViewModel(),
 ) {
     val timeline by viewModel.timeline.collectAsStateWithLifecycle()
+    val detail by viewModel.detail.collectAsStateWithLifecycle()
 
     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         FlowRow(
@@ -94,8 +174,17 @@ fun AnimalHistorySection(
                     row = row,
                     canRetry = true,
                     onRetry = { viewModel.retry(row.kind, row.localId) },
+                    onOpen = { viewModel.openDetail(row.kind, row.localId) },
                 )
             }
         }
+    }
+
+    if (detail != ClinicalDetailUiState.Hidden) {
+        ClinicalDetailSheet(
+            state = detail,
+            onDismiss = viewModel::closeDetail,
+            onDownload = viewModel::downloadAttachment,
+        )
     }
 }

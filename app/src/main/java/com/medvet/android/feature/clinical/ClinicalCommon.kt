@@ -1,5 +1,6 @@
 package com.medvet.android.feature.clinical
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -69,8 +70,13 @@ internal fun TimelineCard(
     row: TimelineRow,
     canRetry: Boolean,
     onRetry: () -> Unit,
+    onOpen: () -> Unit,
 ) {
-    Card(modifier = Modifier.fillMaxWidth()) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onOpen),
+    ) {
         androidx.compose.foundation.layout.Column(modifier = Modifier.padding(12.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -115,6 +121,7 @@ internal fun TimelineCard(
             if (canRetry && row.syncStatus == SyncStatus.FAILED_CONFLICT.name) {
                 TextButton(onClick = onRetry) { Text(stringResource(R.string.retry)) }
             }
+            TextButton(onClick = onOpen) { Text(stringResource(R.string.clinical_detail_open)) }
         }
     }
 }
