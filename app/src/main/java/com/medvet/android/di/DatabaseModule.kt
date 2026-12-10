@@ -3,10 +3,12 @@ package com.medvet.android.di
 import android.content.Context
 import androidx.room.Room
 import com.medvet.android.data.local.AnimalDao
+import com.medvet.android.data.local.AppointmentDao
 import com.medvet.android.data.local.CatalogDao
 import com.medvet.android.data.local.ClientDao
 import com.medvet.android.data.local.LocalDataCleaner
 import com.medvet.android.data.local.MIGRATION_1_2
+import com.medvet.android.data.local.MIGRATION_2_3
 import com.medvet.android.data.local.MedVetDatabase
 import com.medvet.android.data.local.PendingOpDao
 import com.medvet.android.data.local.RoomDataCleaner
@@ -24,7 +26,7 @@ object DatabaseModule {
     @Singleton
     fun provideDatabase(@ApplicationContext context: Context): MedVetDatabase =
         Room.databaseBuilder(context, MedVetDatabase::class.java, "medvet.db")
-            .addMigrations(MIGRATION_1_2)
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
             .build()
 
     @Provides
@@ -35,6 +37,9 @@ object DatabaseModule {
 
     @Provides
     fun provideAnimalDao(db: MedVetDatabase): AnimalDao = db.animalDao()
+
+    @Provides
+    fun provideAppointmentDao(db: MedVetDatabase): AppointmentDao = db.appointmentDao()
 
     @Provides
     fun providePendingOpDao(db: MedVetDatabase): PendingOpDao = db.pendingOpDao()

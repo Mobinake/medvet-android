@@ -91,3 +91,69 @@ data class ClinicConfigUpdateDto(
 
 @Serializable
 data class ErrorDto(val detail: String? = null, val code: String? = null)
+
+@Serializable
+data class AppointmentDto(
+    val id: Int,
+    @SerialName("animal_id") val animalId: Int,
+    @SerialName("professional_id") val professionalId: Int? = null,
+    @SerialName("consultation_type_name") val consultationTypeName: String,
+    @SerialName("start_at") val startAt: String,
+    @SerialName("end_at") val endAt: String,
+    val status: String,
+    val notes: String = "",
+    @SerialName("consultation_id") val consultationId: Int? = null,
+)
+
+@Serializable
+data class AppointmentPageDto(
+    val items: List<AppointmentDto>,
+    val total: Int,
+    val limit: Int,
+    val offset: Int,
+)
+
+@Serializable
+data class AppointmentCreateDto(
+    @SerialName("animal_id") val animalId: Int,
+    @SerialName("professional_id") val professionalId: Int? = null,
+    @SerialName("consultation_type_name") val consultationTypeName: String = "Consulta general",
+    @SerialName("start_at") val startAt: String,
+    @SerialName("end_at") val endAt: String,
+    val notes: String = "",
+)
+
+@Serializable
+data class AppointmentUpdateDto(
+    @SerialName("animal_id") val animalId: Int,
+    @SerialName("professional_id") val professionalId: Int? = null,
+    @SerialName("consultation_type_name") val consultationTypeName: String,
+    @SerialName("start_at") val startAt: String,
+    @SerialName("end_at") val endAt: String,
+    val notes: String,
+)
+
+@Serializable
+data class AppointmentTransitionDto(val status: String)
+
+@Serializable
+data class PulseDto(
+    val date: String,
+    val counts: Map<String, Int> = emptyMap(),
+    val next: List<AppointmentDto> = emptyList(),
+)
+
+@Serializable
+data class DashboardSummaryDto(
+    val date: String,
+    val counts: Map<String, Int> = emptyMap(),
+    val total: Int = 0,
+    val blocking: Int = 0,
+    val closed: Int = 0,
+)
+
+@Serializable
+data class AppointmentDeleteResultDto(
+    val result: String,
+    val appointment: AppointmentDto? = null,
+)

@@ -1,9 +1,12 @@
 package com.medvet.android.core.sync
 
+import com.medvet.android.core.network.ApiFailure
+import com.medvet.android.core.network.toApiFailure
 import com.medvet.android.core.session.AuthGateway
 import com.medvet.android.core.session.SessionState
 import com.medvet.android.data.local.AnimalDao
 import com.medvet.android.data.local.AnimalEntity
+import com.medvet.android.data.local.AppointmentDao
 import com.medvet.android.data.local.BreedEntity
 import com.medvet.android.data.local.CatalogDao
 import com.medvet.android.data.local.ClientContactEntity
@@ -17,10 +20,15 @@ import com.medvet.android.data.local.SyncStatus
 import com.medvet.android.data.remote.MedVetApi
 import com.medvet.android.data.remote.dto.AnimalDto
 import com.medvet.android.data.remote.dto.AnimalWriteDto
+import com.medvet.android.data.remote.dto.AppointmentTransitionDto
 import com.medvet.android.data.remote.dto.ClientDto
 import com.medvet.android.data.remote.dto.ClientWriteDto
 import com.medvet.android.data.remote.dto.ContactDto
+import com.medvet.android.data.repository.toCreateDto
+import com.medvet.android.data.repository.toEntity
+import com.medvet.android.data.repository.toUpdateDto
 import java.io.IOException
+import java.time.LocalDate
 import javax.inject.Inject
 import javax.inject.Singleton
 import retrofit2.HttpException
@@ -31,6 +39,7 @@ class SyncEngine @Inject constructor(
     private val catalogDao: CatalogDao,
     private val clientDao: ClientDao,
     private val animalDao: AnimalDao,
+    private val appointmentDao: AppointmentDao,
     private val pendingOpDao: PendingOpDao,
     private val stateStore: SyncStateStore,
     private val auth: AuthGateway,
@@ -45,6 +54,7 @@ class SyncEngine @Inject constructor(
             when (op.entityType) {
                 ENTITY_CLIENT -> pushClient(op)
                 ENTITY_ANIMAL -> pushAnimal(op)
+                ENTITY_APPOINTMENT -> pushAppointment(op)
                 else -> pendingOpDao.delete(op.id)
             }
         }
@@ -58,6 +68,26 @@ class SyncEngine @Inject constructor(
             pullClients()
         }
         pullAnimals()
+        if (currentPermissions().contains(PERMISSION_APPOINTMENT_VIEW)) {
+            pullAppointments()
+        }
+    }
+
+    private suspend fun pullAppointments() {
+        val today = LocalDate.now()
+        listOf(today, today.plusWeeks(1)).forEach { day ->
+            var offset = 0
+            while (true) {
+                val page = api.appointments(date = day.toString(), view = "week", limit = PAGE_SIZE, offset = offset)
+                page.items.forEach { dto ->
+                    val existing = appointmentDao.findByServerId(dto.id)
+                    if (existing != null && existing.syncStatus != SyncStatus.SYNCED) return@forEach
+                    appointmentDao.upsert(dto.toEntity(existing?.localId ?: "server-${dto.id}", existing))
+                }
+                offset += page.items.size
+                if (page.items.isEmpty() || offset >= page.total) break
+            }
+        }
     }
 
     private fun currentPermissions(): Set<String> =
@@ -217,6 +247,56 @@ class SyncEngine @Inject constructor(
         }
     }
 
+    private suspend fun pushAppointment(op: PendingSyncOpEntity) {
+        val stored = appointmentDao.get(op.entityLocalId) ?: run {
+            pendingOpDao.delete(op.id)
+            return
+        }
+        val appointment = if (stored.animalServerId == null) {
+            animalDao.get(stored.animalLocalId)?.serverId?.let { serverId ->
+                stored.copy(animalServerId = serverId)
+            } ?: stored
+        } else {
+            stored
+        }
+        val serverId = appointment.serverId
+        val needsAnimal = op.operation in setOf(OP_CREATE, OP_UPDATE)
+        if (needsAnimal && appointment.animalServerId == null) {
+            pendingOpDao.markAttempt(op.id, "Animal pendiente de sincronizar")
+            return
+        }
+        if (!needsAnimal && op.operation != OP_DELETE && serverId == null) {
+            pendingOpDao.markAttempt(op.id, "Cita pendiente de id de servidor")
+            return
+        }
+        try {
+            when (op.operation) {
+                OP_DELETE -> {
+                    serverId?.let { api.deleteAppointment(it) }
+                    appointmentDao.delete(appointment.localId)
+                    pendingOpDao.deleteForEntity(appointment.localId)
+                }
+                OP_CREATE -> {
+                    val created = api.createAppointment(op.idempotencyKey, appointment.toCreateDto())
+                    appointmentDao.markSynced(appointment.localId, created.id)
+                    pendingOpDao.delete(op.id)
+                }
+                OP_UPDATE -> {
+                    api.updateAppointment(serverId!!, op.idempotencyKey, appointment.toUpdateDto())
+                    appointmentDao.markStatus(appointment.localId, SyncStatus.SYNCED)
+                    pendingOpDao.delete(op.id)
+                }
+                OP_TRANSITION -> {
+                    api.transitionAppointment(serverId!!, AppointmentTransitionDto(appointment.status))
+                    appointmentDao.markStatus(appointment.localId, SyncStatus.SYNCED)
+                    pendingOpDao.delete(op.id)
+                }
+            }
+        } catch (error: HttpException) {
+            markConflict(ENTITY_APPOINTMENT, appointment.localId, op, error)
+        }
+    }
+
     private suspend fun markConflict(
         entityType: String,
         localId: String,
@@ -224,12 +304,13 @@ class SyncEngine @Inject constructor(
         error: HttpException,
     ) {
         if (error.code() in CONFLICT_CODES) {
-            val message = "HTTP ${error.code()}"
+            val failure = error.toApiFailure()
+            val message = (failure as? ApiFailure.Conflict)?.detail ?: "HTTP ${error.code()}"
             pendingOpDao.markAttempt(op.id, message)
-            if (entityType == ENTITY_CLIENT) {
-                clientDao.markStatus(localId, SyncStatus.FAILED_CONFLICT)
-            } else {
-                animalDao.markStatus(localId, SyncStatus.FAILED_CONFLICT)
+            when (entityType) {
+                ENTITY_CLIENT -> clientDao.markStatus(localId, SyncStatus.FAILED_CONFLICT)
+                ENTITY_ANIMAL -> animalDao.markStatus(localId, SyncStatus.FAILED_CONFLICT)
+                else -> appointmentDao.markStatus(localId, SyncStatus.FAILED_CONFLICT)
             }
         } else {
             throw IOException("Error ${error.code()} al sincronizar", error)
@@ -318,12 +399,15 @@ class SyncEngine @Inject constructor(
     companion object {
         const val ENTITY_CLIENT = "client"
         const val ENTITY_ANIMAL = "animal"
+        const val ENTITY_APPOINTMENT = "appointment"
         const val OP_CREATE = "create"
         const val OP_UPDATE = "update"
         const val OP_DELETE = "delete"
+        const val OP_TRANSITION = "transition"
 
         private const val PAGE_SIZE = 200
         private const val PERMISSION_CLIENT_VIEW = "client.view_client"
+        private const val PERMISSION_APPOINTMENT_VIEW = "appointment.view_appointment"
         private val CONFLICT_CODES = setOf(400, 409, 422)
     }
 }

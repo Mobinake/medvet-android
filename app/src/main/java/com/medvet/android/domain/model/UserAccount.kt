@@ -42,4 +42,8 @@ object Permissions {
     const val ANIMAL_ADD = "animal.add_animal"
     const val ANIMAL_CHANGE = "animal.change_animal"
     const val ANIMAL_DELETE = "animal.delete_animal"
+    const val APPOINTMENT_VIEW = "appointment.view_appointment"
+    const val APPOINTMENT_ADD = "appointment.add_appointment"
+    const val APPOINTMENT_CHANGE = "appointment.change_appointment"
+    const val APPOINTMENT_DELETE = "appointment.delete_appointment"
 }

@@ -140,6 +140,44 @@ interface AnimalDao {
 }
 
 @Dao
+interface AppointmentDao {
+    @Query(
+        "SELECT * FROM appointments WHERE startAt >= :startAt AND startAt < :endAt ORDER BY startAt",
+    )
+    fun observeRange(startAt: Long, endAt: Long): Flow<List<AppointmentEntity>>
+
+    @Query(
+        "SELECT * FROM appointments WHERE startAt >= :fromAt AND status IN ('pending', 'confirmed', 'in_consultation') " +
+            "ORDER BY startAt LIMIT :limit",
+    )
+    fun observeNext(fromAt: Long, limit: Int): Flow<List<AppointmentEntity>>
+
+    @Query("SELECT * FROM appointments WHERE localId = :localId")
+    fun observeOne(localId: String): Flow<AppointmentEntity?>
+
+    @Query("SELECT * FROM appointments WHERE localId = :localId")
+    suspend fun get(localId: String): AppointmentEntity?
+
+    @Query("SELECT * FROM appointments WHERE serverId = :serverId LIMIT 1")
+    suspend fun findByServerId(serverId: Int): AppointmentEntity?
+
+    @Query("SELECT * FROM appointments WHERE syncStatus <> 'SYNCED' ORDER BY startAt")
+    fun observePending(): Flow<List<AppointmentEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(appointment: AppointmentEntity)
+
+    @Query("DELETE FROM appointments WHERE localId = :localId")
+    suspend fun delete(localId: String)
+
+    @Query("UPDATE appointments SET serverId = :serverId, syncStatus = 'SYNCED' WHERE localId = :localId")
+    suspend fun markSynced(localId: String, serverId: Int)
+
+    @Query("UPDATE appointments SET syncStatus = :status WHERE localId = :localId")
+    suspend fun markStatus(localId: String, status: SyncStatus)
+}
+
+@Dao
 interface PendingOpDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(op: PendingSyncOpEntity)

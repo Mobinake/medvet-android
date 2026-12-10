@@ -108,3 +108,31 @@ val MIGRATION_1_2 = object : Migration(1, 2) {
         db.execSQL("DROP INDEX IF EXISTS `index_clients_localId`")
     }
 }
+
+val MIGRATION_2_3 = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `appointments` (
+                `localId` TEXT NOT NULL,
+                `serverId` INTEGER,
+                `animalLocalId` TEXT NOT NULL,
+                `animalServerId` INTEGER,
+                `professionalId` INTEGER,
+                `consultationTypeName` TEXT NOT NULL,
+                `startAt` INTEGER NOT NULL,
+                `endAt` INTEGER NOT NULL,
+                `status` TEXT NOT NULL,
+                `notes` TEXT NOT NULL,
+                `consultationId` INTEGER,
+                `syncStatus` TEXT NOT NULL,
+                `updatedAt` INTEGER NOT NULL,
+                PRIMARY KEY(`localId`)
+            )
+            """.trimIndent(),
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_appointments_serverId` ON `appointments` (`serverId`)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_appointments_startAt` ON `appointments` (`startAt`)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_appointments_status` ON `appointments` (`status`)")
+    }
+}
