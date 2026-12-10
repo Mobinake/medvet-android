@@ -4,17 +4,38 @@ import androidx.annotation.StringRes
 import com.medvet.android.R
 import com.medvet.android.domain.model.Permissions
 import com.medvet.android.domain.model.UserAccount
+import com.medvet.android.domain.model.UserRole
 
-enum class NavSection(@StringRes val labelRes: Int, val permission: String?) {
-    HOME(R.string.nav_home, null),
-    CLIENTS(R.string.nav_clients, Permissions.CLIENT_VIEW),
-    ANIMALS(R.string.nav_animals, Permissions.ANIMAL_VIEW),
-    USERS(R.string.nav_users, Permissions.USER_VIEW),
-    SETTINGS(R.string.nav_settings, null),
-    PROFILE(R.string.nav_profile, null),
+private val SEARCH_PERMISSIONS: Set<String> = setOf(
+    Permissions.CLIENT_VIEW,
+    Permissions.ANIMAL_VIEW,
+    Permissions.APPOINTMENT_VIEW,
+)
+
+enum class NavSection(
+    @StringRes val labelRes: Int,
+    val permissions: Set<String> = emptySet(),
+    val excludedRoles: Set<UserRole> = emptySet(),
+) {
+    HOME(R.string.nav_home),
+    SEARCH(R.string.nav_search, SEARCH_PERMISSIONS),
+    CLIENTS(R.string.nav_clients, setOf(Permissions.CLIENT_VIEW)),
+    ANIMALS(R.string.nav_animals, setOf(Permissions.ANIMAL_VIEW)),
+    AGENDA(R.string.nav_agenda, setOf(Permissions.APPOINTMENT_VIEW)),
+    // why: el backend niega /reminders/whatsapp al veterinario aunque tenga client.view_client — #43
+    REMINDERS(R.string.nav_reminders, setOf(Permissions.CLIENT_VIEW), setOf(UserRole.VETERINARIO)),
+    USERS(R.string.nav_users, setOf(Permissions.USER_VIEW)),
+    SETTINGS(R.string.nav_settings),
+    PROFILE(R.string.nav_profile),
+    ;
+
+    fun isVisibleFor(user: UserAccount): Boolean {
+        if (user.role in excludedRoles) return false
+        return permissions.isEmpty() || permissions.any { user.hasPermission(it) }
+    }
 }
 
 fun visibleSections(user: UserAccount?): List<NavSection> {
     if (user == null) return emptyList()
-    return NavSection.entries.filter { user.hasPermission(it.permission) }
+    return NavSection.entries.filter { it.isVisibleFor(user) }
 }

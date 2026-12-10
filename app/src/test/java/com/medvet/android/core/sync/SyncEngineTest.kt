@@ -4,6 +4,7 @@ import com.medvet.android.data.local.AnimalDao
 import com.medvet.android.data.local.AnimalEntity
 import com.medvet.android.data.local.BreedEntity
 import com.medvet.android.data.local.CatalogDao
+import com.medvet.android.data.local.AppointmentEntity
 import com.medvet.android.data.local.ClientContactEntity
 import com.medvet.android.data.local.ClientDao
 import com.medvet.android.data.local.ClientEntity
@@ -28,9 +29,18 @@ import com.medvet.android.data.remote.dto.ClientDto
 import com.medvet.android.data.remote.dto.ClientPageDto
 import com.medvet.android.data.remote.dto.ClientWriteDto
 import com.medvet.android.data.remote.dto.ColorDto
+import com.medvet.android.data.remote.dto.AppointmentCreateDto
+import com.medvet.android.data.remote.dto.AppointmentDeleteResultDto
+import com.medvet.android.data.remote.dto.AppointmentDto
+import com.medvet.android.data.remote.dto.AppointmentPageDto
+import com.medvet.android.data.remote.dto.AppointmentTransitionDto
+import com.medvet.android.data.remote.dto.AppointmentUpdateDto
+import com.medvet.android.data.remote.dto.DashboardSummaryDto
 import com.medvet.android.data.remote.dto.LoginRequestDto
 import com.medvet.android.data.remote.dto.MeDto
+import com.medvet.android.data.remote.dto.PulseDto
 import com.medvet.android.data.remote.dto.RefreshRequestDto
+import com.medvet.android.testing.FakeAppointmentDao
 import com.medvet.android.data.remote.dto.SpecieDto
 import com.medvet.android.data.remote.dto.TokenResponseDto
 import com.medvet.android.data.remote.dto.UserCreateDto
@@ -39,7 +49,12 @@ import com.medvet.android.data.remote.dto.UserPageDto
 import com.medvet.android.data.remote.dto.UserUpdateDto
 import com.medvet.android.core.session.AuthGateway
 import com.medvet.android.core.session.SessionState
+import com.medvet.android.domain.model.AppointmentStatus
 import com.medvet.android.domain.model.UserAccount
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -60,16 +75,21 @@ import retrofit2.HttpException
 class SyncEngineTest {
     private val clients = FakeClientDao()
     private val animals = FakeAnimalDao()
+    private val appointments = FakeAppointmentDao()
     private val pending = FakePendingOpDao()
     private val api = FakeApi()
 
-    private fun engine(auth: FakeAuth = FakeAuth.permissive()): SyncEngine = SyncEngine(
+    private fun engine(
+        auth: FakeAuth = FakeAuth.permissive(),
+        state: SyncStateStore = MemorySyncState(),
+    ): SyncEngine = SyncEngine(
         api = api,
         catalogDao = FakeCatalogDao(),
         clientDao = clients,
         animalDao = animals,
+        appointmentDao = appointments,
         pendingOpDao = pending,
-        stateStore = MemorySyncState(),
+        stateStore = state,
         auth = auth,
     )
 
@@ -185,6 +205,7 @@ class SyncEngineTest {
             catalogDao = FakeCatalogDao(),
             clientDao = clients,
             animalDao = animals,
+            appointmentDao = appointments,
             pendingOpDao = pending,
             stateStore = state,
             auth = FakeAuth.permissive(),
@@ -194,6 +215,204 @@ class SyncEngineTest {
         assertEquals(250, clients.rows.size)
         assertEquals("2026-12-09T10:00:09Z", state.lastClientsSync())
     }
+
+    @Test
+    fun `push de cita encolada crea en el servidor y limpia la cola`() = runBlocking {
+        appointments.upsert(appointmentRow("cita-1"))
+        pending.rows += pendingOp(
+            operation = SyncEngine.OP_CREATE,
+            entityLocalId = "cita-1",
+            type = SyncEngine.ENTITY_APPOINTMENT,
+        )
+
+        engine().push()
+
+        assertEquals(1, api.appointmentCreateCalls)
+        assertEquals(10, appointments.rows["cita-1"]?.serverId)
+        assertEquals(SyncStatus.SYNCED, appointments.rows["cita-1"]?.syncStatus)
+        assertTrue(pending.rows.isEmpty())
+    }
+
+    @Test
+    fun `conflicto 409 de cita conserva el detalle en la cola`() = runBlocking {
+        appointments.upsert(appointmentRow("cita-1"))
+        pending.rows += pendingOp(
+            operation = SyncEngine.OP_CREATE,
+            entityLocalId = "cita-1",
+            type = SyncEngine.ENTITY_APPOINTMENT,
+        )
+        api.appointmentCreateErrorCode = 409
+
+        engine().push()
+
+        assertEquals(SyncStatus.FAILED_CONFLICT, appointments.rows["cita-1"]?.syncStatus)
+        assertEquals("HTTP 409", pending.rows.single().lastError)
+        assertEquals(1, pending.rows.size)
+    }
+
+    @Test
+    fun `push de actualizacion de cita usa updateAppointment y marca synced`() = runBlocking {
+        appointments.upsert(
+            appointmentRow("cita-1", serverId = 10, syncStatus = SyncStatus.PENDING_UPDATE),
+        )
+        pending.rows += pendingOp(
+            operation = SyncEngine.OP_UPDATE,
+            entityLocalId = "cita-1",
+            type = SyncEngine.ENTITY_APPOINTMENT,
+        )
+
+        engine().push()
+
+        assertEquals(listOf(10), api.appointmentUpdateIds)
+        assertEquals("key-cita-1", api.appointmentUpdateKeys.single())
+        assertEquals(SyncStatus.SYNCED, appointments.rows["cita-1"]?.syncStatus)
+        assertTrue(pending.rows.isEmpty())
+    }
+
+    @Test
+    fun `delete 204 vacio borra la fila y la cola`() = runBlocking {
+        appointments.upsert(
+            appointmentRow("cita-1", serverId = 10, syncStatus = SyncStatus.PENDING_UPDATE),
+        )
+        pending.rows += pendingOp(
+            operation = SyncEngine.OP_DELETE,
+            entityLocalId = "cita-1",
+            type = SyncEngine.ENTITY_APPOINTMENT,
+        )
+
+        engine().push()
+
+        assertEquals(1, api.appointmentDeleteCalls)
+        assertNull(appointments.rows["cita-1"])
+        assertTrue(pending.rows.isEmpty())
+    }
+
+    @Test
+    fun `delete 200 cancelled conserva la cita como cancelada`() = runBlocking {
+        appointments.upsert(
+            appointmentRow("cita-1", serverId = 10, syncStatus = SyncStatus.PENDING_UPDATE),
+        )
+        pending.rows += pendingOp(
+            operation = SyncEngine.OP_DELETE,
+            entityLocalId = "cita-1",
+            type = SyncEngine.ENTITY_APPOINTMENT,
+        )
+        api.appointmentDeleteBody = AppointmentDeleteResultDto("cancelled")
+
+        engine().push()
+
+        val row = appointments.rows["cita-1"]
+        assertEquals(AppointmentStatus.CANCELLED, row?.status)
+        assertEquals(SyncStatus.SYNCED, row?.syncStatus)
+        assertTrue(pending.rows.isEmpty())
+    }
+
+    @Test
+    fun `delete 404 limpia la fila local`() = runBlocking {
+        appointments.upsert(
+            appointmentRow("cita-1", serverId = 10, syncStatus = SyncStatus.PENDING_UPDATE),
+        )
+        pending.rows += pendingOp(
+            operation = SyncEngine.OP_DELETE,
+            entityLocalId = "cita-1",
+            type = SyncEngine.ENTITY_APPOINTMENT,
+        )
+        api.appointmentDeleteErrorCode = 404
+
+        engine().push()
+
+        assertNull(appointments.rows["cita-1"])
+        assertTrue(pending.rows.isEmpty())
+    }
+
+    @Test
+    fun `push de transicion usa transitionAppointment y marca synced`() = runBlocking {
+        appointments.upsert(
+            appointmentRow(
+                "cita-1",
+                serverId = 10,
+                status = AppointmentStatus.CONFIRMED,
+                syncStatus = SyncStatus.PENDING_UPDATE,
+            ),
+        )
+        pending.rows += pendingOp(
+            operation = SyncEngine.OP_TRANSITION,
+            entityLocalId = "cita-1",
+            type = SyncEngine.ENTITY_APPOINTMENT,
+        )
+
+        engine().push()
+
+        assertEquals(listOf(10), api.appointmentTransitionIds)
+        assertEquals(AppointmentStatus.CONFIRMED, api.appointmentTransitionStatuses.single())
+        assertEquals(SyncStatus.SYNCED, appointments.rows["cita-1"]?.syncStatus)
+        assertTrue(pending.rows.isEmpty())
+    }
+
+    @Test
+    fun `pull de citas resuelve el animal creado offline por su server id`() = runBlocking {
+        animals.rows["animal-1"] = animalRow("animal-1", "owner-1")
+            .copy(serverId = 5, syncStatus = SyncStatus.SYNCED)
+        api.appointmentList = listOf(
+            AppointmentDto(
+                id = 20,
+                animalId = 5,
+                consultationTypeName = "Consulta general",
+                startAt = weekInstant(9),
+                endAt = weekInstant(10),
+                status = AppointmentStatus.PENDING,
+            ),
+        )
+
+        engine(FakeAuth.withAppointments()).pull()
+
+        val row = appointments.rows["server-20"]
+        assertEquals(20, row?.serverId)
+        assertEquals("animal-1", row?.animalLocalId)
+    }
+
+    @Test
+    fun `pull de citas pide la semana y no envia updated since`() = runBlocking {
+        engine(FakeAuth.withAppointments()).pull()
+
+        assertEquals(listOf("week"), api.appointmentQueryViews)
+        assertEquals(listOf(LocalDate.now().with(DayOfWeek.MONDAY).toString()), api.appointmentQueryDates)
+        assertEquals(listOf<String?>(null), api.appointmentUpdatedSince)
+    }
+
+    @Test
+    fun `pull de animales envia updated since cuando hay marca`() = runBlocking {
+        val state = MemorySyncState()
+        state.setLastAnimalsSync("2026-12-01T00:00:00Z")
+
+        engine(state = state).pull()
+
+        assertEquals(listOf<String?>("2026-12-01T00:00:00Z"), api.animalUpdatedSince)
+    }
+
+    private fun weekInstant(hour: Int): String =
+        LocalDate.now().with(DayOfWeek.MONDAY)
+            .atTime(LocalTime.of(hour, 0))
+            .atZone(ZoneId.systemDefault())
+            .toInstant()
+            .toString()
+
+    private fun appointmentRow(
+        localId: String,
+        serverId: Int? = null,
+        status: String = AppointmentStatus.PENDING,
+        syncStatus: SyncStatus = SyncStatus.PENDING_CREATE,
+    ) = AppointmentEntity(
+        localId = localId,
+        serverId = serverId,
+        animalLocalId = "animal-1",
+        animalServerId = 3,
+        consultationTypeName = "Consulta general",
+        startAt = 1_800_000_000_000L,
+        endAt = 1_800_000_400_000L,
+        status = status,
+        syncStatus = syncStatus,
+    )
 
     private fun clientRow(localId: String) = ClientEntity(
         localId = localId,
@@ -393,6 +612,21 @@ private class FakeApi : MedVetApi {
     var clientCalls = 0
     val animalWrites = mutableListOf<AnimalWriteDto>()
     val updatedClientIds = mutableListOf<Int>()
+    var appointmentCreateErrorCode: Int? = null
+    var appointmentCreateCalls = 0
+    var appointmentUpdateErrorCode: Int? = null
+    val appointmentUpdateIds = mutableListOf<Int>()
+    val appointmentUpdateKeys = mutableListOf<String>()
+    val appointmentTransitionIds = mutableListOf<Int>()
+    val appointmentTransitionStatuses = mutableListOf<String>()
+    var appointmentDeleteErrorCode: Int? = null
+    var appointmentDeleteCalls = 0
+    var appointmentDeleteBody: AppointmentDeleteResultDto? = null
+    var appointmentList: List<AppointmentDto> = emptyList()
+    val appointmentQueryDates = mutableListOf<String?>()
+    val appointmentQueryViews = mutableListOf<String?>()
+    val appointmentUpdatedSince = mutableListOf<String?>()
+    val animalUpdatedSince = mutableListOf<String?>()
 
     override suspend fun createClient(
         idempotencyKey: String,
@@ -433,7 +667,10 @@ private class FakeApi : MedVetApi {
         updatedSince: String?,
         limit: Int,
         offset: Int,
-    ): AnimalPageDto = AnimalPageDto(animalList.drop(offset).take(limit), animalList.size, limit, offset)
+    ): AnimalPageDto {
+        animalUpdatedSince += updatedSince
+        return AnimalPageDto(animalList.drop(offset).take(limit), animalList.size, limit, offset)
+    }
 
     override suspend fun species(): List<SpecieDto> = emptyList()
 
@@ -515,6 +752,93 @@ private class FakeApi : MedVetApi {
 
     override suspend fun updateClinicConfig(body: ClinicConfigUpdateDto): ClinicConfigDto =
         TODO("no usado")
+
+    override suspend fun appointments(
+        date: String?,
+        view: String,
+        status: String?,
+        professionalId: Int?,
+        updatedSince: String?,
+        limit: Int,
+        offset: Int,
+    ): AppointmentPageDto {
+        appointmentQueryDates += date
+        appointmentQueryViews += view
+        appointmentUpdatedSince += updatedSince
+        return AppointmentPageDto(appointmentList.drop(offset).take(limit), appointmentList.size, limit, offset)
+    }
+
+    override suspend fun pulse(date: String?): PulseDto = PulseDto("2026-12-09")
+
+    override suspend fun dashboardSummary(date: String?): DashboardSummaryDto =
+        DashboardSummaryDto("2026-12-09")
+
+    override suspend fun createAppointment(
+        idempotencyKey: String,
+        body: AppointmentCreateDto,
+    ): AppointmentDto {
+        appointmentCreateCalls += 1
+        appointmentCreateErrorCode?.let { throw httpError(it) }
+        return AppointmentDto(
+            id = 10,
+            animalId = body.animalId,
+            consultationTypeName = body.consultationTypeName,
+            startAt = body.startAt,
+            endAt = body.endAt,
+            status = "pending",
+        )
+    }
+
+    override suspend fun updateAppointment(
+        id: Int,
+        idempotencyKey: String,
+        body: AppointmentUpdateDto,
+    ): AppointmentDto {
+        appointmentUpdateIds += id
+        appointmentUpdateKeys += idempotencyKey
+        appointmentUpdateErrorCode?.let { throw httpError(it) }
+        return AppointmentDto(
+            id = id,
+            animalId = body.animalId,
+            professionalId = body.professionalId,
+            consultationTypeName = body.consultationTypeName,
+            startAt = body.startAt,
+            endAt = body.endAt,
+            status = "pending",
+            notes = body.notes,
+        )
+    }
+
+    override suspend fun transitionAppointment(
+        id: Int,
+        body: AppointmentTransitionDto,
+    ): AppointmentDto {
+        appointmentTransitionIds += id
+        appointmentTransitionStatuses += body.status
+        return AppointmentDto(
+            id = id,
+            animalId = 3,
+            consultationTypeName = "Consulta general",
+            startAt = "2026-12-09T09:00:00Z",
+            endAt = "2026-12-09T10:00:00Z",
+            status = body.status,
+        )
+    }
+
+    override suspend fun deleteAppointment(id: Int): retrofit2.Response<AppointmentDeleteResultDto> {
+        appointmentDeleteCalls += 1
+        appointmentDeleteErrorCode?.let { throw httpError(it) }
+        return retrofit2.Response.success<AppointmentDeleteResultDto>(appointmentDeleteBody)
+    }
+
+    override suspend fun search(query: String): com.medvet.android.data.remote.dto.SearchResultDto =
+        throw UnsupportedOperationException("no usado")
+
+    override suspend fun whatsappReminders(
+        boosterDays: Int,
+        unpaidDays: Int,
+    ): com.medvet.android.data.remote.dto.WhatsAppRemindersDto =
+        throw UnsupportedOperationException("no usado")
 }
 
 class FakeAuth(permissions: Set<String>) : AuthGateway {
@@ -549,5 +873,9 @@ class FakeAuth(permissions: Set<String>) : AuthGateway {
 
     companion object {
         fun permissive() = FakeAuth(setOf("client.view_client", "animal.view_animal"))
+
+        fun withAppointments() = FakeAuth(
+            setOf("client.view_client", "animal.view_animal", "appointment.view_appointment"),
+        )
     }
 }

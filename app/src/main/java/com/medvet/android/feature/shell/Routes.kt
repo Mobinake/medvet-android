@@ -27,6 +27,21 @@ data class AnimalFormRoute(val localId: String? = null, val ownerLocalId: String
 data class AnimalDetailRoute(val localId: String)
 
 @Serializable
+data object AgendaRoute
+
+@Serializable
+data class AppointmentDetailRoute(val localId: String)
+
+@Serializable
+data class AppointmentFormRoute(val localId: String? = null, val date: String? = null)
+
+@Serializable
+data object SearchRoute
+
+@Serializable
+data object RemindersRoute
+
+@Serializable
 data object SettingsRoute
 
 @Serializable

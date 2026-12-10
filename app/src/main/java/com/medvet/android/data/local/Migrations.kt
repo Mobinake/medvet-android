@@ -108,3 +108,84 @@ val MIGRATION_1_2 = object : Migration(1, 2) {
         db.execSQL("DROP INDEX IF EXISTS `index_clients_localId`")
     }
 }
+
+val MIGRATION_2_3 = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `appointments` (
+                `localId` TEXT NOT NULL,
+                `serverId` INTEGER,
+                `animalLocalId` TEXT NOT NULL,
+                `animalServerId` INTEGER,
+                `professionalId` INTEGER,
+                `consultationTypeName` TEXT NOT NULL,
+                `startAt` INTEGER NOT NULL,
+                `endAt` INTEGER NOT NULL,
+                `status` TEXT NOT NULL,
+                `notes` TEXT NOT NULL,
+                `consultationId` INTEGER,
+                `syncStatus` TEXT NOT NULL,
+                `updatedAt` INTEGER NOT NULL,
+                PRIMARY KEY(`localId`)
+            )
+            """.trimIndent(),
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_appointments_serverId` ON `appointments` (`serverId`)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_appointments_startAt` ON `appointments` (`startAt`)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_appointments_status` ON `appointments` (`status`)")
+    }
+}
+
+/**
+ * 3 -> 4: appointments gana FK a animals.localId (mismo ON DELETE CASCADE que el servidor) e
+ * indices en las columnas FK de animals.
+ */
+val MIGRATION_3_4 = object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_animals_specieId` ON `animals` (`specieId`)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_animals_breedId` ON `animals` (`breedId`)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_animals_colorId` ON `animals` (`colorId`)")
+
+        db.execSQL("DROP TABLE IF EXISTS appointments_new")
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `appointments_new` (
+                `localId` TEXT NOT NULL,
+                `serverId` INTEGER,
+                `animalLocalId` TEXT NOT NULL,
+                `animalServerId` INTEGER,
+                `professionalId` INTEGER,
+                `consultationTypeName` TEXT NOT NULL,
+                `startAt` INTEGER NOT NULL,
+                `endAt` INTEGER NOT NULL,
+                `status` TEXT NOT NULL,
+                `notes` TEXT NOT NULL,
+                `consultationId` INTEGER,
+                `syncStatus` TEXT NOT NULL,
+                `updatedAt` INTEGER NOT NULL,
+                PRIMARY KEY(`localId`),
+                FOREIGN KEY(`animalLocalId`) REFERENCES `animals`(`localId`) ON UPDATE NO ACTION ON DELETE CASCADE
+            )
+            """.trimIndent(),
+        )
+        // why: la FK exige la fila padre; una cita huérfana no es editable ni visible en agenda y
+        // el siguiente pull de la semana la vuelve a traer — #41
+        db.execSQL(
+            "INSERT OR IGNORE INTO appointments_new (localId, serverId, animalLocalId, animalServerId, " +
+                "professionalId, consultationTypeName, startAt, endAt, status, notes, consultationId, " +
+                "syncStatus, updatedAt) " +
+                "SELECT localId, serverId, animalLocalId, animalServerId, professionalId, " +
+                "consultationTypeName, startAt, endAt, status, notes, consultationId, syncStatus, updatedAt " +
+                "FROM appointments a WHERE EXISTS (SELECT 1 FROM animals an WHERE an.localId = a.animalLocalId)",
+        )
+        db.execSQL("DROP TABLE appointments")
+        db.execSQL("ALTER TABLE appointments_new RENAME TO appointments")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_appointments_serverId` ON `appointments` (`serverId`)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_appointments_startAt` ON `appointments` (`startAt`)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_appointments_status` ON `appointments` (`status`)")
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_appointments_animalLocalId` ON `appointments` (`animalLocalId`)",
+        )
+    }
+}

@@ -6,6 +6,7 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.TypeConverter
+import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
 class Converters {
@@ -27,13 +28,13 @@ interface CatalogDao {
     @Query("SELECT * FROM colors WHERE specieId = :specieId ORDER BY name")
     fun observeColors(specieId: Int): Flow<List<ColorEntity>>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertSpecies(items: List<SpecieEntity>)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertBreeds(items: List<BreedEntity>)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertColors(items: List<ColorEntity>)
 
     @Query("SELECT name FROM species WHERE id = :id")
@@ -81,7 +82,7 @@ interface ClientDao {
     )
     suspend fun countSameName(name: String, localId: String): Int
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsert(client: ClientEntity)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -123,7 +124,7 @@ interface AnimalDao {
     @Query("SELECT * FROM animals WHERE serverId = :serverId LIMIT 1")
     suspend fun findByServerId(serverId: Int): AnimalEntity?
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsert(animal: AnimalEntity)
 
     @Query("DELETE FROM animals WHERE localId = :localId")
@@ -137,6 +138,53 @@ interface AnimalDao {
 
     @Query("UPDATE animals SET ownerLocalId = :ownerLocalId WHERE localId = :localId")
     suspend fun reassignOwner(localId: String, ownerLocalId: String)
+}
+
+@Dao
+interface AppointmentDao {
+    @Query(
+        "SELECT * FROM appointments WHERE startAt >= :startAt AND startAt < :endAt ORDER BY startAt",
+    )
+    fun observeRange(startAt: Long, endAt: Long): Flow<List<AppointmentEntity>>
+
+    @Query(
+        "SELECT * FROM appointments WHERE startAt >= :fromAt AND status IN ('pending', 'confirmed') " +
+            "ORDER BY startAt LIMIT :limit",
+    )
+    fun observeNext(fromAt: Long, limit: Int): Flow<List<AppointmentEntity>>
+
+    @Query("SELECT * FROM appointments WHERE localId = :localId")
+    fun observeOne(localId: String): Flow<AppointmentEntity?>
+
+    @Query("SELECT * FROM appointments WHERE localId = :localId")
+    suspend fun get(localId: String): AppointmentEntity?
+
+    @Query("SELECT * FROM appointments WHERE serverId = :serverId LIMIT 1")
+    suspend fun findByServerId(serverId: Int): AppointmentEntity?
+
+    @Query("SELECT * FROM appointments WHERE syncStatus <> 'SYNCED' ORDER BY startAt")
+    fun observePending(): Flow<List<AppointmentEntity>>
+
+    @Upsert
+    suspend fun upsert(appointment: AppointmentEntity)
+
+    @Query("DELETE FROM appointments WHERE localId = :localId")
+    suspend fun delete(localId: String)
+
+    @Query("UPDATE appointments SET serverId = :serverId, syncStatus = 'SYNCED' WHERE localId = :localId")
+    suspend fun markSynced(localId: String, serverId: Int)
+
+    @Query("UPDATE appointments SET syncStatus = :status WHERE localId = :localId")
+    suspend fun markStatus(localId: String, status: SyncStatus)
+
+    @Query("UPDATE appointments SET status = :status, syncStatus = 'SYNCED' WHERE localId = :localId")
+    suspend fun markSyncedStatus(localId: String, status: String)
+
+    @Query(
+        "DELETE FROM appointments WHERE startAt >= :startAt AND startAt < :endAt " +
+            "AND syncStatus = 'SYNCED' AND serverId NOT IN (:keepServerIds)",
+    )
+    suspend fun deleteSyncedNotIn(startAt: Long, endAt: Long, keepServerIds: List<Int>)
 }
 
 @Dao

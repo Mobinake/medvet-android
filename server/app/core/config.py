@@ -1,7 +1,7 @@
 import warnings
 from functools import lru_cache
 
-from pydantic import field_validator, model_validator
+from pydantic import AliasChoices, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _DEV_SECRET_FALLBACK = "dev-only-insecure-secret-key-change-me-32b"
@@ -26,6 +26,12 @@ class Settings(BaseSettings):
 
     timezone: str = "America/Asuncion"
     currency_symbol: str = "₲"
+    # why: el nombre histórico de `medvet` (MEDVET_) gana; PHONE_COUNTRY_CODE
+    # queda como alias para no romper despliegues existentes — #40
+    phone_country_code: str = Field(
+        default="595",
+        validation_alias=AliasChoices("MEDVET_PHONE_COUNTRY_CODE", "PHONE_COUNTRY_CODE"),
+    )
     cors_origins: str = "*"
 
     medvet_admin_user: str | None = None
@@ -39,6 +45,14 @@ class Settings(BaseSettings):
         clean = value.strip()
         if not clean:
             raise ValueError("currency_symbol no puede ser vacío.")
+        return clean
+
+    @field_validator("phone_country_code")
+    @classmethod
+    def _phone_country_code(cls, value: str) -> str:
+        clean = (value or "").strip().lstrip("+")
+        if not clean or not clean.isdigit():
+            raise ValueError("phone_country_code debe contener solo dígitos.")
         return clean
 
     @model_validator(mode="after")

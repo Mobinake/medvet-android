@@ -98,7 +98,14 @@ data class ClientContactEntity(
 
 @Entity(
     tableName = "animals",
-    indices = [Index("ownerLocalId"), Index("serverId"), Index("name")],
+    indices = [
+        Index("ownerLocalId"),
+        Index("serverId"),
+        Index("name"),
+        Index("specieId"),
+        Index("breedId"),
+        Index("colorId"),
+    ],
     foreignKeys = [
         ForeignKey(
             entity = ClientEntity::class,
@@ -142,6 +149,34 @@ data class AnimalEntity(
     val microchip: String = "",
     val isDeceased: Boolean = false,
     val note: String = "",
+    val syncStatus: SyncStatus = SyncStatus.PENDING_CREATE,
+    val updatedAt: Long = 0L,
+)
+
+@Entity(
+    tableName = "appointments",
+    indices = [Index("serverId"), Index("startAt"), Index("status"), Index("animalLocalId")],
+    foreignKeys = [
+        ForeignKey(
+            entity = AnimalEntity::class,
+            parentColumns = ["localId"],
+            childColumns = ["animalLocalId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+)
+data class AppointmentEntity(
+    @PrimaryKey val localId: String,
+    val serverId: Int? = null,
+    val animalLocalId: String,
+    val animalServerId: Int? = null,
+    val professionalId: Int? = null,
+    val consultationTypeName: String,
+    val startAt: Long,
+    val endAt: Long,
+    val status: String,
+    val notes: String = "",
+    val consultationId: Int? = null,
     val syncStatus: SyncStatus = SyncStatus.PENDING_CREATE,
     val updatedAt: Long = 0L,
 )

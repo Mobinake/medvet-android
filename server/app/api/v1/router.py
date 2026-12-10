@@ -9,6 +9,8 @@ from app.api.v1 import (
     config,
     dashboard,
     meta,
+    reminders,
+    search,
     users,
 )
 
@@ -22,3 +24,5 @@ api_v1_router.include_router(clients.router)
 api_v1_router.include_router(animals.router)
 api_v1_router.include_router(appointments.router)
 api_v1_router.include_router(dashboard.router)
+api_v1_router.include_router(search.router)
+api_v1_router.include_router(reminders.router)

@@ -21,14 +21,15 @@
     <string name="error_required">Preencha este campo.</string>
 
     <string name="nav_home">Início</string>
+    <string name="nav_search">Buscar</string>
     <string name="nav_clients">Clientes</string>
     <string name="nav_animals">Animais</string>
+    <string name="nav_reminders">Lembretes</string>
     <string name="nav_users">Usuários</string>
     <string name="nav_settings">Configurações</string>
     <string name="nav_profile">Perfil</string>
 
     <string name="home_title">Pulso do dia</string>
-    <string name="home_placeholder">Os indicadores da agenda chegam no próximo bloco.</string>
 
     <string name="profile_title">Perfil</string>
     <string name="profile_role">Perfil</string>
@@ -104,4 +105,62 @@
     <string name="search">Buscar</string>
     <string name="empty_list">Nenhum dado para mostrar.</string>
     <string name="duplicate_name_warning">Já existe outro cliente com esse nome.</string>
+
+    <string name="nav_agenda">Agenda</string>
+    <string name="dashboard_total">Total de consultas</string>
+    <string name="dashboard_next">Próximas consultas</string>
+    <string name="dashboard_no_next">Não há próximas consultas.</string>
+    <string name="dashboard_previous_day">Dia anterior</string>
+    <string name="dashboard_next_day">Próximo dia</string>
+    <string name="agenda_day">Dia</string>
+    <string name="agenda_week">Semana</string>
+    <string name="agenda_previous">Anterior</string>
+    <string name="agenda_next">Próximo</string>
+    <string name="agenda_empty">Sem consultas neste período.</string>
+    <string name="appointment_status_pending">Pendente</string>
+    <string name="appointment_status_confirmed">Confirmada</string>
+    <string name="appointment_status_in_consultation">Em consulta</string>
+    <string name="appointment_status_attended">Atendida</string>
+    <string name="appointment_status_cancelled">Cancelada</string>
+    <string name="appointment_status_no_show">Não compareceu</string>
+    <string name="appointment_all_states">Todas</string>
+    <string name="appointment_new">Nova consulta</string>
+    <string name="appointment_edit">Editar consulta</string>
+    <string name="appointment_detail">Detalhe da consulta</string>
+    <string name="field_animal">Animal</string>
+    <string name="field_consultation_type">Tipo de consulta</string>
+    <string name="field_date">Data (AAAA-MM-DD)</string>
+    <string name="field_start_time">Início (HH:MM)</string>
+    <string name="field_end_time">Fim (HH:MM)</string>
+    <string name="field_professional">ID do profissional (opcional)</string>
+    <string name="appointment_confirm">Confirmar</string>
+    <string name="appointment_start_consultation">Iniciar consulta</string>
+    <string name="appointment_cancel">Cancelar consulta</string>
+    <string name="appointment_no_show">Não compareceu</string>
+    <string name="appointment_closed_notice">A consulta está fechada: não admite mudanças de estado. Para reagendar, crie uma consulta nova.</string>
+    <string name="appointment_transition_confirm">Aplicar o estado «%1$s» a esta consulta?</string>
+    <string name="appointment_overlap">Horário ocupado</string>
+    <string name="appointment_invalid_time">A hora de fim deve ser posterior à de início.</string>
+    <string name="appointment_saved">Consulta salva.</string>
+
+    <string name="search_hint">Buscar cliente, animal ou consulta</string>
+    <string name="search_empty">Nenhuma coincidência.</string>
+    <string name="search_offline_notice">Sem conexão: são mostrados apenas os resultados salvos no dispositivo.</string>
+    <string name="search_result_unavailable">Esse resultado não está salvo no dispositivo.</string>
+    <string name="search_kind_client">Cliente</string>
+    <string name="search_kind_animal">Animal</string>
+    <string name="search_kind_appointment">Consulta</string>
+
+    <string name="reminders_booster_days">Dias reforço</string>
+    <string name="reminders_unpaid_days">Dias inadimplência</string>
+    <string name="reminders_apply">Atualizar</string>
+    <string name="reminders_invalid_days">Informe um número de dias entre 0 e 3650.</string>
+    <string name="reminders_summary">Reforços: %1$d · Inadimplências: %2$d · Clientes: %3$d</string>
+    <string name="reminders_phone_summary">Com telefone: %1$d · Sem telefone: %2$d</string>
+    <string name="reminders_empty">Não há lembretes para estes filtros.</string>
+    <string name="reminders_phone_available">Telefone: %1$s</string>
+    <string name="reminders_phone_missing">Sem telefone</string>
+    <string name="reminders_badges">%1$d reforços · %2$d inadimplências</string>
+    <string name="reminders_open_whatsapp">Abrir WhatsApp</string>
+    <string name="reminders_whatsapp_missing">Não há nenhum app para abrir o WhatsApp.</string>
 </resources>

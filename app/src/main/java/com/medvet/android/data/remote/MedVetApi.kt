@@ -4,6 +4,12 @@ import com.medvet.android.data.remote.dto.AdminPasswordDto
 import com.medvet.android.data.remote.dto.AnimalDeleteCheckDto
 import com.medvet.android.data.remote.dto.AnimalPageDto
 import com.medvet.android.data.remote.dto.AnimalWriteDto
+import com.medvet.android.data.remote.dto.AppointmentCreateDto
+import com.medvet.android.data.remote.dto.AppointmentDeleteResultDto
+import com.medvet.android.data.remote.dto.AppointmentDto
+import com.medvet.android.data.remote.dto.AppointmentPageDto
+import com.medvet.android.data.remote.dto.AppointmentTransitionDto
+import com.medvet.android.data.remote.dto.AppointmentUpdateDto
 import com.medvet.android.data.remote.dto.BreedDto
 import com.medvet.android.data.remote.dto.ClientDeleteCheckDto
 import com.medvet.android.data.remote.dto.ClientPageDto
@@ -13,14 +19,19 @@ import com.medvet.android.data.remote.dto.SpecieDto
 import com.medvet.android.data.remote.dto.ChangePasswordRequestDto
 import com.medvet.android.data.remote.dto.ClinicConfigDto
 import com.medvet.android.data.remote.dto.ClinicConfigUpdateDto
+import com.medvet.android.data.remote.dto.DashboardSummaryDto
 import com.medvet.android.data.remote.dto.LoginRequestDto
 import com.medvet.android.data.remote.dto.MeDto
+import com.medvet.android.data.remote.dto.PulseDto
 import com.medvet.android.data.remote.dto.RefreshRequestDto
+import com.medvet.android.data.remote.dto.SearchResultDto
 import com.medvet.android.data.remote.dto.TokenResponseDto
+import com.medvet.android.data.remote.dto.WhatsAppRemindersDto
 import com.medvet.android.data.remote.dto.UserCreateDto
 import com.medvet.android.data.remote.dto.UserDto
 import com.medvet.android.data.remote.dto.UserPageDto
 import com.medvet.android.data.remote.dto.UserUpdateDto
+import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.DELETE
 import retrofit2.http.GET
@@ -138,4 +149,52 @@ interface MedVetApi {
 
     @GET("api/v1/animals/{id}/delete-check")
     suspend fun animalDeleteCheck(@Path("id") id: Int): AnimalDeleteCheckDto
+
+    @GET("api/v1/appointments")
+    suspend fun appointments(
+        @Query("date") date: String? = null,
+        @Query("view") view: String = "day",
+        @Query("status") status: String? = null,
+        @Query("professional_id") professionalId: Int? = null,
+        @Query("updated_since") updatedSince: String? = null,
+        @Query("limit") limit: Int = 100,
+        @Query("offset") offset: Int = 0,
+    ): AppointmentPageDto
+
+    @GET("api/v1/appointments/pulse")
+    suspend fun pulse(@Query("date") date: String? = null): PulseDto
+
+    @GET("api/v1/dashboard/summary")
+    suspend fun dashboardSummary(@Query("date") date: String? = null): DashboardSummaryDto
+
+    @POST("api/v1/appointments")
+    suspend fun createAppointment(
+        @Header("Idempotency-Key") idempotencyKey: String,
+        @Body body: AppointmentCreateDto,
+    ): AppointmentDto
+
+    @PATCH("api/v1/appointments/{id}")
+    suspend fun updateAppointment(
+        @Path("id") id: Int,
+        @Header("Idempotency-Key") idempotencyKey: String,
+        @Body body: AppointmentUpdateDto,
+    ): AppointmentDto
+
+    @POST("api/v1/appointments/{id}/transition")
+    suspend fun transitionAppointment(
+        @Path("id") id: Int,
+        @Body body: AppointmentTransitionDto,
+    ): AppointmentDto
+
+    @DELETE("api/v1/appointments/{id}")
+    suspend fun deleteAppointment(@Path("id") id: Int): Response<AppointmentDeleteResultDto>
+
+    @GET("api/v1/search")
+    suspend fun search(@Query("q") query: String): SearchResultDto
+
+    @GET("api/v1/reminders/whatsapp")
+    suspend fun whatsappReminders(
+        @Query("booster_days") boosterDays: Int,
+        @Query("unpaid_days") unpaidDays: Int,
+    ): WhatsAppRemindersDto
 }

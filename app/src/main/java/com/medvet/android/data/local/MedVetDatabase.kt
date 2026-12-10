@@ -12,9 +12,10 @@ import androidx.room.TypeConverters
         ClientEntity::class,
         ClientContactEntity::class,
         AnimalEntity::class,
+        AppointmentEntity::class,
         PendingSyncOpEntity::class,
     ],
-    version = 2,
+    version = 4,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -25,5 +26,9 @@ abstract class MedVetDatabase : RoomDatabase() {
 
     abstract fun animalDao(): AnimalDao
 
+    abstract fun appointmentDao(): AppointmentDao
+
     abstract fun pendingOpDao(): PendingOpDao
+
+    abstract fun searchDao(): SearchDao
 }

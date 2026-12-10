@@ -270,7 +270,9 @@ def test_borrado_conserva_consulta(
         json=_payload(animal_id, simple_start, simple_end),
         headers=headers,
     ).json()["id"]
-    assert client.delete(f"{API}/{simple_id}", headers=headers).status_code == 204
+    borrado_simple = client.delete(f"{API}/{simple_id}", headers=headers)
+    assert borrado_simple.status_code == 200
+    assert borrado_simple.json() == {"result": "deleted", "appointment": None}
 
     con_consulta_start, con_consulta_end = _slot(264)
     cita_id = client.post(

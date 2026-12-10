@@ -12,7 +12,7 @@ from app.api.deps import require_permission
 from app.core import idempotency
 from app.core.config import get_settings
 from app.core.database import get_db
-from app.core.datetimes import naive_utc
+from app.core.datetimes import as_local, naive_utc, query_date
 from app.core.errors import AppointmentOverlapError, DomainError
 from app.core.slots import local_days, lock_days
 from app.models.animal import Animal
@@ -22,7 +22,7 @@ from app.models.appointment import (
     Appointment,
     AppointmentStatus,
 )
-from app.models.user import User
+from app.models.user import User, UserRole
 from app.schemas.appointments import (
     AppointmentIn,
     AppointmentListOut,
@@ -48,9 +48,12 @@ def _tz() -> ZoneInfo:
 
 
 def _detalle_choque(conflict: Appointment) -> str:
+    tz = _tz()
+    inicio = as_local(conflict.start_at, tz)
+    fin = as_local(conflict.end_at, tz)
     return (
         "El horario se superpone con otra cita de las "
-        f"{conflict.start_at:%H:%M} a las {conflict.end_at:%H:%M} ({conflict.status})."
+        f"{inicio:%H:%M} a las {fin:%H:%M} ({conflict.status})."
     )
 
 
@@ -127,34 +130,37 @@ def _integrity_to_http(exc: IntegrityError) -> HTTPException | DomainError:
 @router.get("/pulse", response_model=PulseOut)
 def pulse(
     db: Annotated[Session, Depends(get_db)],
-    _: Annotated[User, Depends(require_permission(READ))],
+    user: Annotated[User, Depends(require_permission(READ))],
     day: Annotated[datetime | None, Query(alias="date")] = None,
 ) -> PulseOut:
-    target = day.date() if day else datetime.now(_tz()).date()
-    start_local = datetime.combine(target, time.min, tzinfo=_tz())
+    tz = _tz()
+    target = query_date(day, tz) if day else datetime.now(tz).date()
+    start_local = datetime.combine(target, time.min, tzinfo=tz)
     start = naive_utc(start_local)
     end = naive_utc(start_local + timedelta(days=1))
 
-    rows = db.scalars(
-        select(Appointment).where(Appointment.start_at >= start, Appointment.start_at < end),
-    ).all()
+    stmt = select(Appointment).where(
+        Appointment.start_at < end,
+        Appointment.end_at > start,
+    )
+    if user.role == UserRole.VETERINARIO.value:
+        stmt = stmt.where(Appointment.professional_id == user.id)
+    rows = db.scalars(stmt).all()
     counts = {item.value: 0 for item in AppointmentStatus}
     for row in rows:
         counts[row.status] = counts.get(row.status, 0) + 1
 
     now = naive_utc(datetime.now(UTC))
-    proximas = db.scalars(
-        select(Appointment)
-        .where(
-            Appointment.status.in_(BLOCKING_STATUSES),
-            Appointment.status.notin_(
-                (AppointmentStatus.ATTENDED.value, AppointmentStatus.IN_CONSULTATION.value),
-            ),
-            Appointment.start_at >= now,
-        )
-        .order_by(Appointment.start_at)
-        .limit(8),
-    ).all()
+    proximas_stmt = select(Appointment).where(
+        Appointment.status.in_(BLOCKING_STATUSES),
+        Appointment.status.notin_(
+            (AppointmentStatus.ATTENDED.value, AppointmentStatus.IN_CONSULTATION.value),
+        ),
+        Appointment.start_at >= now,
+    )
+    if user.role == UserRole.VETERINARIO.value:
+        proximas_stmt = proximas_stmt.where(Appointment.professional_id == user.id)
+    proximas = db.scalars(proximas_stmt.order_by(Appointment.start_at).limit(8)).all()
 
     return PulseOut(
         date=target,
@@ -166,7 +172,7 @@ def pulse(
 @router.get("", response_model=AppointmentListOut)
 def list_appointments(
     db: Annotated[Session, Depends(get_db)],
-    _: Annotated[User, Depends(require_permission(READ))],
+    user: Annotated[User, Depends(require_permission(READ))],
     day: Annotated[datetime | None, Query(alias="date")] = None,
     view: str = Query(default="day", pattern="^(day|week)$"),
     status_filter: str | None = Query(default=None, alias="status"),
@@ -177,11 +183,14 @@ def list_appointments(
 ) -> AppointmentListOut:
     stmt = select(Appointment)
     if day is not None:
-        start_local = datetime.combine(day.date(), time.min, tzinfo=_tz())
+        ancla = query_date(day, _tz())
+        # La agenda semanal del cliente va de lunes a domingo de la semana del ancla.
+        inicio = ancla - timedelta(days=ancla.weekday()) if view == "week" else ancla
         span = timedelta(days=7 if view == "week" else 1)
+        start_local = datetime.combine(inicio, time.min, tzinfo=_tz())
         stmt = stmt.where(
-            Appointment.start_at >= naive_utc(start_local),
             Appointment.start_at < naive_utc(start_local + span),
+            Appointment.end_at > naive_utc(start_local),
         )
     if status_filter:
         if status_filter not in {item.value for item in AppointmentStatus}:
@@ -189,6 +198,8 @@ def list_appointments(
         stmt = stmt.where(Appointment.status == status_filter)
     if professional_id is not None:
         stmt = stmt.where(Appointment.professional_id == professional_id)
+    if user.role == UserRole.VETERINARIO.value:
+        stmt = stmt.where(Appointment.professional_id == user.id)
     if updated_since is not None:
         stmt = stmt.where(Appointment.updated_at > naive_utc(updated_since))
 
@@ -239,7 +250,7 @@ def create_appointment(
     appointment = Appointment(
         animal_id=payload.animal_id,
         professional_id=payload.professional_id,
-        consultation_type_name=payload.consultation_type_name.strip(),
+        consultation_type_name=payload.consultation_type_name,
         start_at=start,
         end_at=end,
         status=AppointmentStatus.PENDING.value,
@@ -402,7 +413,13 @@ def delete_appointment(
     appointment_id: int,
     db: Annotated[Session, Depends(get_db)],
     _: Annotated[User, Depends(require_permission(DELETE))],
-) -> Response | DeleteResultOut:
+) -> DeleteResultOut:
+    """Borra la cita; si tiene consulta enlazada la conserva y la marca `cancelled`.
+
+    why: el cliente Android declara AppointmentDeleteResultDto en este DELETE y
+    no puede parsear un 204 sin cuerpo, así que la respuesta es siempre 200 con
+    `result` (`deleted` o `cancelled`) — #40
+    """
     appointment = _get_appointment(db, appointment_id)
     if appointment.consultation_id is not None:
         appointment.status = AppointmentStatus.CANCELLED.value
@@ -415,4 +432,4 @@ def delete_appointment(
 
     db.delete(appointment)
     db.commit()
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+    return DeleteResultOut(result="deleted")
