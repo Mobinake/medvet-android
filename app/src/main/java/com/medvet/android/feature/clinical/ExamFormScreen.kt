@@ -1,7 +1,6 @@
 package com.medvet.android.feature.clinical
 
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -70,10 +69,10 @@ data class ExamFormState(
 class ExamFormViewModel @Inject constructor(
     private val repository: ClinicalRepository,
     private val catalog: ClinicalCatalogRepository,
-    savedStateHandle: SavedStateHandle,
+    private val savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
     private val _state = MutableStateFlow(
-        ExamFormState(animalLocalId = savedStateHandle["animalLocalId"] ?: ""),
+        restoreDraft() ?: ExamFormState(animalLocalId = savedStateHandle[KEY_ANIMAL] ?: ""),
     )
     val uiState: StateFlow<ExamFormState> = _state
 
@@ -84,18 +83,20 @@ class ExamFormViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ExamCatalogState())
 
     fun update(transform: (ExamFormState) -> ExamFormState) {
-        _state.value = transform(_state.value).copy(error = null)
+        val next = transform(_state.value).copy(error = null)
+        _state.value = next
+        persist(next)
     }
 
     fun toggleName(localId: String) {
         val selected = _state.value.selectedIds
-        _state.value = _state.value.copy(
-            selectedIds = if (localId in selected) selected - localId else selected + localId,
-        )
+        update {
+            it.copy(selectedIds = if (localId in selected) selected - localId else selected + localId)
+        }
     }
 
     fun onAttachmentPicked(path: String, name: String) {
-        _state.value = _state.value.copy(attachmentPath = path, attachmentName = name, error = null)
+        update { it.copy(attachmentPath = path, attachmentName = name) }
     }
 
     fun onAttachmentError(message: String) {
@@ -103,7 +104,7 @@ class ExamFormViewModel @Inject constructor(
     }
 
     fun clearAttachment() {
-        _state.value = _state.value.copy(attachmentPath = null, attachmentName = null)
+        update { it.copy(attachmentPath = null, attachmentName = null) }
     }
 
     fun quickCreate() {
@@ -115,11 +116,19 @@ class ExamFormViewModel @Inject constructor(
             return
         }
         viewModelScope.launch {
-            val created = catalog.quickCreateExamName(name, state.quickPrice, category)
-            _state.value = _state.value.copy(
-                selectedIds = _state.value.selectedIds + created,
-                quickName = "",
-                quickPrice = "",
+            catalog.quickCreateExamName(name, state.quickPrice, category).fold(
+                onSuccess = { created ->
+                    update {
+                        it.copy(
+                            selectedIds = it.selectedIds + created,
+                            quickName = "",
+                            quickPrice = "",
+                        )
+                    }
+                },
+                onFailure = { failure ->
+                    _state.value = _state.value.copy(error = failure.message ?: ERROR_QUICK)
+                },
             )
         }
     }
@@ -152,11 +161,58 @@ class ExamFormViewModel @Inject constructor(
                 return@launch
             }
             _state.value = _state.value.copy(saved = true)
+            clearDraft()
             onSaved()
         }
     }
 
+    /** why: el borrador debe sobrevivir la muerte del proceso — #49 */
+    private fun restoreDraft(): ExamFormState? {
+        if (!savedStateHandle.contains(KEY_DATE)) return null
+        return ExamFormState(
+            animalLocalId = savedStateHandle[KEY_ANIMAL] ?: "",
+            date = savedStateHandle.get<String>(KEY_DATE).orEmpty().ifBlank { LocalDate.now().toString() },
+            examType = savedStateHandle.get<String>(KEY_TYPE) ?: EXAM_TYPE_COLLECT,
+            selectedIds = savedStateHandle.get<ArrayList<String>>(KEY_SELECTED).orEmpty().toSet(),
+            note = savedStateHandle.get<String>(KEY_NOTE).orEmpty(),
+            attachmentPath = savedStateHandle.get<String>(KEY_ATTACHMENT_PATH),
+            attachmentName = savedStateHandle.get<String>(KEY_ATTACHMENT_NAME),
+            quickName = savedStateHandle.get<String>(KEY_QUICK_NAME).orEmpty(),
+            quickPrice = savedStateHandle.get<String>(KEY_QUICK_PRICE).orEmpty(),
+            quickCategoryId = savedStateHandle.get<Int>(KEY_QUICK_CATEGORY),
+        )
+    }
+
+    private fun persist(state: ExamFormState) {
+        savedStateHandle[KEY_DATE] = state.date
+        savedStateHandle[KEY_TYPE] = state.examType
+        savedStateHandle[KEY_SELECTED] = ArrayList(state.selectedIds)
+        savedStateHandle[KEY_NOTE] = state.note
+        savedStateHandle[KEY_ATTACHMENT_PATH] = state.attachmentPath
+        savedStateHandle[KEY_ATTACHMENT_NAME] = state.attachmentName
+        savedStateHandle[KEY_QUICK_NAME] = state.quickName
+        savedStateHandle[KEY_QUICK_PRICE] = state.quickPrice
+        savedStateHandle[KEY_QUICK_CATEGORY] = state.quickCategoryId
+    }
+
+    private fun clearDraft() {
+        listOf(
+            KEY_DATE, KEY_TYPE, KEY_SELECTED, KEY_NOTE, KEY_ATTACHMENT_PATH, KEY_ATTACHMENT_NAME,
+            KEY_QUICK_NAME, KEY_QUICK_PRICE, KEY_QUICK_CATEGORY,
+        ).forEach { savedStateHandle.remove<Any>(it) }
+    }
+
     private companion object {
+        const val KEY_ANIMAL = "animalLocalId"
+        const val KEY_DATE = "draft_exam_date"
+        const val KEY_TYPE = "draft_exam_type"
+        const val KEY_SELECTED = "draft_exam_selected"
+        const val KEY_NOTE = "draft_exam_note"
+        const val KEY_ATTACHMENT_PATH = "draft_exam_attachment_path"
+        const val KEY_ATTACHMENT_NAME = "draft_exam_attachment_name"
+        const val KEY_QUICK_NAME = "draft_exam_quick_name"
+        const val KEY_QUICK_PRICE = "draft_exam_quick_price"
+        const val KEY_QUICK_CATEGORY = "draft_exam_quick_category"
         const val ERROR_NAMES = "Elegí al menos un examen."
         const val ERROR_DATE = "Fecha inválida (AAAA-MM-DD)."
         const val ERROR_QUICK = "Completá nombre y categoría del examen nuevo."
@@ -168,6 +224,9 @@ data class ExamCatalogState(
     val names: List<ExamNameEntity> = emptyList(),
 )
 
+/** El selector del sistema acepta fotos y PDF; el mime/extension se valida al copiar. */
+private val ATTACHMENT_MIME_FILTER = arrayOf("image/*", "application/pdf")
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ExamFormScreen(
@@ -177,7 +236,8 @@ fun ExamFormScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val catalog by viewModel.catalogState.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+    // why: el adjunto del examen puede ser una foto o un PDF, no solo imagen — #49
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         copyPickedAttachment(context, uri).fold(
             onSuccess = { (path, name) -> viewModel.onAttachmentPicked(path, name) },
@@ -240,9 +300,7 @@ fun ExamFormScreen(
         SectionTitle(stringResource(R.string.clinical_exam_attachment))
         if (state.attachmentName == null) {
             OutlinedButton(
-                onClick = {
-                    picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                },
+                onClick = { picker.launch(ATTACHMENT_MIME_FILTER) },
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(stringResource(R.string.clinical_attachment_pick))
