@@ -221,6 +221,14 @@ class Exam(Service):
         return f"/api/v1/exams/{self.id}/attachment"
 
 
+# Una cita no puede tener dos consultas: el enlace cita→consulta es 1:1 (#46).
+Index(
+    "ux_consultations_appointment_id",
+    Consultation.appointment_id,
+    unique=True,
+)
+
+
 class ReminderLog(TimestampMixin, Base):
     __tablename__ = "reminder_logs"
     __table_args__ = (
@@ -241,11 +249,15 @@ class ReminderLog(TimestampMixin, Base):
 
 @event.listens_for(Session, "before_flush")
 def _marcar_actualizacion(session: Session, _context, _instances) -> None:
-    """`updated_at` vive en `services`: sin esto un UPDATE de la tabla hija no la toca."""
+    """`updated_at` vive en `services`: sin esto un UPDATE de la tabla hija no la toca.
+
+    why: `include_collections=True` porque cambiar solo `exam_names` (M2M) deja la
+    fila de `services` intacta y el delta sync nunca vería el cambio (#46).
+    """
     for entidad in session.dirty:
         if not isinstance(entidad, Service):
             continue
         if inspect(entidad).attrs.updated_at.history.has_changes():
             continue
-        if session.is_modified(entidad, include_collections=False):
+        if session.is_modified(entidad, include_collections=True):
             entidad.updated_at = datetime.now(UTC)

@@ -477,8 +477,6 @@ def attend_appointment(
         animal,
         payload.model_copy(update={"appointment_id": appointment.id}),
     )
-    appointment.consultation_id = consultation.id
-    appointment.status = AppointmentStatus.ATTENDED.value
     try:
         db.commit()
     except IntegrityError as exc:
