@@ -102,7 +102,7 @@ No todas las operaciones veterinarias tienen el mismo riesgo de concurrencia sin
 
 | Operación | Comportamiento Offline | Estrategia de Sincronización |
 | :--- | :--- | :--- |
-| **Lectura** (clientes, animales, historia clínica, agenda cacheada, catálogos, stock) | **100% disponible** desde Room (SSOT). | *Pull-to-refresh* + delta sync periódico (`updated_since`) con `WorkManager`. |
+| **Lectura** (clientes, animales, historia clínica, agenda cacheada, catálogos, stock) | **100% disponible** desde Room (SSOT). | *Pull-to-refresh* + delta sync periódico (`POST /api/v1/sync/pull` con `since`/`cursor` para lo clínico; `updated_since` en listados de clientes, animales y citas) con `WorkManager`. |
 | **Alta / edición de Cliente o Animal** | Permitido offline (`PENDING_CREATE` / `PENDING_UPDATE`). | Cola `SyncWorker` con `Idempotency-Key`. Si hay conflicto de `cedula` o `microchip` duplicado (`409`), pasa a `FAILED_CONFLICT` para que el usuario corrija. |
 | **Alta / edición de Consulta, Vacuna o nota clínica** | Permitido offline sobre animal ya sincronizado o creado en la misma cola ordenada. | Cola FIFO respetando orden padre → hijo (`Client` → `Animal` → `Service`). Fotos adjuntas se copian primero a `filesDir` y se suben cuando hay red. |
 | **Creación / reprogramación de Cita** | **Modo Online-First con borrador opcional**: por la regla de **anti-solapamiento estricto** (`BLOCKING_STATUSES`), se recomienda validar contra servidor en tiempo real. Si se permite crear sin red, queda marcada como `PENDING_CREATE` sin confirmación de slot. | Al sincronizar, si el slot fue ocupado en servidor (`409 Conflict`), no se sobrescribe: se marca `FAILED_CONFLICT` y se notifica al usuario elegir otro horario. |
