@@ -46,6 +46,7 @@ import com.medvet.android.data.repository.ClientDraft
 import com.medvet.android.data.repository.ClientRepository
 import com.medvet.android.data.repository.ContactDraft
 import com.medvet.android.feature.animals.ageLabel
+import com.medvet.android.ui.RefreshableContent
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -74,6 +75,9 @@ class ClientsViewModel @Inject constructor(
 ) : ViewModel() {
     private val query = savedStateHandle.getStateFlow("query", "")
 
+    private val _refreshing = MutableStateFlow(false)
+    val refreshing: StateFlow<Boolean> = _refreshing
+
     val uiState: StateFlow<ClientsUiState> = combine(
         query.flatMapLatest { repository.observe(it) },
         repository.observePendingCount(),
@@ -95,6 +99,15 @@ class ClientsViewModel @Inject constructor(
 
     fun retry(localId: String) {
         viewModelScope.launch { repository.retry(localId) }
+    }
+
+    /** Pull-to-refresh: fuerza push + pull y deja la lista al dia. */
+    fun refresh() {
+        viewModelScope.launch {
+            _refreshing.value = true
+            repository.refresh()
+            _refreshing.value = false
+        }
     }
 }
 
@@ -386,8 +399,14 @@ fun ClientsScreen(
     viewModel: ClientsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val refreshing by viewModel.refreshing.collectAsStateWithLifecycle()
 
     Box(modifier = Modifier.fillMaxSize()) {
+        RefreshableContent(
+            refreshing = refreshing,
+            onRefresh = viewModel::refresh,
+            modifier = Modifier.fillMaxSize(),
+        ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -458,6 +477,7 @@ fun ClientsScreen(
                     }
                 }
             }
+        }
         }
         if (canAdd) {
             FloatingActionButton(

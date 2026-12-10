@@ -8,6 +8,7 @@ import com.medvet.android.data.remote.dto.AppointmentCreateDto
 import com.medvet.android.data.remote.dto.AppointmentDeleteResultDto
 import com.medvet.android.data.remote.dto.AppointmentDto
 import com.medvet.android.data.remote.dto.AppointmentPageDto
+import com.medvet.android.data.remote.dto.AppointmentAttendDto
 import com.medvet.android.data.remote.dto.AppointmentTransitionDto
 import com.medvet.android.data.remote.dto.AppointmentUpdateDto
 import com.medvet.android.data.remote.dto.BreedDto
@@ -19,7 +20,19 @@ import com.medvet.android.data.remote.dto.SpecieDto
 import com.medvet.android.data.remote.dto.ChangePasswordRequestDto
 import com.medvet.android.data.remote.dto.ClinicConfigDto
 import com.medvet.android.data.remote.dto.ClinicConfigUpdateDto
+import com.medvet.android.data.remote.dto.BoosterDto
+import com.medvet.android.data.remote.dto.AttachmentDto
+import com.medvet.android.data.remote.dto.ConsultationTypeDto
+import com.medvet.android.data.remote.dto.ConsultationWriteDto
 import com.medvet.android.data.remote.dto.DashboardSummaryDto
+import com.medvet.android.data.remote.dto.ExamCategoryDto
+import com.medvet.android.data.remote.dto.ExamNameDto
+import com.medvet.android.data.remote.dto.ExamNameWriteDto
+import com.medvet.android.data.remote.dto.SyncPullRequestDto
+import com.medvet.android.data.remote.dto.SyncPullResponseDto
+import com.medvet.android.data.remote.dto.SyncPushRequestDto
+import com.medvet.android.data.remote.dto.SyncPushResponseDto
+import com.medvet.android.data.remote.dto.VaccineTypeDto
 import com.medvet.android.data.remote.dto.LoginRequestDto
 import com.medvet.android.data.remote.dto.MeDto
 import com.medvet.android.data.remote.dto.PulseDto
@@ -31,15 +44,20 @@ import com.medvet.android.data.remote.dto.UserCreateDto
 import com.medvet.android.data.remote.dto.UserDto
 import com.medvet.android.data.remote.dto.UserPageDto
 import com.medvet.android.data.remote.dto.UserUpdateDto
+import okhttp3.MultipartBody
+import okhttp3.ResponseBody
 import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.DELETE
 import retrofit2.http.GET
 import retrofit2.http.Header
+import retrofit2.http.Multipart
 import retrofit2.http.PATCH
 import retrofit2.http.POST
+import retrofit2.http.Part
 import retrofit2.http.Path
 import retrofit2.http.Query
+import retrofit2.http.Streaming
 
 interface MedVetApi {
     @POST("api/v1/auth/login")
@@ -94,6 +112,48 @@ interface MedVetApi {
 
     @GET("api/v1/catalogs/colors")
     suspend fun colors(@Query("specie_id") specieId: Int? = null): List<ColorDto>
+
+    @GET("api/v1/catalogs/consultation-types")
+    suspend fun consultationTypes(): List<ConsultationTypeDto>
+
+    @GET("api/v1/catalogs/vaccine-types")
+    suspend fun vaccineTypes(@Query("specie_id") specieId: Int? = null): List<VaccineTypeDto>
+
+    @GET("api/v1/catalogs/exam-categories")
+    suspend fun examCategories(): List<ExamCategoryDto>
+
+    @GET("api/v1/catalogs/exam-names")
+    suspend fun examNames(@Query("category_id") categoryId: Int? = null): List<ExamNameDto>
+
+    @POST("api/v1/catalogs/exam-names")
+    suspend fun createExamName(@Body body: ExamNameWriteDto): ExamNameDto
+
+    @GET("api/v1/vaccines/boosters")
+    suspend fun boosters(
+        @Query("days") days: Int = 30,
+        @Query("overdue") overdue: Boolean = true,
+    ): List<BoosterDto>
+
+    @POST("api/v1/sync/pull")
+    suspend fun pullClinical(@Body body: SyncPullRequestDto): SyncPullResponseDto
+
+    @POST("api/v1/sync/push")
+    suspend fun pushClinical(
+        @Header("Idempotency-Key") idempotencyKey: String,
+        @Body body: SyncPushRequestDto,
+    ): SyncPushResponseDto
+
+    @Multipart
+    @POST("api/v1/exams/{id}/attachment")
+    suspend fun uploadExamAttachment(
+        @Path("id") id: Int,
+        @Part file: MultipartBody.Part,
+    ): AttachmentDto
+
+    /** Descarga del adjunto remoto; se escribe por streaming en filesDir/attachments. */
+    @Streaming
+    @GET("api/v1/exams/{id}/attachment")
+    suspend fun downloadExamAttachment(@Path("id") id: Int): ResponseBody
 
     @GET("api/v1/clients")
     suspend fun clients(
@@ -185,6 +245,17 @@ interface MedVetApi {
         @Path("id") id: Int,
         @Body body: AppointmentTransitionDto,
     ): AppointmentDto
+
+    /**
+     * Atiende la cita creando su consulta en una sola transaccion del servidor.
+     * why: evita el 409 APPOINTMENT_REQUIRES_CONSULTATION de transicionar antes de que exista — #48
+     */
+    @POST("api/v1/appointments/{id}/attend")
+    suspend fun attendAppointment(
+        @Path("id") id: Int,
+        @Header("Idempotency-Key") idempotencyKey: String,
+        @Body body: ConsultationWriteDto,
+    ): AppointmentAttendDto
 
     @DELETE("api/v1/appointments/{id}")
     suspend fun deleteAppointment(@Path("id") id: Int): Response<AppointmentDeleteResultDto>

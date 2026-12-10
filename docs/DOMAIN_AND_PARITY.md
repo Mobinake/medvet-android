@@ -16,7 +16,7 @@ Este documento establece qué funcionalidades del sistema web **MedVet** se port
 | **Servicios** (`/service/`: Consulta, Vacuna, Examen) | **Sí** | Fase 3 | Siempre en rebanada vertical respecto a `Animal`. Cálculo de `service_cost` en backend. Registro de refuerzo de vacuna y carga de examen. |
 | **Historia clínica + PDF** | **Sí** | Fase 3–4 | Línea de tiempo cronológica por animal (citas, consultas, vacunas, exámenes) + exportación/compartición PDF local vía `FileProvider`. |
 | **Recordatorios WhatsApp** (`/whatsapp/`) | **Sí** | Fase 2 | Nativo vía `Intent.ACTION_VIEW` a `https://wa.me/...` con plantilla de mensaje prellenada (sin envío automático sin confirmación del usuario). |
-| **Buscador global** (`/search/`) | **Sí** | Fase 2 | Búsqueda local instantánea en Room (clientes, animales, servicios) complementada con consulta remota cuando hay red. |
+| **Buscador global** (`/search/`) | **Sí** | Fase 2 | Búsqueda local instantánea en Room (clientes, animales, citas) complementada con `GET /api/v1/search`, que cubre clientes, animales y citas (no servicios clínicos). |
 | **Pagos e impagos** (`/payment/`, `/payment/unpaid`) | **Sí** | Fase 4 | Listado de servicios impagos, selección múltiple, cuotas 1x..6x y descuento/recargo calculados en servidor. **Online-only** para garantizar transacción atómica y factura. |
 | **Inventario y lotes FIFO** (`/inventory/`) | **Sí** (menú visible con permiso) | Fase 4 | Consulta de stock offline + registro de movimientos (`entry`, `sale`, `adjustment`, `loss`) online con descuento FIFO en `StockBatch`. |
 | **Facturación** (`/invoicing/`) | **Parcial (backend)** | Fase 4 | Igual que en `medvet/CONTEXT.md`: **oculta del menú principal**. Se genera `Invoice` automáticamente al completar un `PaymentRegister`. |
@@ -35,13 +35,20 @@ Respeta los grupos de negocio definidos en `medvet/custom_user/apps.py`:
 | :--- | :---: | :---: | :---: | :---: |
 | **Ver clientes y animales** | Sí | Sí | Sí | Sí |
 | **Crear / editar clientes y animales** | Sí | Sí | Sí | Sí |
-| **Eliminar animal** | Sí | Sí | **No** *(excluido)* | Según config clínica (por defecto restringido a admin/gestión) |
+| **Eliminar animal** | Sí | Sí | **No** *(excluido)* | Sí |
 | **Ver y crear/editar citas** | Sí | Sí | Sí | Sí |
-| **Atender cita y registrar Consulta / Vacuna / Examen** | Sí | Solo lectura / según permiso | **Sí** | Solo lectura agenda *(no acto clínico)* |
+| **Ver citas de otros profesionales por ID (`GET`/`PATCH`/`DELETE`/`transition`/`attend`)** | Sí | Sí | **No** *(solo las propias: 404)* | Sí |
+| **Atender cita y registrar Consulta / Vacuna / Examen (`services.add_*` / `services.change_*`)** | Sí | **Sí** | **Sí** | **No** — solo lectura de agenda y catálogos (`services.view_*`) |
 | **Ver servicios impagos y registrar cobros (`PaymentRegister`)** | Sí | **Sí** | Según permiso | **Sí** |
 | **Ver inventario (`inventory.view_product`)** | Sí | **Sí** | Opcional lectura | Opcional lectura |
 | **Registrar entradas/salidas/ajustes de stock** | Sí | **Sí** | No | Según permiso |
-| **Gestionar usuarios / catálogos globales / configuración** | **Sí** | Parcial (catálogos) | No | No |
+| **Gestionar usuarios / catálogos globales / configuración** | **Sí** | Sí (no puede crear/promover `admin` ni gestionar cuentas `admin`) | No | No |
+
+> **Codenames canónicos**: el backend, `GET /api/v1/auth/me` y el cliente Android comparan
+> `<app_label>.<accion>_<modelo>` con el app label Django. La app clínica es **`services`**
+> (plural): `services.view_consultation`, `services.add_vaccine`, `services.change_exam`, etc.
+> El prefijo histórico `service.*` (singular) se acepta solo como **alias explícito de
+> compatibilidad** en `core/permissions.py`; ningún decorador ni respuesta pública lo emite.
 
 > **Regla crítica de UI + API**: el cliente Android oculta o deshabilita acciones según `role` y permisos devueltos en `GET /api/v1/auth/me`, pero **el backend FastAPI valida cada permiso en cada endpoint** (defensa en profundidad; la UI nunca es frontera de seguridad).
 

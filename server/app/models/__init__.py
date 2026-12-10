@@ -12,11 +12,39 @@ from app.models.client import Client, ClientContact
 from app.models.clinic_config import ClinicConfig
 from app.models.idempotency import IdempotencyKey
 from app.models.security import LoginAttempt, RefreshToken
+from app.models.service import (
+    BOOSTER_FREQUENCIES,
+    EXAM_TYPES,
+    SERVICE_TYPES,
+    Consultation,
+    ConsultationType,
+    Exam,
+    ExamCategory,
+    ExamName,
+    ReminderLog,
+    Service,
+    Vaccine,
+    VaccineType,
+    exam_items,
+)
 from app.models.user import User, UserRole
 
 __all__ = [
     "Animal",
     "Appointment",
+    "BOOSTER_FREQUENCIES",
+    "Consultation",
+    "ConsultationType",
+    "EXAM_TYPES",
+    "Exam",
+    "ExamCategory",
+    "ExamName",
+    "ReminderLog",
+    "SERVICE_TYPES",
+    "Service",
+    "Vaccine",
+    "VaccineType",
+    "exam_items",
     "AppointmentDayLock",
     "AppointmentStatus",
     "BLOCKING_STATUSES",

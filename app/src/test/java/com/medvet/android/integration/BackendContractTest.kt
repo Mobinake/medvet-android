@@ -1,12 +1,54 @@
 package com.medvet.android.integration
 
 import com.medvet.android.data.remote.MedVetApi
+import com.medvet.android.data.remote.dto.AnimalWriteDto
+import com.medvet.android.data.remote.dto.AppointmentCreateDto
+import com.medvet.android.data.remote.dto.AppointmentDto
+import com.medvet.android.data.remote.dto.AppointmentTransitionDto
+import com.medvet.android.data.remote.dto.BoosterDto
+import com.medvet.android.data.remote.dto.BreedDto
+import com.medvet.android.data.remote.dto.ClientWriteDto
+import com.medvet.android.data.remote.dto.ConsultationDto
+import com.medvet.android.data.remote.dto.ConsultationTypeDto
+import com.medvet.android.data.remote.dto.ConsultationWriteDto
+import com.medvet.android.data.remote.dto.ExamCategoryDto
+import com.medvet.android.data.remote.dto.ExamDto
+import com.medvet.android.data.remote.dto.ExamNameDto
+import com.medvet.android.data.remote.dto.ExamNameWriteDto
+import com.medvet.android.data.remote.dto.ExamWriteDto
 import com.medvet.android.data.remote.dto.LoginRequestDto
+import com.medvet.android.data.remote.dto.RefreshRequestDto
+import com.medvet.android.data.remote.dto.SpecieDto
+import com.medvet.android.data.remote.dto.SyncPullRequestDto
+import com.medvet.android.data.remote.dto.SyncPushOperationDto
+import com.medvet.android.data.remote.dto.SyncPushRequestDto
+import com.medvet.android.data.remote.dto.TimelineItemDto
+import com.medvet.android.data.remote.dto.VaccineDto
+import com.medvet.android.data.remote.dto.VaccineTypeDto
+import com.medvet.android.data.remote.dto.VaccineWriteDto
+import java.time.LocalDate
+import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.UUID
+import kotlin.random.Random
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -18,11 +60,23 @@ import retrofit2.converter.kotlinx.serialization.asConverterFactory
 /**
  * Contrato real contra el backend de `server/`.
  * Se ejecuta solo si MEDVET_API_URL, MEDVET_API_USER y MEDVET_API_PASSWORD están definidos.
+ *
+ * Cubre Fase 1 (auth, usuarios, config), Fase 2 (clientes/animales, agenda, catálogos clínicos) y
+ * Fase 3 (servicios, timeline, refuerzos, búsqueda, recordatorios, sync y adjuntos).
+ * Las credenciales nunca se escriben en el código: salen del entorno del proceso.
  */
 class BackendContractTest {
     private val baseUrl: String = System.getenv("MEDVET_API_URL").orEmpty()
     private val username: String = System.getenv("MEDVET_API_USER").orEmpty()
     private val password: String = System.getenv("MEDVET_API_PASSWORD").orEmpty()
+
+    private val json = Json {
+        ignoreUnknownKeys = true
+        explicitNulls = false
+        encodeDefaults = true
+    }
+    private val http = OkHttpClient()
+    private val zone: ZoneId = ZoneId.of("America/Asuncion")
 
     @Before
     fun requireBackend() {
@@ -46,7 +100,6 @@ class BackendContractTest {
                 }
             }
             .build()
-        val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
         return Retrofit.Builder()
             .baseUrl(baseUrl)
             .client(client)
@@ -76,13 +129,11 @@ class BackendContractTest {
         assertEquals("₲", config.currencySymbol)
         assertEquals(10, config.pagination)
 
-        val rotated = anonymous.refresh(
-            com.medvet.android.data.remote.dto.RefreshRequestDto(tokens.refreshToken),
-        )
+        val rotated = anonymous.refresh(RefreshRequestDto(tokens.refreshToken))
         assertTrue(rotated.accessToken.isNotBlank())
 
         val reuso = runCatching {
-            anonymous.refresh(com.medvet.android.data.remote.dto.RefreshRequestDto(tokens.refreshToken))
+            anonymous.refresh(RefreshRequestDto(tokens.refreshToken))
         }
         assertTrue(reuso.exceptionOrNull() is HttpException)
 
@@ -91,4 +142,633 @@ class BackendContractTest {
         }
         assertEquals(401, (malaClave.exceptionOrNull() as HttpException).code())
     }
+
+    @Test
+    fun `fase 2 clientes y animales alta listado filtros y delete-check`() = runBlocking {
+        val token = login()
+        val client = api(token)
+        val fixture = createClientAndAnimal(client, token)
+        try {
+            val clientes = client.clients(query = fixture.clientName)
+            assertTrue("el alta no aparece en GET /clients?q=", clientes.items.any { it.id == fixture.clientId })
+            assertEquals(fixture.clientName, clientes.items.first { it.id == fixture.clientId }.name)
+
+            val desde = OffsetDateTime.now(zone).minusHours(1).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
+            val delta = client.clients(updatedSince = desde)
+            assertTrue(
+                "updated_since no devuelve el cliente recién creado",
+                delta.items.any { it.id == fixture.clientId },
+            )
+
+            val actualizado = client.updateClient(
+                fixture.clientId,
+                idempotency(),
+                ClientWriteDto(name = fixture.clientName, note = "contrato #50"),
+            )
+            assertEquals("contrato #50", actualizado.note)
+            assertEquals(fixture.clientName, actualizado.name)
+
+            val animales = client.animals(ownerId = fixture.clientId)
+            assertTrue("el animal no aparece filtrado por owner_id", animales.items.any { it.id == fixture.animalId })
+            val animal = animales.items.first { it.id == fixture.animalId }
+            assertEquals(fixture.animalName, animal.name)
+            assertEquals(fixture.specieId, animal.specieId)
+            assertTrue("el animal no trae updated_at", animal.updatedAt.isNotBlank())
+
+            val animalEditado = client.updateAnimal(
+                fixture.animalId,
+                idempotency(),
+                AnimalWriteDto(
+                    ownerId = fixture.clientId,
+                    specieId = fixture.specieId,
+                    breedId = fixture.breedId,
+                    name = fixture.animalName,
+                    note = "nota de contrato",
+                ),
+            )
+            assertEquals("nota de contrato", animalEditado.note)
+
+            val animalesDelta = client.animals(updatedSince = desde)
+            assertTrue(animalesDelta.items.any { it.id == fixture.animalId })
+
+            assertEquals(0, client.animalDeleteCheck(fixture.animalId).citas)
+            assertTrue(client.clientDeleteCheck(fixture.clientId).animales >= 1)
+        } finally {
+            cleanup(client, fixture)
+        }
+    }
+
+    @Test
+    fun `fase 2 agenda crear transicionar con idempotencia y atender`() = runBlocking {
+        val token = login()
+        val client = api(token)
+        val fixture = createClientAndAnimal(client, token)
+        try {
+            val (startAt, endAt) = slotDePrueba()
+            val cita = client.createAppointment(
+                idempotency(),
+                AppointmentCreateDto(
+                    animalId = fixture.animalId,
+                    consultationTypeName = "Consulta general",
+                    startAt = startAt,
+                    endAt = endAt,
+                    notes = "cita de contrato #50",
+                ),
+            )
+            assertEquals(fixture.animalId, cita.animalId)
+            assertEquals("pending", cita.status)
+
+            val delDia = client.appointments(date = LocalDate.now(zone).toString(), view = "day", limit = 200)
+            assertTrue("GET /appointments no es paginado", delDia.limit >= 1 && delDia.total >= 0)
+            val delDiaDeLaCita = client.appointments(date = startAt.substring(0, 10), view = "day", limit = 200)
+            assertTrue(
+                "la cita recién creada no aparece en la agenda del día",
+                delDiaDeLaCita.items.any { it.id == cita.id },
+            )
+
+            val claveTransicion = idempotency()
+            val cuerpoTransicion = json.encodeToString(AppointmentTransitionDto("confirmed"))
+            val (codigoUno, cuerpoUno) = call(
+                "POST",
+                "api/v1/appointments/${cita.id}/transition",
+                token,
+                cuerpoTransicion,
+                mapOf("Idempotency-Key" to claveTransicion),
+            )
+            assertEquals(200, codigoUno)
+            assertEquals("confirmed", json.decodeFromString<AppointmentDto>(cuerpoUno).status)
+
+            // replay con la misma clave: el servidor devuelve la respuesta cacheada, no re-aplica
+            val (codigoReplay, cuerpoReplay) = call(
+                "POST",
+                "api/v1/appointments/${cita.id}/transition",
+                token,
+                cuerpoTransicion,
+                mapOf("Idempotency-Key" to claveTransicion),
+            )
+            assertEquals(200, codigoReplay)
+            assertEquals("el replay con la misma Idempotency-Key no devolvió el mismo cuerpo", cuerpoUno, cuerpoReplay)
+
+            val enConsulta = client.transitionAppointment(cita.id, AppointmentTransitionDto("in_consultation"))
+            assertEquals("in_consultation", enConsulta.status)
+
+            // sin consulta enlazada, attended es un 409 de dominio con código propio
+            val sinConsulta = runCatching {
+                client.transitionAppointment(cita.id, AppointmentTransitionDto("attended"))
+            }
+            assertEquals(409, (sinConsulta.exceptionOrNull() as HttpException).code())
+
+            val tipoConsulta = ensureConsultationType(client, token)
+            val claveAtencion = idempotency()
+            val atencion = client.attendAppointment(
+                cita.id,
+                claveAtencion,
+                ConsultationWriteDto(
+                    consultationTypeId = tipoConsulta,
+                    date = LocalDate.now(zone).toString(),
+                    title = "Atención de contrato",
+                    bodyCondition = "2",
+                ),
+            )
+            assertEquals("attended", atencion.appointment.status)
+            assertEquals(atencion.consultation.id, atencion.appointment.consultationId)
+            assertTrue(atencion.consultation.consultationTypeName.isNotBlank())
+
+            // la misma Idempotency-Key devuelve la misma consulta en lugar de crear otra
+            val repeticion = client.attendAppointment(
+                cita.id,
+                claveAtencion,
+                ConsultationWriteDto(
+                    consultationTypeId = tipoConsulta,
+                    date = LocalDate.now(zone).toString(),
+                    title = "Atención de contrato",
+                    bodyCondition = "2",
+                ),
+            )
+            assertEquals("el replay de attend duplicó la consulta", atencion.consultation.id, repeticion.consultation.id)
+        } finally {
+            cleanup(client, fixture)
+        }
+    }
+
+    @Test
+    fun `fase 3 catalogos clinicos alta de servicios y timeline del animal`() = runBlocking {
+        val token = login()
+        val client = api(token)
+        val fixture = createClientAndAnimal(client, token)
+        try {
+            val tipoConsulta = ensureConsultationType(client, token)
+            assertTrue(
+                "GET /catalogs/consultation-types no trae el tipo usado por la consulta",
+                client.consultationTypes().any { it.id == tipoConsulta },
+            )
+            val tiposVacuna = client.vaccineTypes(specieId = fixture.specieId)
+            val tipoVacuna: VaccineTypeDto = tiposVacuna.firstOrNull()
+                ?: client.vaccineTypes().firstOrNull()
+                ?: crear(
+                    "api/v1/catalogs/vaccine-types",
+                    token,
+                    """{"name":"Vacuna de contrato","price":"25000.00","vaccine_for_id":${fixture.specieId},""" +
+                        """"booster_frequency":"1y"}""",
+                )
+            assertTrue(
+                "GET /catalogs/vaccine-types?specie_id no filtra por especie",
+                client.vaccineTypes(specieId = fixture.specieId).all { it.vaccineForId == fixture.specieId },
+            )
+            val nombreExamen = ensureExamName(client, token)
+            assertTrue(
+                "GET /catalogs/exam-categories no trae la categoría del examen",
+                client.examCategories().any { it.id == nombreExamen.categoryId },
+            )
+            assertTrue(
+                "GET /catalogs/exam-names no filtra por categoría",
+                client.examNames(nombreExamen.categoryId).any { it.id == nombreExamen.id },
+            )
+
+            val claveConsulta = idempotency()
+            val cuerpoConsulta = json.encodeToString(
+                ConsultationWriteDto(
+                    consultationTypeId = tipoConsulta,
+                    date = LocalDate.now(zone).toString(),
+                    title = "Consulta de contrato",
+                    temperature = "38.5",
+                    bodyweight = "12.40",
+                    bodyCondition = "2",
+                    hydration = "normal",
+                    indications = "control",
+                ),
+            )
+            val (codigoConsulta, jsonConsulta) = call(
+                "POST",
+                "api/v1/animals/${fixture.animalId}/consultations",
+                token,
+                cuerpoConsulta,
+                mapOf("Idempotency-Key" to claveConsulta),
+            )
+            assertEquals(201, codigoConsulta)
+            val consulta = json.decodeFromString<ConsultationDto>(jsonConsulta)
+            assertEquals(fixture.animalId, consulta.animalId)
+            assertEquals(tipoConsulta, consulta.consultationTypeId)
+            assertEquals("38.5", consulta.temperature)
+            assertNotNull("el servidor no devuelve service_cost", consulta.serviceCost)
+
+            // replay: misma clave, mismo id (no duplica la consulta)
+            val (codigoReplay, jsonReplay) = call(
+                "POST",
+                "api/v1/animals/${fixture.animalId}/consultations",
+                token,
+                cuerpoConsulta,
+                mapOf("Idempotency-Key" to claveConsulta),
+            )
+            assertEquals(201, codigoReplay)
+            assertEquals(consulta.id, json.decodeFromString<ConsultationDto>(jsonReplay).id)
+
+            val (codigoVacuna, jsonVacuna) = call(
+                "POST",
+                "api/v1/animals/${fixture.animalId}/vaccines",
+                token,
+                json.encodeToString(
+                    VaccineWriteDto(
+                        vaccineTypeId = tipoVacuna.id,
+                        date = LocalDate.now(zone).toString(),
+                        lot = "L-50",
+                        boosterFrequency = "1y",
+                        note = "vacuna de contrato",
+                    ),
+                ),
+                mapOf("Idempotency-Key" to idempotency()),
+            )
+            assertEquals(201, codigoVacuna)
+            val vacuna = json.decodeFromString<VaccineDto>(jsonVacuna)
+            assertEquals(tipoVacuna.id, vacuna.vaccineTypeId)
+            assertTrue("el servidor no calcula el refuerzo anual", vacuna.booster != null)
+
+            val (codigoExamen, jsonExamen) = call(
+                "POST",
+                "api/v1/animals/${fixture.animalId}/exams",
+                token,
+                json.encodeToString(
+                    ExamWriteDto(
+                        examNameIds = listOf(nombreExamen.id),
+                        examType = "collect",
+                        date = LocalDate.now(zone).toString(),
+                        note = "examen de contrato",
+                    ),
+                ),
+                mapOf("Idempotency-Key" to idempotency()),
+            )
+            assertEquals(201, codigoExamen)
+            val examen = json.decodeFromString<ExamDto>(jsonExamen)
+            assertEquals("collect", examen.examType)
+            assertTrue("el examen no trae sus nombres", examen.examNames.any { it.id == nombreExamen.id })
+
+            val (codigoListado, jsonListado) = call(
+                "GET",
+                "api/v1/animals/${fixture.animalId}/consultations",
+                token,
+            )
+            assertEquals(200, codigoListado)
+            assertTrue(
+                "GET /animals/{id}/consultations no lista la consulta creada",
+                json.decodeFromString(ListSerializer(ConsultationDto.serializer()), jsonListado)
+                    .any { it.id == consulta.id },
+            )
+
+            val (codigoTimeline, jsonTimeline) = call("GET", "api/v1/animals/${fixture.animalId}/timeline", token)
+            assertEquals(200, codigoTimeline)
+            val timeline = json.decodeFromString(ListSerializer(TimelineItemDto.serializer()), jsonTimeline)
+            assertEquals(
+                "el timeline debe traer consulta, vacuna y examen",
+                setOf("consultation", "vaccine", "exam"),
+                timeline.map { it.kind }.toSet(),
+            )
+            assertTrue(timeline.all { it.date.isNotBlank() })
+        } finally {
+            cleanup(client, fixture)
+        }
+    }
+
+    @Test
+    fun `fase 3 refuerzos busqueda y recordatorios de whatsapp`() = runBlocking {
+        val token = login()
+        val client = api(token)
+        val fixture = createClientAndAnimal(client, token)
+        try {
+            val refuerzos: List<BoosterDto> = client.boosters(days = 30, overdue = true)
+            assertTrue(
+                "days_left no respeta la ventana de 30 días",
+                refuerzos.all { it.daysLeft <= 30 },
+            )
+            refuerzos.forEach { assertTrue("booster sin fecha", it.booster.isNotBlank()) }
+
+            val busqueda = client.search(fixture.animalName)
+            assertEquals(fixture.animalName, busqueda.q)
+            assertTrue(
+                "GET /search no encuentra el animal recién creado",
+                busqueda.animals.any { it.id == fixture.animalId && it.type == "animal" },
+            )
+
+            val recordatorios = client.whatsappReminders(boosterDays = 30, unpaidDays = 30)
+            assertEquals(30, recordatorios.boosterDays)
+            assertEquals(30, recordatorios.unpaidDays)
+            assertEquals(recordatorios.items.size, recordatorios.clients)
+            assertEquals(
+                recordatorios.clients,
+                recordatorios.withPhone + recordatorios.withoutPhone,
+            )
+            recordatorios.items.forEach { item ->
+                if (item.phone.isNotBlank()) {
+                    assertTrue("recordatorio con teléfono sin link de whatsapp", item.link.startsWith("http"))
+                }
+                assertEquals("el total del recordatorio no suma refuerzos e impagos", item.boosters + item.unpaid, item.total)
+            }
+        } finally {
+            cleanup(client, fixture)
+        }
+    }
+
+    @Test
+    fun `fase 3 sync pull con since limit y cursor`() = runBlocking {
+        val token = login()
+        val client = api(token)
+        val fixture = createClientAndAnimal(client, token)
+        try {
+            val desde = "1970-01-01T00:00:00Z"
+            val completo = client.pullClinical(SyncPullRequestDto(since = desde))
+            assertTrue("sync/pull no devuelve server_time", completo.serverTime.isNotBlank())
+
+            val porAnimal = client.pullClinical(
+                SyncPullRequestDto(since = desde, animalId = fixture.animalId),
+            )
+            assertTrue(
+                "sync/pull?animal_id devolvió datos de otro animal",
+                porAnimal.consultations.all { it.animalId == fixture.animalId } &&
+                    porAnimal.vaccines.all { it.animalId == fixture.animalId } &&
+                    porAnimal.exams.all { it.animalId == fixture.animalId },
+            )
+
+            val (codigoPagina, cuerpoPagina) = call(
+                "POST",
+                "api/v1/sync/pull",
+                token,
+                """{"since":"$desde","limit":1}""",
+            )
+            assertEquals(200, codigoPagina)
+            val pagina = json.parseToJsonElement(cuerpoPagina).jsonObject
+            assertTrue("limit=1 no acota consultations", tamano(pagina, "consultations") <= 1)
+            assertTrue("limit=1 no acota vaccines", tamano(pagina, "vaccines") <= 1)
+            assertTrue("limit=1 no acota exams", tamano(pagina, "exams") <= 1)
+
+            val cursor = pagina["next_cursor"]?.jsonPrimitive?.contentOrNull
+            if (cursor != null) {
+                val (codigoSiguiente, cuerpoSiguiente) = call(
+                    "POST",
+                    "api/v1/sync/pull",
+                    token,
+                    json.encodeToString(mapOf("cursor" to cursor, "limit" to 1)),
+                )
+                assertEquals(200, codigoSiguiente)
+                val siguiente = json.parseToJsonElement(cuerpoSiguiente).jsonObject
+                assertTrue(
+                    "la página con cursor no trae server_time",
+                    siguiente["server_time"]?.jsonPrimitive?.contentOrNull?.isNotBlank() == true,
+                )
+            }
+        } finally {
+            cleanup(client, fixture)
+        }
+    }
+
+    @Test
+    fun `fase 3 sync push create update y replay idempotente`() = runBlocking {
+        val token = login()
+        val client = api(token)
+        val fixture = createClientAndAnimal(client, token)
+        try {
+            val tipoConsulta = ensureConsultationType(client, token)
+            val localId = "contrato-${UUID.randomUUID()}"
+            val alta = SyncPushRequestDto(
+                operations = listOf(
+                    SyncPushOperationDto(
+                        localId = localId,
+                        entity = "consultation",
+                        op = "create",
+                        animalId = fixture.animalId,
+                        payload = payloadConsulta(tipoConsulta, "sync create"),
+                    ),
+                ),
+            )
+            val clave = idempotency()
+            val creado = client.pushClinical(clave, alta)
+            assertEquals(1, creado.results.size)
+            assertEquals("applied", creado.results.first().status)
+            val serverId = creado.results.first().serverId
+            assertNotNull("sync/push create no devolvió server_id", serverId)
+
+            // replay del mismo lote con la misma clave: misma respuesta, sin duplicar
+            val replay = client.pushClinical(clave, alta)
+            assertEquals("el replay de sync/push no devolvió el mismo resultado", creado.results, replay.results)
+
+            val actualizacion = SyncPushRequestDto(
+                operations = listOf(
+                    SyncPushOperationDto(
+                        localId = localId,
+                        entity = "consultation",
+                        op = "update",
+                        animalId = fixture.animalId,
+                        serverId = serverId,
+                        payload = payloadConsulta(tipoConsulta, "sync update"),
+                    ),
+                ),
+            )
+            val actualizado = client.pushClinical(idempotency(), actualizacion)
+            assertEquals("applied", actualizado.results.first().status)
+            assertEquals(serverId, actualizado.results.first().serverId)
+
+            val (codigoTimeline, jsonTimeline) = call("GET", "api/v1/animals/${fixture.animalId}/timeline", token)
+            assertEquals(200, codigoTimeline)
+            val timeline = json.decodeFromString(ListSerializer(TimelineItemDto.serializer()), jsonTimeline)
+            val deSync = timeline.filter { it.id == serverId && it.kind == "consultation" }
+            assertEquals("el push duplicó la consulta", 1, deSync.size)
+            assertEquals("sync update no aplicó el título", "sync update", deSync.first().detail)
+        } finally {
+            cleanup(client, fixture)
+        }
+    }
+
+    @Test
+    fun `fase 3 adjunto de examen subir descargar y exponerlo`() = runBlocking {
+        val token = login()
+        val client = api(token)
+        val fixture = createClientAndAnimal(client, token)
+        try {
+            val nombreExamen = ensureExamName(client, token)
+            val (codigoExamen, cuerpoExamen) = call(
+                "POST",
+                "api/v1/animals/${fixture.animalId}/exams",
+                token,
+                json.encodeToString(
+                    ExamWriteDto(
+                        examNameIds = listOf(nombreExamen.id),
+                        examType = "annex",
+                        date = LocalDate.now(zone).toString(),
+                        note = "examen con adjunto",
+                    ),
+                ),
+                mapOf("Idempotency-Key" to idempotency()),
+            )
+            assertEquals(201, codigoExamen)
+            val examen = json.decodeFromString<ExamDto>(cuerpoExamen)
+
+            val contenido = "adjunto de contrato #50".toByteArray()
+            val parte = MultipartBody.Part.createFormData(
+                "file",
+                "contrato-50.png",
+                contenido.toRequestBody("image/png".toMediaType()),
+            )
+            val adjunto = client.uploadExamAttachment(examen.id, parte)
+            assertEquals("contrato-50.png", adjunto.attachmentName)
+            assertTrue("el servidor no devuelve URL del adjunto", adjunto.attachmentUrl.isNotBlank())
+            assertTrue(
+                "la URL del adjunto no apunta al examen",
+                adjunto.attachmentUrl.contains("/exams/${examen.id}/attachment"),
+            )
+
+            val descargado = client.downloadExamAttachment(examen.id).use { it.bytes() }
+            assertTrue("el adjunto descargado no coincide con el subido", contenido.contentEquals(descargado))
+
+            val (codigoListado, jsonListado) = call("GET", "api/v1/animals/${fixture.animalId}/exams", token)
+            assertEquals(200, codigoListado)
+            val examenes = json.decodeFromString(ListSerializer(ExamDto.serializer()), jsonListado)
+            assertEquals(
+                "GET /animals/{id}/exams no muestra attachment_name del examen",
+                "contrato-50.png",
+                examenes.first { it.id == examen.id }.attachmentName,
+            )
+            assertEquals(
+                "GET /animals/{id}/exams no muestra attachment_url del examen",
+                adjunto.attachmentUrl,
+                examenes.first { it.id == examen.id }.attachmentUrl,
+            )
+        } finally {
+            cleanup(client, fixture)
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------
+
+    private class Fixture(
+        val clientId: Int,
+        val clientName: String,
+        val animalId: Int,
+        val animalName: String,
+        val specieId: Int,
+        val breedId: Int,
+    )
+
+    private suspend fun login(): String =
+        api().login(LoginRequestDto(username, password)).accessToken
+
+    private suspend fun createClientAndAnimal(client: MedVetApi, token: String): Fixture {
+        val unico = UUID.randomUUID().toString().take(8)
+        val (specieId, breedId) = ensureSpecieAndBreed(client, token)
+        val nombreCliente = "Cliente Contrato $unico"
+
+        val cliente = client.createClient(
+            idempotency(),
+            ClientWriteDto(
+                name = nombreCliente,
+                cellphone = "+595981000000",
+                city = "Asunción",
+                note = "alta de contrato #50",
+            ),
+        )
+        assertEquals(nombreCliente, cliente.name)
+
+        val nombreAnimal = "Paciente $unico"
+        val animal = client.createAnimal(
+            idempotency(),
+            AnimalWriteDto(
+                ownerId = cliente.id,
+                specieId = specieId,
+                breedId = breedId,
+                name = nombreAnimal,
+                sex = "female",
+            ),
+        )
+        assertEquals(cliente.id, animal.ownerId)
+        assertEquals(nombreAnimal, animal.name)
+
+        return Fixture(cliente.id, nombreCliente, animal.id, nombreAnimal, specieId, breedId)
+    }
+
+    private suspend fun cleanup(client: MedVetApi, fixture: Fixture) {
+        // why: el alta deja datos en el backend de desarrollo; el borrado es best-effort porque un
+        // animal con servicios clínicos responde 409 y ese 409 ya está cubierto por delete-check.
+        runCatching { client.deleteAnimal(fixture.animalId) }
+        runCatching { client.deleteClient(fixture.clientId) }
+    }
+
+    private suspend fun ensureSpecieAndBreed(client: MedVetApi, token: String): Pair<Int, Int> {
+        val especie: SpecieDto = client.species().firstOrNull { it.name.equals("Canino", true) }
+            ?: crear("api/v1/catalogs/species", token, """{"name":"Canino"}""")
+        val raza: BreedDto = client.breeds(especie.id).firstOrNull()
+            ?: crear(
+                "api/v1/catalogs/breeds",
+                token,
+                """{"name":"Mestizo","specie_id":${especie.id}}""",
+            )
+        return especie.id to raza.id
+    }
+
+    private suspend fun ensureConsultationType(client: MedVetApi, token: String): Int =
+        client.consultationTypes().firstOrNull()?.id
+            ?: crear<ConsultationTypeDto>(
+                "api/v1/catalogs/consultation-types",
+                token,
+                """{"name":"Consulta de contrato","price":"50000.00"}""",
+            ).id
+
+    private suspend fun ensureExamName(client: MedVetApi, token: String): ExamNameDto {
+        val categoria: ExamCategoryDto = client.examCategories().firstOrNull()
+            ?: crear(
+                "api/v1/catalogs/exam-categories",
+                token,
+                """{"name":"Laboratorio de contrato"}""",
+            )
+        return client.examNames(categoria.id).firstOrNull()
+            ?: client.createExamName(ExamNameWriteDto("Hemograma de contrato", "80000.00", categoria.id))
+    }
+
+    private suspend inline fun <reified T> crear(path: String, token: String, cuerpo: String): T {
+        val (codigo, respuesta) = call("POST", path, token, cuerpo)
+        assertTrue("POST $path respondió $codigo: $respuesta", codigo == 201 || codigo == 200)
+        return json.decodeFromString(respuesta)
+    }
+
+    private fun payloadConsulta(tipoConsulta: Int, titulo: String): JsonObject = buildJsonObject {
+        put("consultation_type_id", tipoConsulta)
+        put("date", LocalDate.now(zone).toString())
+        put("title", titulo)
+        put("body_condition", "2")
+    }
+
+    private fun tamano(pagina: JsonObject, clave: String): Int {
+        val elemento = pagina[clave] ?: return 0
+        return runCatching { elemento.jsonArray.size }.getOrDefault(0)
+    }
+
+    /** Cita en un día lejano y aleatorio para no chocar con la agenda real del entorno de desarrollo. */
+    private fun slotDePrueba(): Pair<String, String> {
+        val dia = OffsetDateTime.now(zone)
+            .plusDays(Random.nextLong(400, 900))
+            .withHour(Random.nextInt(2, 5))
+            .withMinute(Random.nextInt(0, 59))
+            .withSecond(0)
+            .withNano(0)
+        val formatter = DateTimeFormatter.ISO_OFFSET_DATE_TIME
+        return dia.format(formatter) to dia.plusHours(1).format(formatter)
+    }
+
+    /** Petición cruda para endpoints del contrato que la app todavía no declara en `MedVetApi`. */
+    private fun call(
+        method: String,
+        path: String,
+        token: String,
+        body: String? = null,
+        headers: Map<String, String> = emptyMap(),
+    ): Pair<Int, String> {
+        val builder = Request.Builder()
+            .url(baseUrl.trimEnd('/') + "/" + path.trimStart('/'))
+            .header("Authorization", "Bearer $token")
+            .header("Accept", "application/json")
+        headers.forEach { (clave, valor) -> builder.header(clave, valor) }
+        val cuerpo = body?.toRequestBody("application/json".toMediaType())
+        val request = builder.method(method, cuerpo).build()
+        return http.newCall(request).execute().use { respuesta ->
+            respuesta.code to respuesta.body.string()
+        }
+    }
+
+    private fun idempotency(): String = UUID.randomUUID().toString()
 }

@@ -33,6 +33,7 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("MEDVET_PHONE_COUNTRY_CODE", "PHONE_COUNTRY_CODE"),
     )
     cors_origins: str = "*"
+    media_root: str = "./media"
 
     medvet_admin_user: str | None = None
     medvet_admin_password: str | None = None

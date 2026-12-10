@@ -25,8 +25,17 @@ data class UserAccount(
     fun hasPermission(permission: String?): Boolean {
         if (permission == null) return true
         if (role == UserRole.ADMIN) return true
-        return permission in permissions
+        return permissions.allowsPermission(permission)
     }
+}
+
+/**
+ * why: el servidor expone los permisos clinicos en plural (`services.*`) pero versiones viejas
+ * mandaban singular (`service.*`); aceptar ambos evita que la UI oculte acciones validas — #48
+ */
+fun Set<String>.allowsPermission(permission: String): Boolean {
+    if (permission in this) return true
+    return Permissions.aliasesOf(permission).any { it in this }
 }
 
 object Permissions {
@@ -46,4 +55,23 @@ object Permissions {
     const val APPOINTMENT_ADD = "appointment.add_appointment"
     const val APPOINTMENT_CHANGE = "appointment.change_appointment"
     const val APPOINTMENT_DELETE = "appointment.delete_appointment"
+    const val CONSULTATION_VIEW = "services.view_consultation"
+    const val CONSULTATION_ADD = "services.add_consultation"
+    const val VACCINE_VIEW = "services.view_vaccine"
+    const val VACCINE_ADD = "services.add_vaccine"
+    const val EXAM_VIEW = "services.view_exam"
+    const val EXAM_ADD = "services.add_exam"
+
+    /** Permisos clinicos de lectura: el pull clinico se habilita si el usuario tiene alguno. */
+    val CLINICAL_VIEW = setOf(CONSULTATION_VIEW, VACCINE_VIEW, EXAM_VIEW)
+
+    /** Variante historica del mismo permiso (`services.` <-> `service.`). */
+    fun aliasesOf(permission: String): List<String> = when {
+        permission.startsWith(PREFIX_PLURAL) -> listOf(PREFIX_SINGULAR + permission.removePrefix(PREFIX_PLURAL))
+        permission.startsWith(PREFIX_SINGULAR) -> listOf(PREFIX_PLURAL + permission.removePrefix(PREFIX_SINGULAR))
+        else -> emptyList()
+    }
+
+    private const val PREFIX_PLURAL = "services."
+    private const val PREFIX_SINGULAR = "service."
 }

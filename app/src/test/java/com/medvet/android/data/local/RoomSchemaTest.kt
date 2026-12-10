@@ -12,12 +12,11 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 /**
- * Verifica el contrato del esquema exportado 3 -> 4 sin ejecutar la migracion.
+ * Verifica el contrato del esquema exportado sin ejecutar la migracion.
  *
- * why: el proyecto no tiene Robolectric ni androidx.room:room-testing, asi que MigrationTestHelper
- * (que necesita SQLite real) no esta disponible en unit tests. Lo que si se puede afirmar en JVM es
- * que el esquema 4 conserva todas las columnas de la 3 y declara la FK e indices que la migracion
- * promete — #41/#44.
+ * why: es una red barata y rapida (sin Robolectric) para detectar que una version exportada perdió
+ * columnas o declaró mal una FK. Que la migración realmente aplique y valide se prueba en
+ * [RoomMigrationTest] con SQLite real — #50
  */
 class RoomSchemaTest {
     private val json = Json { ignoreUnknownKeys = true }
@@ -67,6 +66,101 @@ class RoomSchemaTest {
         listOf("index_animals_specieId", "index_animals_breedId", "index_animals_colorId").forEach { name ->
             assertTrue("falta el indice $name", animals.contains(name))
         }
+    }
+
+    @Test
+    fun `la migracion 4 a 5 existe con el salto correcto`() {
+        assertEquals(4, MIGRATION_4_5.startVersion)
+        assertEquals(5, MIGRATION_4_5.endVersion)
+    }
+
+    @Test
+    fun `el esquema 5 conserva las columnas de appointments de la 4`() {
+        val previous = columns(schema(4), TABLE)
+        val current = columns(schema(5), TABLE)
+
+        assertEquals(previous, current)
+    }
+
+    @Test
+    fun `el esquema 5 agrega catalogos clinicos y servicios`() {
+        val clinicTables = listOf(
+            "consultation_types",
+            "vaccine_types",
+            "exam_categories",
+            "exam_names",
+            "consultations",
+            "vaccines",
+            "exams",
+            "exam_name_refs",
+        )
+        clinicTables.forEach { table ->
+            val fields = columns(schema(5), table)
+            assertTrue("la tabla $table quedo vacia", fields.isNotEmpty())
+        }
+
+        val consultation = columns(schema(5), "consultations")
+        listOf(
+            "localId",
+            "serverId",
+            "animalLocalId",
+            "serviceCost",
+            "paid",
+            "syncStatus",
+            "consultationTypeId",
+            "temperature",
+            "bodyweight",
+            "bodyCondition",
+            "hydration",
+            "mucousMembrane",
+            "palpableThyroid",
+            "auscultation",
+            "abdominalPalpation",
+            "additionalFindings",
+            "indications",
+        ).forEach { column ->
+            assertTrue("falta la columna $column en consultations", column in consultation)
+        }
+
+        val exam = columns(schema(5), "exams")
+        listOf("attachmentName", "attachmentLocalPath", "attachmentUrl", "attachmentUploaded").forEach { column ->
+            assertTrue("falta la columna $column en exams", column in exam)
+        }
+    }
+
+    @Test
+    fun `los servicios declaran la fk al animal con borrado en cascada`() {
+        listOf("consultations", "vaccines", "exams").forEach { table ->
+            val foreignKeys = entity(schema(5), table)["foreignKeys"]?.jsonArray.orEmpty().map { it.jsonObject }
+            val key = foreignKeys.firstOrNull { it["table"]?.jsonPrimitive?.content == "animals" }
+            assertTrue("$table no declara FK a animals", key != null)
+            assertEquals(listOf("animalLocalId"), key!!.stringList("columns"))
+            assertEquals("CASCADE", key["onDelete"]?.jsonPrimitive?.content)
+        }
+    }
+
+    @Test
+    fun `los examenes enlazan nombres por tabla intermedia con clave compuesta`() {
+        val refs = entity(schema(5), "exam_name_refs")
+        val primaryKey = refs["primaryKey"]?.jsonObject?.get("columnNames")?.jsonArray.orEmpty()
+            .map { it.jsonPrimitive.content }
+
+        assertEquals(listOf("examLocalId", "examNameLocalId"), primaryKey)
+    }
+
+    @Test
+    fun `la migracion 5 a 6 existe con el salto correcto`() {
+        assertEquals(5, MIGRATION_5_6.startVersion)
+        assertEquals(6, MIGRATION_5_6.endVersion)
+    }
+
+    @Test
+    fun `el esquema 6 agrega la marca terminal a pending_sync_ops`() {
+        val previous = columns(schema(5), "pending_sync_ops")
+        val current = columns(schema(6), "pending_sync_ops")
+
+        assertTrue("faltan columnas del esquema 5", current.containsAll(previous))
+        assertTrue("falta la columna terminal", "terminal" in current)
     }
 
     private fun columns(schema: JsonObject, table: String): Set<String> =

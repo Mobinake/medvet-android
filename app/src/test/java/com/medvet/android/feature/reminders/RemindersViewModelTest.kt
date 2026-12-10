@@ -1,5 +1,6 @@
 package com.medvet.android.feature.reminders
 
+import androidx.lifecycle.SavedStateHandle
 import com.medvet.android.data.remote.dto.WhatsAppReminderDto
 import com.medvet.android.data.remote.dto.WhatsAppRemindersDto
 import com.medvet.android.domain.model.Permissions
@@ -8,6 +9,7 @@ import com.medvet.android.domain.model.UserRole
 import com.medvet.android.domain.navigation.NavSection
 import com.medvet.android.domain.navigation.visibleSections
 import com.medvet.android.testing.FakeMedVetApi
+import com.medvet.android.testing.FakeSyncTrigger
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -41,7 +43,7 @@ class RemindersViewModelTest {
     @Test
     fun `carga inicial usa los filtros por defecto del backend`() = runTest {
         api.remindersResult = dto()
-        val viewModel = RemindersViewModel(api)
+        val viewModel = RemindersViewModel(api, SavedStateHandle(), FakeSyncTrigger())
         advanceUntilIdle()
 
         assertEquals(listOf(0 to 30), api.reminderFilters)
@@ -52,7 +54,7 @@ class RemindersViewModelTest {
     @Test
     fun `los filtros invalidos no llegan al backend`() = runTest {
         api.remindersResult = dto()
-        val viewModel = RemindersViewModel(api)
+        val viewModel = RemindersViewModel(api, SavedStateHandle(), FakeSyncTrigger())
         advanceUntilIdle()
         api.reminderFilters.clear()
 
@@ -66,7 +68,7 @@ class RemindersViewModelTest {
 
     @Test
     fun `los dias fuera de rango se rechazan`() = runTest {
-        val viewModel = RemindersViewModel(api)
+        val viewModel = RemindersViewModel(api, SavedStateHandle(), FakeSyncTrigger())
         advanceUntilIdle()
 
         viewModel.onUnpaidDaysChange("99999")
@@ -79,7 +81,7 @@ class RemindersViewModelTest {
     @Test
     fun `sin telefono el recordatorio no arma enlace`() = runTest {
         api.remindersResult = dto(link = "", phone = "")
-        val viewModel = RemindersViewModel(api)
+        val viewModel = RemindersViewModel(api, SavedStateHandle(), FakeSyncTrigger())
         advanceUntilIdle()
 
         val reminder = viewModel.state.value.bundle.reminders.first()
@@ -90,11 +92,42 @@ class RemindersViewModelTest {
     @Test
     fun `un fallo de red deja el mensaje visible`() = runTest {
         api.remindersError = IOException("sin red")
-        val viewModel = RemindersViewModel(api)
+        val viewModel = RemindersViewModel(api, SavedStateHandle(), FakeSyncTrigger())
         advanceUntilIdle()
 
         assertEquals(com.medvet.android.R.string.error_network, viewModel.state.value.errorRes)
         assertFalse(viewModel.state.value.loading)
+    }
+
+    @Test
+    fun `los filtros guardados se restauran al recrear el view model`() = runTest {
+        api.remindersResult = dto()
+        val handle = SavedStateHandle(
+            mapOf(
+                "reminders_booster_days" to "7",
+                "reminders_unpaid_days" to "45",
+            ),
+        )
+
+        val viewModel = RemindersViewModel(api, handle, FakeSyncTrigger())
+        advanceUntilIdle()
+
+        assertEquals("7", viewModel.state.value.boosterDays)
+        assertEquals("45", viewModel.state.value.unpaidDays)
+        assertEquals(listOf(7 to 45), api.reminderFilters)
+    }
+
+    @Test
+    fun `cambiar un filtro lo persiste en el saved state`() = runTest {
+        val handle = SavedStateHandle()
+        val viewModel = RemindersViewModel(api, handle, FakeSyncTrigger())
+        advanceUntilIdle()
+
+        viewModel.onBoosterDaysChange("12")
+        viewModel.onUnpaidDaysChange("60")
+
+        assertEquals("12", handle.get<String>("reminders_booster_days"))
+        assertEquals("60", handle.get<String>("reminders_unpaid_days"))
     }
 
     @Test

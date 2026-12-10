@@ -5,11 +5,14 @@ import com.medvet.android.core.network.ApiEndpoint
 import com.medvet.android.core.network.ApiFailure
 import com.medvet.android.core.network.SessionTokens
 import com.medvet.android.core.network.toApiFailure
+import com.medvet.android.core.sync.SessionDataWiper
+import com.medvet.android.core.sync.SyncTrigger
 import com.medvet.android.data.remote.MedVetApi
 import com.medvet.android.data.remote.dto.ChangePasswordRequestDto
 import com.medvet.android.data.remote.dto.LoginRequestDto
 import com.medvet.android.data.remote.dto.MeDto
 import com.medvet.android.data.remote.dto.RefreshRequestDto
+import dagger.Lazy
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import javax.inject.Inject
@@ -36,6 +39,9 @@ class SessionRepository @Inject constructor(
     private val serverUrlStore: ServerUrlStorage,
     private val json: Json,
     private val sessionBus: SessionBus,
+    private val wiper: SessionDataWiper,
+    // why: Lazy corta el ciclo Hilt AuthGateway -> SyncScheduler -> SyncEngine -> AuthGateway
+    private val sync: Lazy<SyncTrigger>,
 ) : AuthGateway {
     private val _state = MutableStateFlow<SessionState>(SessionState.Loading)
     override val state: StateFlow<SessionState> = _state.asStateFlow()
@@ -73,6 +79,10 @@ class SessionRepository @Inject constructor(
                 val me = api.me()
                 store.write(stored.copy(userJson = json.encodeToString(me)))
                 _state.value = SessionState.LoggedIn(me.toAccount())
+                // why: con sesion valida hay que empujar lo pendiente y registrar el sync periodico
+                // aunque la app venia cerrada — #48
+                sync.get().requestSync()
+                sync.get().requestPeriodicSync()
             }.onFailure { failure ->
                 if (failure.toApiFailure() is ApiFailure.Unauthorized) {
                     clearLocalSession()
@@ -86,6 +96,11 @@ class SessionRepository @Inject constructor(
             val response = plainApi.login(LoginRequestDto(username.trim(), password))
             tokens.set(response.accessToken, response.refreshToken)
             val me = api.me()
+            // why: si el que entra es otro usuario, los datos de la clinica anterior no pueden
+            // quedar visibles en Room ni en los adjuntos — #48
+            if (previousUserId()?.let { it != me.id } == true) {
+                wiper.wipe()
+            }
             store.write(
                 StoredSession(
                     accessToken = response.accessToken,
@@ -94,6 +109,8 @@ class SessionRepository @Inject constructor(
                 ),
             )
             _state.value = SessionState.LoggedIn(me.toAccount())
+            sync.get().requestSync()
+            sync.get().requestPeriodicSync()
             Result.success(Unit)
         } catch (error: HttpException) {
             val failure = if (error.code() == 401) ApiFailure.InvalidCredentials() else error.toApiFailure()
@@ -108,6 +125,8 @@ class SessionRepository @Inject constructor(
         if (refresh != null) {
             runCatching { api.logout(RefreshRequestDto(refresh)) }
         }
+        // why: al cerrar sesion se borran los datos de la clinica y se corta el sync periodico — #48
+        wiper.wipe()
         clearLocalSession()
     }
 
@@ -128,8 +147,10 @@ class SessionRepository @Inject constructor(
                 store.write(stored.copy(userJson = json.encodeToString(me)))
             }
             _state.value = SessionState.LoggedIn(me.toAccount())
+            sync.get().requestPeriodicSync()
         }.onFailure { failure ->
             if (failure.toApiFailure() is ApiFailure.Unauthorized) {
+                wiper.wipe()
                 clearLocalSession()
             }
         }
@@ -139,6 +160,11 @@ class SessionRepository @Inject constructor(
         if (!endpoint.override(url)) return false
         serverUrlStore.write(url.trim())
         return true
+    }
+
+    /** Usuario de la sesion guardada, si habia una. */
+    private suspend fun previousUserId(): Int? = store.read()?.let { stored ->
+        runCatching { json.decodeFromString<MeDto>(stored.userJson).id }.getOrNull()
     }
 
     private suspend fun clearLocalSession() {

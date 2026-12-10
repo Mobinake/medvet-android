@@ -37,6 +37,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.medvet.android.R
+import com.medvet.android.ui.RefreshableContent
 import kotlinx.coroutines.launch
 
 @Composable
@@ -48,6 +49,11 @@ fun RemindersScreen(viewModel: RemindersViewModel = hiltViewModel()) {
     val whatsappMissing = stringResource(R.string.reminders_whatsapp_missing)
 
     Box(modifier = Modifier.fillMaxSize()) {
+        RefreshableContent(
+            refreshing = state.loading,
+            onRefresh = viewModel::refresh,
+            modifier = Modifier.fillMaxSize(),
+        ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -137,6 +143,7 @@ fun RemindersScreen(viewModel: RemindersViewModel = hiltViewModel()) {
                     )
                 }
             }
+        }
         }
         SnackbarHost(
             hostState = snackbar,

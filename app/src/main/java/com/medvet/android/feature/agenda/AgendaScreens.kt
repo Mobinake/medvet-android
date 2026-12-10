@@ -46,6 +46,7 @@ import com.medvet.android.R
 import com.medvet.android.core.datastore.AgendaPreferencesStorage
 import com.medvet.android.core.network.ApiFailure
 import com.medvet.android.core.network.toApiFailure
+import com.medvet.android.core.sync.SyncWindow
 import com.medvet.android.data.local.AnimalEntity
 import com.medvet.android.data.local.AppointmentEntity
 import com.medvet.android.data.repository.AnimalRepository
@@ -57,6 +58,7 @@ import com.medvet.android.ui.appointmentStatusLabel
 import com.medvet.android.ui.appointmentTimeLabel
 import com.medvet.android.ui.messageRes
 import com.medvet.android.ui.messageText
+import com.medvet.android.ui.RefreshableContent
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -119,6 +121,7 @@ class AgendaViewModel @Inject constructor(
     private val repository: AppointmentRepository,
     private val preferences: AgendaPreferencesStorage,
     private val savedStateHandle: SavedStateHandle,
+    private val window: SyncWindow = SyncWindow(),
 ) : ViewModel() {
     private val defaultEpochDay = LocalDate.now().toEpochDay()
     private val viewWire = savedStateHandle.getStateFlow(KEY_VIEW, AgendaView.DAY.wire)
@@ -126,9 +129,14 @@ class AgendaViewModel @Inject constructor(
     private val statusFilter = savedStateHandle.getStateFlow(KEY_STATUS, "")
     private var userSelected = false
 
+    private val _refreshing = MutableStateFlow(false)
+    val refreshing: StateFlow<Boolean> = _refreshing
+
     val uiState: StateFlow<AgendaUiState> = combine(viewWire, dateEpochDay, statusFilter) { view, date, status ->
         Triple(AgendaView.fromWire(view), LocalDate.ofEpochDay(date), status)
     }.flatMapLatest { (view, date, status) ->
+        // why: el pull de citas sigue la semana que el usuario esta mirando, no la de hoy — #48
+        window.setVisibleDate(date)
         val (start, end) = agendaRange(date, view)
         combine(
             repository.observeRange(start, end),
@@ -194,6 +202,15 @@ class AgendaViewModel @Inject constructor(
         viewModelScope.launch { repository.retry(localId) }
     }
 
+    /** Pull-to-refresh de la agenda: empuja pendientes y vuelve a traer el rango visible. */
+    fun refresh() {
+        viewModelScope.launch {
+            _refreshing.value = true
+            repository.refresh()
+            _refreshing.value = false
+        }
+    }
+
     private fun persistPreferences() {
         viewModelScope.launch {
             val view = savedStateHandle.get<String>(KEY_VIEW).orEmpty()
@@ -218,8 +235,14 @@ fun AgendaScreen(
     viewModel: AgendaViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val refreshing by viewModel.refreshing.collectAsStateWithLifecycle()
 
     Box(modifier = Modifier.fillMaxSize()) {
+        RefreshableContent(
+            refreshing = refreshing,
+            onRefresh = viewModel::refresh,
+            modifier = Modifier.fillMaxSize(),
+        ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -294,6 +317,7 @@ fun AgendaScreen(
                     )
                 }
             }
+        }
         }
         if (canAdd) {
             FloatingActionButton(
@@ -403,8 +427,10 @@ class AppointmentDetailViewModel @Inject constructor(
 fun AppointmentDetailScreen(
     canEdit: Boolean,
     canDelete: Boolean,
+    canAttend: Boolean,
     onEdit: (String) -> Unit,
     onDeleted: () -> Unit,
+    onAttend: (animalLocalId: String, appointmentLocalId: String) -> Unit,
     viewModel: AppointmentDetailViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -447,6 +473,14 @@ fun AppointmentDetailScreen(
             }
             if (closed) {
                 Text(stringResource(R.string.appointment_closed_notice), style = MaterialTheme.typography.bodySmall)
+            }
+            if (canAttend && !closed) {
+                Button(
+                    onClick = { onAttend(appointment.animalLocalId, appointment.localId) },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(stringResource(R.string.clinical_attend_appointment))
+                }
             }
             if (canEdit && !closed) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

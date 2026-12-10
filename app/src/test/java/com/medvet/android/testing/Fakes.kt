@@ -58,6 +58,35 @@ import com.medvet.android.data.remote.dto.UserDto
 import com.medvet.android.data.remote.dto.UserPageDto
 import com.medvet.android.data.remote.dto.UserUpdateDto
 import com.medvet.android.data.remote.dto.WhatsAppRemindersDto
+import com.medvet.android.data.remote.dto.AttachmentDto
+import com.medvet.android.data.remote.dto.BoosterDto
+import com.medvet.android.data.remote.dto.ConsultationTypeDto
+import com.medvet.android.data.remote.dto.ExamCategoryDto
+import com.medvet.android.data.remote.dto.ExamNameDto
+import com.medvet.android.data.remote.dto.ExamNameWriteDto
+import com.medvet.android.data.remote.dto.SyncPullRequestDto
+import com.medvet.android.data.remote.dto.SyncPullResponseDto
+import com.medvet.android.data.remote.dto.SyncPushOperationDto
+import com.medvet.android.data.remote.dto.SyncPushRequestDto
+import com.medvet.android.data.remote.dto.SyncPushResponseDto
+import com.medvet.android.data.remote.dto.SyncPushResultDto
+import com.medvet.android.data.remote.dto.VaccineTypeDto
+import com.medvet.android.core.sync.AttachmentStore
+import com.medvet.android.data.local.ClinicalCatalogDao
+import com.medvet.android.data.local.ConsultationDao
+import com.medvet.android.data.local.ConsultationEntity
+import com.medvet.android.data.local.ConsultationTypeEntity
+import com.medvet.android.data.local.ExamCategoryEntity
+import com.medvet.android.data.local.ExamDao
+import com.medvet.android.data.local.ExamEntity
+import com.medvet.android.data.local.ExamNameEntity
+import com.medvet.android.data.local.ExamNameRefEntity
+import com.medvet.android.data.local.TimelineDao
+import com.medvet.android.data.local.TimelineRow
+import com.medvet.android.data.local.VaccineDao
+import com.medvet.android.data.local.VaccineEntity
+import com.medvet.android.data.local.VaccineTypeEntity
+import okhttp3.MultipartBody
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
@@ -123,15 +152,39 @@ class MemoryServerUrlStorage : ServerUrlStorage {
 
 class FakeSyncTrigger : SyncTrigger {
     var requests = 0
+    var periodicRequests = 0
+    var periodicCancels = 0
+    var syncNowCalls = 0
 
     override fun requestSync() {
         requests += 1
+    }
+
+    override fun requestPeriodicSync() {
+        periodicRequests += 1
+    }
+
+    override fun cancelPeriodicSync() {
+        periodicCancels += 1
+    }
+
+    override suspend fun syncNow() {
+        syncNowCalls += 1
+    }
+}
+
+class FakeSessionDataWiper : com.medvet.android.core.sync.SessionDataWiper {
+    var wipeCalls = 0
+
+    override suspend fun wipe() {
+        wipeCalls += 1
     }
 }
 
 class FakeSyncStateStore : SyncStateStore {
     var clients: String? = null
     var animals: String? = null
+    var clinical: String? = null
     var clearCalls = 0
 
     override suspend fun lastClientsSync(): String? = clients
@@ -146,9 +199,16 @@ class FakeSyncStateStore : SyncStateStore {
         animals = value
     }
 
+    override suspend fun lastClinicalSync(): String? = clinical
+
+    override suspend fun setLastClinicalSync(value: String) {
+        clinical = value
+    }
+
     override suspend fun clear() {
         clients = null
         animals = null
+        clinical = null
         clearCalls += 1
     }
 }
@@ -334,6 +394,35 @@ class FakeMedVetApi : MedVetApi {
         return transitionedAppointment.copy(id = id, status = body.status)
     }
 
+    var attendCalls = 0
+    val attendBodies = mutableListOf<com.medvet.android.data.remote.dto.ConsultationWriteDto>()
+    var attendError: Throwable? = null
+    var attendConsultationId = 800
+
+    override suspend fun attendAppointment(
+        id: Int,
+        idempotencyKey: String,
+        body: com.medvet.android.data.remote.dto.ConsultationWriteDto,
+    ): com.medvet.android.data.remote.dto.AppointmentAttendDto {
+        attendCalls += 1
+        attendBodies += body
+        attendError?.let { throw it }
+        return com.medvet.android.data.remote.dto.AppointmentAttendDto(
+            appointment = defaultAppointment().copy(
+                id = id,
+                status = "attended",
+                consultationId = attendConsultationId,
+            ),
+            consultation = com.medvet.android.data.remote.dto.ConsultationDto(
+                id = attendConsultationId,
+                animalId = 3,
+                date = body.date,
+                consultationTypeId = body.consultationTypeId,
+                appointmentId = id,
+            ),
+        )
+    }
+
     var deleteAppointmentCalls = 0
     val appointmentDeletes = mutableListOf<Int>()
 
@@ -374,18 +463,18 @@ class FakeMedVetApi : MedVetApi {
 
     override suspend fun resetUserPassword(id: Int, body: AdminPasswordDto) = TODO("no usado")
 
-    override suspend fun species(): List<SpecieDto> = TODO("no usado")
+    override suspend fun species(): List<SpecieDto> = emptyList()
 
-    override suspend fun breeds(specieId: Int?): List<BreedDto> = TODO("no usado")
+    override suspend fun breeds(specieId: Int?): List<BreedDto> = emptyList()
 
-    override suspend fun colors(specieId: Int?): List<ColorDto> = TODO("no usado")
+    override suspend fun colors(specieId: Int?): List<ColorDto> = emptyList()
 
     override suspend fun clients(
         query: String?,
         updatedSince: String?,
         limit: Int,
         offset: Int,
-    ): ClientPageDto = TODO("no usado")
+    ): ClientPageDto = ClientPageDto(emptyList(), 0, limit, offset)
 
     override suspend fun createClient(
         idempotencyKey: String,
@@ -406,18 +495,121 @@ class FakeMedVetApi : MedVetApi {
         updatedSince: String?,
         limit: Int,
         offset: Int,
-    ): AnimalPageDto = TODO("no usado")
+    ): AnimalPageDto = AnimalPageDto(emptyList(), 0, limit, offset)
+
+    var createdAnimalId = 5
+    var createAnimalCalls = 0
+    val createdAnimalBodies = mutableListOf<AnimalWriteDto>()
 
     override suspend fun createAnimal(
         idempotencyKey: String,
         body: AnimalWriteDto,
-    ): AnimalDto = TODO("no usado")
+    ): AnimalDto {
+        createAnimalCalls += 1
+        createdAnimalBodies += body
+        return AnimalDto(
+            id = createdAnimalId,
+            ownerId = body.ownerId,
+            specieId = body.specieId,
+            breedId = body.breedId,
+            name = body.name,
+        )
+    }
 
     override suspend fun updateAnimal(
         id: Int,
         idempotencyKey: String,
         body: AnimalWriteDto,
     ): AnimalDto = TODO("no usado")
+
+    var consultationTypeList: List<ConsultationTypeDto> = emptyList()
+    var vaccineTypeList: List<VaccineTypeDto> = emptyList()
+    var examCategoryList: List<ExamCategoryDto> = emptyList()
+    var examNameList: List<ExamNameDto> = emptyList()
+    var createdExamName: ExamNameDto = ExamNameDto(id = 500, name = "Examen nuevo", price = "0.00", categoryId = 1)
+    var createExamNameError: Throwable? = null
+    var createExamNameCalls = 0
+    val createdExamNameBodies = mutableListOf<ExamNameWriteDto>()
+    var boosterList: List<BoosterDto> = emptyList()
+    var pullResponse: SyncPullResponseDto = SyncPullResponseDto(serverTime = "2026-12-10T10:00:00Z")
+    var pullError: Throwable? = null
+    var pullCalls = 0
+    val pullSince = mutableListOf<String?>()
+    var pushError: Throwable? = null
+    var pushResponse: ((SyncPushRequestDto) -> SyncPushResponseDto)? = null
+    var nextServerId = 900
+    val pushKeys = mutableListOf<String>()
+    val pushOperations = mutableListOf<SyncPushOperationDto>()
+    var uploadError: Throwable? = null
+    val uploadedExamIds = mutableListOf<Int>()
+
+    override suspend fun consultationTypes(): List<ConsultationTypeDto> = consultationTypeList
+
+    override suspend fun vaccineTypes(specieId: Int?): List<VaccineTypeDto> =
+        vaccineTypeList.filter { it.vaccineForId == null || it.vaccineForId == specieId }
+
+    override suspend fun examCategories(): List<ExamCategoryDto> = examCategoryList
+
+    override suspend fun examNames(categoryId: Int?): List<ExamNameDto> =
+        examNameList.filter { categoryId == null || it.categoryId == categoryId }
+
+    override suspend fun createExamName(body: ExamNameWriteDto): ExamNameDto {
+        createExamNameCalls += 1
+        createdExamNameBodies += body
+        createExamNameError?.let { throw it }
+        return createdExamName
+    }
+
+    override suspend fun boosters(days: Int, overdue: Boolean): List<BoosterDto> = boosterList
+
+    override suspend fun pullClinical(body: SyncPullRequestDto): SyncPullResponseDto {
+        pullCalls += 1
+        pullSince += body.since
+        pullError?.let { throw it }
+        return pullResponse
+    }
+
+    override suspend fun pushClinical(
+        idempotencyKey: String,
+        body: SyncPushRequestDto,
+    ): SyncPushResponseDto {
+        pushKeys += idempotencyKey
+        pushOperations += body.operations
+        pushError?.let { throw it }
+        pushResponse?.let { return it(body) }
+        return SyncPushResponseDto(
+            body.operations.map { operation ->
+                SyncPushResultDto(
+                    localId = operation.localId,
+                    status = "applied",
+                    serverId = nextServerId++,
+                )
+            },
+        )
+    }
+
+    override suspend fun uploadExamAttachment(
+        id: Int,
+        file: MultipartBody.Part,
+    ): AttachmentDto {
+        uploadedExamIds += id
+        uploadError?.let { throw it }
+        return AttachmentDto(
+            attachmentName = file.headers?.get("Content-Disposition") ?: "adjunto.jpg",
+            attachmentUrl = "/api/v1/exams/$id/attachment",
+        )
+    }
+
+    var attachmentBytes: ByteArray = byteArrayOf(1, 2, 3)
+    var attachmentContentType: String = "application/pdf"
+    var downloadError: Throwable? = null
+    val downloadedExamIds = mutableListOf<Int>()
+
+    override suspend fun downloadExamAttachment(id: Int): okhttp3.ResponseBody {
+        downloadedExamIds += id
+        downloadError?.let { throw it }
+        return attachmentBytes.toResponseBody(attachmentContentType.toMediaType())
+    }
 
     companion object {
         fun defaultAppointment() = AppointmentDto(
@@ -631,6 +823,18 @@ class FakePendingOpDao : PendingOpDao {
         }
     }
 
+    override suspend fun markTerminal(id: String, error: String?) {
+        val index = rows.indexOfFirst { it.id == id }
+        if (index >= 0) {
+            rows[index] = rows[index].copy(
+                attempts = rows[index].attempts + 1,
+                lastError = error,
+                terminal = true,
+            )
+            publish()
+        }
+    }
+
     override fun observePendingCount(): Flow<Int> = count
 
     override fun observeFailedOps(entityType: String): Flow<List<PendingSyncOpEntity>> = failed.map { ops ->
@@ -742,3 +946,209 @@ class FakeAgendaPreferencesStorage : AgendaPreferencesStorage {
         stored = AgendaPreference(view, dateEpochDay)
     }
 }
+
+class FakeClinicalCatalogDao : ClinicalCatalogDao {
+    val consultationTypes = mutableMapOf<Int, ConsultationTypeEntity>()
+    val vaccineTypes = mutableMapOf<Int, VaccineTypeEntity>()
+    val examCategories = mutableMapOf<Int, ExamCategoryEntity>()
+    val examNames = mutableMapOf<String, ExamNameEntity>()
+
+    override fun observeConsultationTypes(): Flow<List<ConsultationTypeEntity>> =
+        flowOf(consultationTypes.values.sortedBy { it.name })
+
+    override suspend fun consultationType(id: Int): ConsultationTypeEntity? = consultationTypes[id]
+
+    override suspend fun upsertConsultationTypes(items: List<ConsultationTypeEntity>) {
+        items.forEach { consultationTypes[it.id] = it }
+    }
+
+    override fun observeVaccineTypes(specieId: Int): Flow<List<VaccineTypeEntity>> =
+        flowOf(vaccineTypes.values.filter { it.vaccineForId == null || it.vaccineForId == specieId })
+
+    override suspend fun vaccineType(id: Int): VaccineTypeEntity? = vaccineTypes[id]
+
+    override suspend fun upsertVaccineTypes(items: List<VaccineTypeEntity>) {
+        items.forEach { vaccineTypes[it.id] = it }
+    }
+
+    override fun observeExamCategories(): Flow<List<ExamCategoryEntity>> =
+        flowOf(examCategories.values.sortedBy { it.name })
+
+    override suspend fun examCategory(id: Int): ExamCategoryEntity? = examCategories[id]
+
+    override suspend fun upsertExamCategories(items: List<ExamCategoryEntity>) {
+        items.forEach { examCategories[it.id] = it }
+    }
+
+    override fun observeExamNames(): Flow<List<ExamNameEntity>> =
+        flowOf(examNames.values.sortedBy { it.name })
+
+    override fun observeExamNames(categoryId: Int): Flow<List<ExamNameEntity>> =
+        flowOf(examNames.values.filter { it.categoryId == categoryId }.sortedBy { it.name })
+
+    override suspend fun examName(localId: String): ExamNameEntity? = examNames[localId]
+
+    override suspend fun examNames(localIds: List<String>): List<ExamNameEntity> =
+        localIds.mapNotNull { examNames[it] }
+
+    override suspend fun examNameByServerId(serverId: Int): ExamNameEntity? =
+        examNames.values.firstOrNull { it.serverId == serverId }
+
+    override suspend fun upsertExamName(item: ExamNameEntity) {
+        examNames[item.localId] = item
+    }
+
+    override suspend fun upsertExamNames(items: List<ExamNameEntity>) {
+        items.forEach { examNames[it.localId] = it }
+    }
+
+    override suspend fun markExamNameSynced(localId: String, serverId: Int) {
+        examNames[localId]?.let { examNames[localId] = it.copy(serverId = serverId) }
+    }
+}
+
+class FakeConsultationDao : ConsultationDao {
+    val rows = mutableMapOf<String, ConsultationEntity>()
+
+    override fun observeByAnimal(animalLocalId: String): Flow<List<ConsultationEntity>> =
+        flowOf(rows.values.filter { it.animalLocalId == animalLocalId }.sortedByDescending { it.date })
+
+    override suspend fun get(localId: String): ConsultationEntity? = rows[localId]
+
+    override suspend fun findByServerId(serverId: Int): ConsultationEntity? =
+        rows.values.firstOrNull { it.serverId == serverId }
+
+    override suspend fun findByAppointment(appointmentLocalId: String): ConsultationEntity? =
+        rows.values.firstOrNull { it.appointmentLocalId == appointmentLocalId }
+
+    override suspend fun upsert(item: ConsultationEntity) {
+        rows[item.localId] = item
+    }
+
+    override suspend fun upsertAll(items: List<ConsultationEntity>) {
+        items.forEach { rows[it.localId] = it }
+    }
+
+    override suspend fun markSynced(localId: String, serverId: Int) {
+        rows[localId] = rows.getValue(localId).copy(serverId = serverId, syncStatus = SyncStatus.SYNCED)
+    }
+
+    override suspend fun markStatus(localId: String, status: SyncStatus) {
+        rows[localId] = rows.getValue(localId).copy(syncStatus = status)
+    }
+
+    override suspend fun delete(localId: String) {
+        rows.remove(localId)
+    }
+}
+
+class FakeVaccineDao : VaccineDao {
+    val rows = mutableMapOf<String, VaccineEntity>()
+
+    override fun observeByAnimal(animalLocalId: String): Flow<List<VaccineEntity>> =
+        flowOf(rows.values.filter { it.animalLocalId == animalLocalId }.sortedByDescending { it.date })
+
+    override fun observeBoosters(): Flow<List<VaccineEntity>> =
+        flowOf(rows.values.filter { !it.booster.isNullOrBlank() }.sortedBy { it.booster })
+
+    override suspend fun get(localId: String): VaccineEntity? = rows[localId]
+
+    override suspend fun findByServerId(serverId: Int): VaccineEntity? =
+        rows.values.firstOrNull { it.serverId == serverId }
+
+    override suspend fun upsert(item: VaccineEntity) {
+        rows[item.localId] = item
+    }
+
+    override suspend fun upsertAll(items: List<VaccineEntity>) {
+        items.forEach { rows[it.localId] = it }
+    }
+
+    override suspend fun markSynced(localId: String, serverId: Int) {
+        rows[localId] = rows.getValue(localId).copy(serverId = serverId, syncStatus = SyncStatus.SYNCED)
+    }
+
+    override suspend fun markStatus(localId: String, status: SyncStatus) {
+        rows[localId] = rows.getValue(localId).copy(syncStatus = status)
+    }
+
+    override suspend fun delete(localId: String) {
+        rows.remove(localId)
+    }
+}
+
+class FakeExamDao : ExamDao {
+    val rows = mutableMapOf<String, ExamEntity>()
+    val refs = mutableMapOf<String, MutableList<ExamNameRefEntity>>()
+
+    override fun observeByAnimal(animalLocalId: String): Flow<List<ExamEntity>> =
+        flowOf(rows.values.filter { it.animalLocalId == animalLocalId }.sortedByDescending { it.date })
+
+    override suspend fun get(localId: String): ExamEntity? = rows[localId]
+
+    override suspend fun findByServerId(serverId: Int): ExamEntity? =
+        rows.values.firstOrNull { it.serverId == serverId }
+
+    override suspend fun upsert(item: ExamEntity) {
+        rows[item.localId] = item
+    }
+
+    override suspend fun upsertAll(items: List<ExamEntity>) {
+        items.forEach { rows[it.localId] = it }
+    }
+
+    override suspend fun markSynced(localId: String, serverId: Int) {
+        rows[localId] = rows.getValue(localId).copy(serverId = serverId, syncStatus = SyncStatus.SYNCED)
+    }
+
+    override suspend fun markStatus(localId: String, status: SyncStatus) {
+        rows[localId] = rows.getValue(localId).copy(syncStatus = status)
+    }
+
+    override suspend fun markAttachmentUploaded(localId: String, name: String, url: String) {
+        rows[localId] = rows.getValue(localId).copy(
+            attachmentUploaded = true,
+            attachmentName = name,
+            attachmentUrl = url,
+        )
+    }
+
+    override suspend fun delete(localId: String) {
+        rows.remove(localId)
+    }
+
+    override suspend fun insertRefs(refs: List<ExamNameRefEntity>) {
+        refs.groupBy { it.examLocalId }.forEach { (examId, items) ->
+            this.refs.getOrPut(examId) { mutableListOf() }.addAll(items)
+        }
+    }
+
+    override suspend fun clearRefs(examLocalId: String) {
+        refs[examLocalId]?.clear()
+    }
+
+    override suspend fun nameLocalIds(examLocalId: String): List<String> =
+        refs[examLocalId].orEmpty().map { it.examNameLocalId }
+}
+
+class FakeTimelineDao : TimelineDao {
+    val rows = mutableListOf<TimelineRow>()
+
+    override fun observeTimeline(animalLocalId: String): Flow<List<TimelineRow>> =
+        flowOf(rows.sortedWith(compareByDescending<TimelineRow> { it.date }.thenByDescending { it.serverId ?: -1 }))
+}
+
+class FakeAttachmentStore : AttachmentStore {
+    val files = mutableMapOf<String, ByteArray>()
+    var clearCalls = 0
+
+    override fun read(path: String): ByteArray? = files[path]
+
+    override fun fileName(path: String): String = path.substringAfterLast('/').ifBlank { "adjunto" }
+
+    override fun clear() {
+        clearCalls += 1
+        files.clear()
+    }
+}
+

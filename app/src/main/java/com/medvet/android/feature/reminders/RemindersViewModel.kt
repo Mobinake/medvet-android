@@ -1,8 +1,10 @@
 package com.medvet.android.feature.reminders
 
 import androidx.annotation.StringRes
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.medvet.android.core.sync.SyncTrigger
 import com.medvet.android.data.remote.MedVetApi
 import com.medvet.android.ui.messageRes
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -26,8 +28,16 @@ data class RemindersUiState(
 @HiltViewModel
 class RemindersViewModel @Inject constructor(
     private val api: MedVetApi,
+    private val savedStateHandle: SavedStateHandle,
+    private val sync: SyncTrigger,
 ) : ViewModel() {
-    private val _state = MutableStateFlow(RemindersUiState())
+    private val _state = MutableStateFlow(
+        // why: los filtros deben sobrevivir la muerte del proceso — #49
+        RemindersUiState(
+            boosterDays = savedStateHandle[KEY_BOOSTER_DAYS] ?: DEFAULT_BOOSTER_DAYS,
+            unpaidDays = savedStateHandle[KEY_UNPAID_DAYS] ?: DEFAULT_UNPAID_DAYS,
+        ),
+    )
     val state: StateFlow<RemindersUiState> = _state.asStateFlow()
 
     init {
@@ -35,15 +45,28 @@ class RemindersViewModel @Inject constructor(
     }
 
     fun onBoosterDaysChange(value: String) {
-        _state.update { it.copy(boosterDays = digits(value), invalidDays = false) }
+        val days = digits(value)
+        savedStateHandle[KEY_BOOSTER_DAYS] = days
+        _state.update { it.copy(boosterDays = days, invalidDays = false) }
     }
 
     fun onUnpaidDaysChange(value: String) {
-        _state.update { it.copy(unpaidDays = digits(value), invalidDays = false) }
+        val days = digits(value)
+        savedStateHandle[KEY_UNPAID_DAYS] = days
+        _state.update { it.copy(unpaidDays = days, invalidDays = false) }
     }
 
     fun apply() {
         load()
+    }
+
+    /** Pull-to-refresh: empuja los cambios pendientes antes de recalcular los recordatorios. */
+    fun refresh() {
+        viewModelScope.launch {
+            _state.update { it.copy(loading = true) }
+            sync.syncNow()
+            load()
+        }
     }
 
     private fun load() {
@@ -76,5 +99,9 @@ class RemindersViewModel @Inject constructor(
 
     private companion object {
         const val MAX_DAYS_DIGITS = 4
+        const val DEFAULT_BOOSTER_DAYS = "0"
+        const val DEFAULT_UNPAID_DAYS = "30"
+        const val KEY_BOOSTER_DAYS = "reminders_booster_days"
+        const val KEY_UNPAID_DAYS = "reminders_unpaid_days"
     }
 }

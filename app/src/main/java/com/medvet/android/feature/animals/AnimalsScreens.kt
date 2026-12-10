@@ -23,10 +23,13 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -51,6 +54,8 @@ import com.medvet.android.data.repository.AnimalRepository
 import com.medvet.android.data.repository.CatalogRepository
 import com.medvet.android.data.repository.ClientRepository
 import com.medvet.android.feature.clients.syncLabel
+import com.medvet.android.feature.clinical.AnimalHistorySection
+import com.medvet.android.ui.RefreshableContent
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.LocalDate
 import java.time.Period
@@ -89,6 +94,9 @@ class AnimalsViewModel @Inject constructor(
 ) : ViewModel() {
     private val query = savedStateHandle.getStateFlow("query", "")
 
+    private val _refreshing = MutableStateFlow(false)
+    val refreshing: StateFlow<Boolean> = _refreshing
+
     val uiState: StateFlow<AnimalsUiState> = combine(
         query.flatMapLatest { repository.observe(it) },
         clients.observeAll(),
@@ -112,6 +120,15 @@ class AnimalsViewModel @Inject constructor(
 
     fun retry(localId: String) {
         viewModelScope.launch { repository.retry(localId) }
+    }
+
+    /** Pull-to-refresh: fuerza push + pull y deja la lista al dia. */
+    fun refresh() {
+        viewModelScope.launch {
+            _refreshing.value = true
+            repository.refresh()
+            _refreshing.value = false
+        }
     }
 }
 
@@ -379,8 +396,14 @@ fun AnimalsScreen(
     viewModel: AnimalsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val refreshing by viewModel.refreshing.collectAsStateWithLifecycle()
 
     Box(modifier = Modifier.fillMaxSize()) {
+        RefreshableContent(
+            refreshing = refreshing,
+            onRefresh = viewModel::refresh,
+            modifier = Modifier.fillMaxSize(),
+        ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -451,6 +474,7 @@ fun AnimalsScreen(
                     }
                 }
             }
+        }
         }
         if (canAdd) {
             FloatingActionButton(
@@ -657,12 +681,20 @@ fun AnimalFormScreen(
 @Composable
 fun AnimalDetailScreen(
     canEdit: Boolean,
+    canAddConsultation: Boolean,
+    canAddVaccine: Boolean,
+    canAddExam: Boolean,
     onEdit: (String) -> Unit,
     onClose: () -> Unit,
+    onNewConsultation: (String) -> Unit,
+    onNewVaccine: (String) -> Unit,
+    onNewExam: (String) -> Unit,
+    onOpenBoosters: () -> Unit,
     viewModel: AnimalDetailViewModel = hiltViewModel(),
 ) {
     val currentState by viewModel.animal.collectAsStateWithLifecycle()
     val current = currentState
+    var tab by rememberSaveable { mutableIntStateOf(0) }
 
     Column(
         modifier = Modifier
@@ -676,32 +708,56 @@ fun AnimalDetailScreen(
             Text(stringResource(R.string.empty_list))
         } else {
             Text(current.name, style = MaterialTheme.typography.titleLarge)
-            ageLabel(current.birthdate)?.let { age ->
-                Text("${stringResource(R.string.age)}: $age", style = MaterialTheme.typography.bodyMedium)
+            TabRow(selectedTabIndex = tab) {
+                Tab(
+                    selected = tab == 0,
+                    onClick = { tab = 0 },
+                    text = { Text(stringResource(R.string.clinical_tab_data)) },
+                )
+                Tab(
+                    selected = tab == 1,
+                    onClick = { tab = 1 },
+                    text = { Text(stringResource(R.string.clinical_tab_history)) },
+                )
             }
-            HorizontalDivider()
-            listOfNotNull(
-                current.birthdate?.let { "Nacimiento: $it" },
-                current.sex?.let { "Sexo: $it" },
-                current.fur?.let { "Pelaje: $it" },
-                "Microchip: ${current.microchip.ifBlank { "-" }}",
-                if (current.spayNeuter) {
-                    "Castrado / esterilizado${current.spayNeuterDate?.let { ": $it" }.orEmpty()}"
-                } else {
-                    null
-                },
-                if (current.isDeceased) "Fallecido" else null,
-            ).forEach { line -> Text(line, style = MaterialTheme.typography.bodyMedium) }
-            if (current.note.isNotBlank()) {
-                Text("Nota: ${current.note}", style = MaterialTheme.typography.bodySmall)
-            }
-            syncLabel(current.syncStatus)?.let { label ->
-                Text(stringResource(label), style = MaterialTheme.typography.labelSmall)
-            }
-            if (canEdit) {
-                Button(onClick = { onEdit(current.localId) }, modifier = Modifier.fillMaxWidth()) {
-                    Text(stringResource(R.string.users_edit))
+            if (tab == 0) {
+                ageLabel(current.birthdate)?.let { age ->
+                    Text("${stringResource(R.string.age)}: $age", style = MaterialTheme.typography.bodyMedium)
                 }
+                HorizontalDivider()
+                listOfNotNull(
+                    current.birthdate?.let { "Nacimiento: $it" },
+                    current.sex?.let { "Sexo: $it" },
+                    current.fur?.let { "Pelaje: $it" },
+                    "Microchip: ${current.microchip.ifBlank { "-" }}",
+                    if (current.spayNeuter) {
+                        "Castrado / esterilizado${current.spayNeuterDate?.let { ": $it" }.orEmpty()}"
+                    } else {
+                        null
+                    },
+                    if (current.isDeceased) "Fallecido" else null,
+                ).forEach { line -> Text(line, style = MaterialTheme.typography.bodyMedium) }
+                if (current.note.isNotBlank()) {
+                    Text("Nota: ${current.note}", style = MaterialTheme.typography.bodySmall)
+                }
+                syncLabel(current.syncStatus)?.let { label ->
+                    Text(stringResource(label), style = MaterialTheme.typography.labelSmall)
+                }
+                if (canEdit) {
+                    Button(onClick = { onEdit(current.localId) }, modifier = Modifier.fillMaxWidth()) {
+                        Text(stringResource(R.string.users_edit))
+                    }
+                }
+            } else {
+                AnimalHistorySection(
+                    canAddConsultation = canAddConsultation,
+                    canAddVaccine = canAddVaccine,
+                    canAddExam = canAddExam,
+                    onNewConsultation = { onNewConsultation(current.localId) },
+                    onNewVaccine = { onNewVaccine(current.localId) },
+                    onNewExam = { onNewExam(current.localId) },
+                    onOpenBoosters = onOpenBoosters,
+                )
             }
             TextButton(onClick = onClose, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.cancel))

@@ -1,11 +1,20 @@
 from datetime import date, datetime
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.models.appointment import MAX_APPOINTMENT_SPAN_HOURS, AppointmentStatus
 
 MAX_SPAN_SECONDS = MAX_APPOINTMENT_SPAN_HOURS * 3600
+
+# Columnas NOT NULL de `appointments` que el PATCH no puede vaciar con `null`.
+_NOT_NULL_FIELDS: tuple[str, ...] = (
+    "animal_id",
+    "consultation_type_name",
+    "start_at",
+    "end_at",
+    "notes",
+)
 
 
 def _validate_span(start_at: datetime, end_at: datetime) -> None:
@@ -51,6 +60,21 @@ class AppointmentUpdate(BaseModel):
     start_at: datetime | None = None
     end_at: datetime | None = None
     notes: str | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _sin_nulos_en_columnas_not_null(cls, data: Any) -> Any:
+        """`null` en una columna NOT NULL es un 422, no un IntegrityError (#47).
+
+        `professional_id` sí admite `null` (cita sin profesional asignado).
+        """
+        if isinstance(data, dict):
+            nulos = [campo for campo in _NOT_NULL_FIELDS if campo in data and data[campo] is None]
+            if nulos:
+                raise ValueError(
+                    "Estos campos no admiten null: " + ", ".join(nulos) + ".",
+                )
+        return data
 
     @field_validator("consultation_type_name")
     @classmethod

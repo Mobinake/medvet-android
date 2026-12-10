@@ -1,4 +1,5 @@
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
@@ -6,18 +7,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.config import get_settings
-from app.core.datetimes import local_date
 from app.models.animal import Animal
-from app.models.appointment import Appointment, AppointmentStatus
 from app.models.client import Client
+from app.models.service import Service, Vaccine
 
-_BOOSTER_TERMS = ("refuerzo", "vacuna", "vacc")
-# why: una cita cancelada, no-show o ya atendida no genera avisos — #40
-_AVISO_STATUSES = (
-    AppointmentStatus.PENDING.value,
-    AppointmentStatus.CONFIRMED.value,
-    AppointmentStatus.IN_CONSULTATION.value,
-)
+_SIN_COSTO = Decimal("0")
 
 
 def normalize_phone(raw: str | None) -> str:
@@ -65,6 +59,92 @@ def _cantidad(valor: int, singular: str, plural: str) -> str:
     return f"{valor} {singular if valor == 1 else plural}"
 
 
+def _acumular(
+    grupos: dict[int, dict],
+    totales: dict[str, int],
+    owner: Client,
+    linea: str,
+    clave: str,
+) -> None:
+    grupo = grupos.setdefault(
+        owner.id,
+        {"owner": owner, "lineas": [], "boosters": 0, "unpaid": 0},
+    )
+    grupo["lineas"].append(linea)
+    grupo[clave] += 1
+    totales[clave] += 1
+
+
+def _refuerzos(
+    db: Session,
+    *,
+    fin_refuerzo: date,
+    grupos: dict[int, dict],
+    totales: dict[str, int],
+) -> None:
+    """Refuerzos reales: `Vaccine.booster`, no el nombre del tipo de cita.
+
+    Misma ventana que `GET /vaccines/boosters?overdue=true&days=N`: vencidos y
+    próximos hasta `fin_refuerzo`, siempre sobre animales vivos (#47).
+    """
+    filas = db.execute(
+        select(Vaccine, Animal, Client)
+        .join(Animal, Vaccine.animal_id == Animal.id)
+        .join(Client, Animal.owner_id == Client.id)
+        .where(
+            Animal.is_deceased.is_(False),
+            Vaccine.booster.is_not(None),
+            Vaccine.booster <= fin_refuerzo,
+        )
+        .options(selectinload(Client.contacts), selectinload(Vaccine.vaccine_type))
+        .order_by(Client.name, Vaccine.booster, Vaccine.id)
+    ).all()
+    for vacuna, animal, owner in filas:
+        _acumular(
+            grupos,
+            totales,
+            owner,
+            f"Refuerzo de {vacuna.vaccine_type.name} de {animal.name} "
+            f"el {vacuna.booster:%d/%m/%Y}.",
+            "boosters",
+        )
+
+
+def _impagos(
+    db: Session,
+    *,
+    fin_impago: date,
+    grupos: dict[int, dict],
+    totales: dict[str, int],
+) -> None:
+    """Servicios clínicos de Fase 3 con costo pendiente, no citas viejas (#47).
+
+    `Service.paid` es `service_cost == 0`; un servicio sin costo (`None`) no se
+    cobra y por eso tampoco se reclama.
+    """
+    filas = db.execute(
+        select(Service.date, Animal, Client)
+        .join(Animal, Service.animal_id == Animal.id)
+        .join(Client, Animal.owner_id == Client.id)
+        .where(
+            Animal.is_deceased.is_(False),
+            Service.service_cost.is_not(None),
+            Service.service_cost > _SIN_COSTO,
+            Service.date <= fin_impago,
+        )
+        .options(selectinload(Client.contacts))
+        .order_by(Client.name, Service.date, Service.id)
+    ).all()
+    for dia, animal, owner in filas:
+        _acumular(
+            grupos,
+            totales,
+            owner,
+            f"El servicio de {animal.name} del {dia:%d/%m/%Y} sigue impago.",
+            "unpaid",
+        )
+
+
 def build_reminders(
     db: Session,
     *,
@@ -74,47 +154,22 @@ def build_reminders(
     include_unpaid: bool,
     hoy: date | None = None,
 ) -> tuple[list[dict], dict]:
+    """Avisos de WhatsApp agrupados por dueño, con la forma de payload de Fase 2.
+
+    Fuentes (#47): refuerzos desde `Vaccine.booster` y servicios impagos desde
+    `Service`. Los animales fallecidos quedan excluidos en todas las fuentes.
+    """
     zona = ZoneInfo(get_settings().timezone)
     hoy = hoy or datetime.now(zona).date()
     fin_refuerzo = hoy + timedelta(days=booster_days)
     fin_impago = hoy - timedelta(days=unpaid_days)
 
-    filas = db.execute(
-        select(Appointment, Animal, Client)
-        .join(Animal, Appointment.animal_id == Animal.id)
-        .join(Client, Animal.owner_id == Client.id)
-        .where(Appointment.status.in_(_AVISO_STATUSES))
-        .options(selectinload(Client.contacts))
-        .order_by(Client.name, Appointment.start_at, Appointment.id)
-    ).all()
-
     grupos: dict[int, dict] = {}
     totales = {"boosters": 0, "unpaid": 0, "con_telefono": 0, "sin_telefono": 0}
-    for cita, animal, owner in filas:
-        dia = local_date(cita.start_at, zona)
-        tipo = cita.consultation_type_name
-        es_refuerzo = (
-            include_boosters
-            and dia <= fin_refuerzo
-            and any(termino in tipo.lower() for termino in _BOOSTER_TERMS)
-        )
-        es_impago = include_unpaid and dia <= fin_impago
-        if es_refuerzo:
-            linea = f"Refuerzo de {tipo} de {animal.name} el {dia:%d/%m/%Y}."
-            clave = "boosters"
-        elif es_impago:
-            linea = f"El servicio de {animal.name} del {dia:%d/%m/%Y} sigue impago."
-            clave = "unpaid"
-        else:
-            continue
-
-        grupo = grupos.setdefault(
-            owner.id,
-            {"owner": owner, "lineas": [], "boosters": 0, "unpaid": 0},
-        )
-        grupo["lineas"].append(linea)
-        grupo[clave] += 1
-        totales[clave] += 1
+    if include_boosters:
+        _refuerzos(db, fin_refuerzo=fin_refuerzo, grupos=grupos, totales=totales)
+    if include_unpaid:
+        _impagos(db, fin_impago=fin_impago, grupos=grupos, totales=totales)
 
     registros: list[dict] = []
     for grupo in grupos.values():

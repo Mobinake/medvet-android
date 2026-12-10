@@ -11,6 +11,8 @@ from app.api.v1 import (
     meta,
     reminders,
     search,
+    services,
+    sync,
     users,
 )
 
@@ -26,3 +28,7 @@ api_v1_router.include_router(appointments.router)
 api_v1_router.include_router(dashboard.router)
 api_v1_router.include_router(search.router)
 api_v1_router.include_router(reminders.router)
+api_v1_router.include_router(services.router)
+api_v1_router.include_router(services.boosters_router)
+api_v1_router.include_router(services.exams_router)
+api_v1_router.include_router(sync.router)

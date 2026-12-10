@@ -1,9 +1,11 @@
 from collections.abc import Callable
 from datetime import UTC, date, datetime, time, timedelta
+from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -12,6 +14,7 @@ from app.core.whatsapp import normalize_phone, wa_link
 from app.models.animal import Animal
 from app.models.appointment import Appointment
 from app.models.client import Client
+from app.models.service import Consultation, ConsultationType, Vaccine, VaccineType
 from app.models.user import User
 
 REMINDERS = "/api/v1/reminders/whatsapp"
@@ -85,9 +88,60 @@ def _crear_cita(
     return cita
 
 
-@pytest.mark.parametrize("status", ["cancelled", "no_show", "attended"])
-def test_recordatorios_ignoran_citas_cerradas_o_atendidas(
-    status: str,
+def _tipo_vacuna(db: Session) -> VaccineType:
+    tipo = db.scalar(select(VaccineType).where(VaccineType.name == "Antirrábica"))
+    if tipo is None:
+        tipo = VaccineType(name="Antirrábica", price=Decimal("150.00"))
+        db.add(tipo)
+        db.commit()
+        db.refresh(tipo)
+    return tipo
+
+
+def _tipo_consulta(db: Session) -> ConsultationType:
+    tipo = db.scalar(select(ConsultationType))
+    if tipo is None:
+        tipo = ConsultationType(name="Consulta general", price=Decimal("100.00"))
+        db.add(tipo)
+        db.commit()
+        db.refresh(tipo)
+    return tipo
+
+
+def _crear_vacuna(db: Session, animal_id: int, *, booster: date) -> Vaccine:
+    vacuna = Vaccine(
+        animal_id=animal_id,
+        date=booster - timedelta(days=365),
+        # Cobrada: el refuerzo se prueba por `booster`, no por impago.
+        service_cost=Decimal("0"),
+        vaccine_type_id=_tipo_vacuna(db).id,
+        booster=booster,
+        booster_frequency="1y",
+    )
+    db.add(vacuna)
+    db.commit()
+    db.refresh(vacuna)
+    return vacuna
+
+
+def _crear_impago(
+    db: Session, animal_id: int, *, dia: date, costo: str | None = "100.00"
+) -> Consultation:
+    consulta = Consultation(
+        animal_id=animal_id,
+        date=dia,
+        service_cost=None if costo is None else Decimal(costo),
+        consultation_type_id=_tipo_consulta(db).id,
+    )
+    db.add(consulta)
+    db.commit()
+    db.refresh(consulta)
+    return consulta
+
+
+@pytest.mark.parametrize("costo", ["0", None])
+def test_recordatorios_ignoran_servicios_sin_deuda(
+    costo: str | None,
     client: TestClient,
     db_session: Session,
     catalog_refs: dict[str, int],
@@ -96,15 +150,9 @@ def test_recordatorios_ignoran_citas_cerradas_o_atendidas(
     auth_headers: Callable[[str, str], dict[str, str]],
 ) -> None:
     headers = auth_headers(admin_user.username, admin_password)
-    owner = _crear_cliente(db_session, f"Dueno {status}", cellphone="0981 111 111")
-    animal = _crear_animal(db_session, owner.id, catalog_refs, f"Mascota {status}")
-    _crear_cita(
-        db_session,
-        animal.id,
-        _local(_hoy() - timedelta(days=40), 10),
-        "Vacuna antirrábica",
-        status=status,
-    )
+    owner = _crear_cliente(db_session, f"Dueno {costo}", cellphone="0981 111 111")
+    animal = _crear_animal(db_session, owner.id, catalog_refs, f"Mascota {costo}")
+    _crear_impago(db_session, animal.id, dia=_hoy() - timedelta(days=40), costo=costo)
 
     respuesta = client.get(REMINDERS, headers=headers)
 
@@ -129,31 +177,16 @@ def test_recordatorios_respetan_ventanas_y_no_usan_catch_all(
 
     valido = _crear_cliente(db_session, "Dueno Valido", cellphone="0981 111 111")
     animal_valido = _crear_animal(db_session, valido.id, catalog_refs, "Bidu")
-    _crear_cita(
-        db_session,
-        animal_valido.id,
-        _local(hoy - timedelta(days=40), 10),
-        "Vacuna antirrábica",
-    )
+    _crear_vacuna(db_session, animal_valido.id, booster=hoy - timedelta(days=40))
     _crear_cita(db_session, animal_valido.id, _local(hoy, 10), "Control general")
 
     futuro = _crear_cliente(db_session, "Dueno Futuro", cellphone="0981 222 222")
     animal_futuro = _crear_animal(db_session, futuro.id, catalog_refs, "Futuro")
-    _crear_cita(
-        db_session,
-        animal_futuro.id,
-        _local(hoy + timedelta(days=10), 10),
-        "Vacuna antirrábica",
-    )
+    _crear_vacuna(db_session, animal_futuro.id, booster=hoy + timedelta(days=10))
 
     generico = _crear_cliente(db_session, "Dueno Generico", cellphone="0981 333 333")
     animal_generico = _crear_animal(db_session, generico.id, catalog_refs, "Generico")
-    _crear_cita(
-        db_session,
-        animal_generico.id,
-        _local(hoy - timedelta(days=10), 10),
-        "Consulta general",
-    )
+    _crear_impago(db_session, animal_generico.id, dia=hoy - timedelta(days=10))
 
     respuesta = client.get(REMINDERS, headers=headers)
 
@@ -204,12 +237,8 @@ def test_refuerzo_impago_viejo_cuenta_una_sola_vez(
     headers = auth_headers(admin_user.username, admin_password)
     owner = _crear_cliente(db_session, "Dueno Doble", cellphone="0981 111 111")
     animal = _crear_animal(db_session, owner.id, catalog_refs, "Doble")
-    _crear_cita(
-        db_session,
-        animal.id,
-        _local(_hoy() - timedelta(days=40), 11),
-        "Vacuna antirrábica",
-    )
+    _crear_vacuna(db_session, animal.id, booster=_hoy() - timedelta(days=40))
+    _crear_impago(db_session, animal.id, dia=_hoy() - timedelta(days=40))
 
     respuesta = client.get(
         REMINDERS,
@@ -221,16 +250,16 @@ def test_refuerzo_impago_viejo_cuenta_una_sola_vez(
     cuerpo = respuesta.json()
     item = cuerpo["items"][0]
     assert cuerpo["boosters"] == item["boosters"] == 1
-    assert cuerpo["unpaid"] == item["unpaid"] == 0
-    assert item["total"] == 1
-    assert len(item["lines"]) == 1
-    assert "Refuerzo de Vacuna antirrábica" in item["lines"][0]
+    assert cuerpo["unpaid"] == item["unpaid"] == 1
+    assert item["total"] == 2
+    assert len(item["lines"]) == 2
+    assert any("Refuerzo de Antirrábica" in linea for linea in item["lines"])
+    assert any("sigue impago" in linea for linea in item["lines"])
     assert "1 refuerzo" in item["message"]
-    assert "0 servicios impagos" in item["message"]
-    assert "sigue impago" not in item["message"]
+    assert "1 servicio impago" in item["message"]
 
 
-def test_whatsapp_reminders_exige_permiso_de_clientes(
+def test_whatsapp_reminders_atiende_la_matriz_de_roles(
     client: TestClient,
     vet_user: User,
     vet_password: str,
@@ -240,12 +269,9 @@ def test_whatsapp_reminders_exige_permiso_de_clientes(
     oficina_password: str,
     auth_headers: Callable[[str, str], dict[str, str]],
 ) -> None:
-    vet_headers = auth_headers(vet_user.username, vet_password)
-    negado = client.get(REMINDERS, headers=vet_headers)
-    assert negado.status_code == 403
-    assert "client.view_client" in negado.json()["detail"]
-
+    # La matriz §2 da `client.view_client` a los tres roles internos (#47).
     for usuario, password in (
+        (vet_user, vet_password),
         (recepcion_user, recepcion_password),
         (oficina_user, oficina_password),
     ):
@@ -393,6 +419,20 @@ def test_tipo_de_consulta_solo_espacios_devuelve_422(
     assert actualizada.status_code == 422, actualizada.text
 
 
+def _consultation_type_id(db_session: Session) -> int:
+    from sqlalchemy import select
+
+    from app.models.service import ConsultationType
+
+    tipo = db_session.scalar(select(ConsultationType))
+    if tipo is None:
+        tipo = ConsultationType(name="Consulta general", price=Decimal("150.00"))
+        db_session.add(tipo)
+        db_session.commit()
+        db_session.refresh(tipo)
+    return tipo.id
+
+
 def test_delete_devuelve_200_con_resultado(
     client: TestClient,
     db_session: Session,
@@ -416,7 +456,15 @@ def test_delete_devuelve_200_con_resultado(
     assert db_session.get(Appointment, simple.id) is None
 
     con_consulta = _crear_cita(db_session, animal.id, _local(dia, 17), "Consulta enlazada")
-    con_consulta.consultation_id = 42
+    consulta = Consultation(
+        animal_id=animal.id,
+        date=_hoy(),
+        service_cost=Decimal("150.00"),
+        consultation_type_id=_consultation_type_id(db_session),
+    )
+    db_session.add(consulta)
+    db_session.commit()
+    con_consulta.consultation_id = consulta.id
     db_session.commit()
     conservada = client.delete(f"{APPOINTMENTS}/{con_consulta.id}", headers=headers)
     assert conservada.status_code == 200
@@ -427,7 +475,7 @@ def test_delete_devuelve_200_con_resultado(
     fila = db_session.get(Appointment, con_consulta.id)
     assert fila is not None
     assert fila.status == "cancelled"
-    assert fila.consultation_id == 42
+    assert fila.consultation_id == consulta.id
 
 
 def test_semana_de_agenda_arranca_el_lunes(

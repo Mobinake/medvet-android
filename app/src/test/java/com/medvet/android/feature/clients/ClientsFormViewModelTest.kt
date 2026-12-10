@@ -110,7 +110,7 @@ class ClientsFormViewModelTest {
     }
 
     @Test
-    fun `borrar cliente sin id de servidor no llama a la api y encola delete`() = runTest(dispatcher) {
+    fun `borrar cliente sin id de servidor lo elimina localmente sin encolar delete`() = runTest(dispatcher) {
         val localId = "cliente-offline"
         clients.rows[localId] = ClientEntity(
             localId = localId,
@@ -138,8 +138,9 @@ class ClientsFormViewModelTest {
         assertTrue(deleted)
         assertNull(viewModel.deleteState.value)
         assertEquals(0, api.deleteClientCalls)
-        assertEquals(1, pending.rows.size)
-        assertEquals(SyncEngine.OP_DELETE, pending.rows.single().operation)
-        assertEquals(SyncStatus.PENDING_UPDATE, clients.rows[localId]?.syncStatus)
+        // why: sin id del servidor no hay nada que borrar alla; la fila local no puede quedar
+        // visible en PENDING_UPDATE — #48
+        assertNull(clients.rows[localId])
+        assertTrue(pending.rows.isEmpty())
     }
 }

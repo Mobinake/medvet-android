@@ -1,6 +1,8 @@
 # Contrato API REST v1 — `medvet-android`
 
-Especificación de la API HTTP JSON expuesta por `server/` (FastAPI + PostgreSQL) para ser consumida por la app Android (Retrofit + `kotlinx.serialization`).
+Especificación de la API HTTP JSON expuesta por `server/` (FastAPI + PostgreSQL) y consumida por la app Android (Retrofit + `kotlinx.serialization`).
+
+> **Fuente de verdad**: este documento se verifica contra el código de `server/app/api/v1/*.py`, `server/app/schemas/*.py`, `server/app/main.py` y `server/app/core/permissions.py` sobre `dev@00ec5e1` (incluye #46, #47, #48 y #49). Si el código y este documento difieren, manda el código: abrí un issue en vez de asumir.
 
 ---
 
@@ -9,96 +11,380 @@ Especificación de la API HTTP JSON expuesta por `server/` (FastAPI + PostgreSQL
 - **Base URL**:
   - Producción (Railway): `https://<dominio-railway>` (ver [`RAILWAY.md`](RAILWAY.md)).
   - Emulador Android local: `http://10.0.2.2:8000` (solo en build `debug`).
-- **Prefijo versionado**: `/api/v1` (excepto `/health`, `/docs`, `/openapi.json`).
-- **Formato de payloads**: JSON `snake_case`, UTF-8.
-- **Fechas y horas**: ISO-8601 con offset/UTC explícito (`2026-12-09T18:00:00Z`). El backend almacena en UTC; la clínica opera por defecto en `America/Asuncion`.
-- **Moneda**: enteros o decimales exactos según corresponda; Paraguay (`₲` Guaraníes) opera sin decimales efectivos en caja (`DECIMAL(12, 2)` en BD para compatibilidad general).
-- **Autenticación**: `Authorization: Bearer <access_token>` (JWT HS256).
-- **Idempotencia en mutaciones offline**: las peticiones `POST`/`PATCH` disparadas desde la cola offline incluirán cabecera `Idempotency-Key: <uuid-v4>` (planificado para Fase 1+).
-- **Delta Sync**: los endpoints de listado paginado aceptarán `updated_since=<ISO-8601>` para descargar solo cambios recientes.
+- **Prefijo versionado**: `/api/v1` (excepto `/health`, `/docs` y `/openapi.json`).
+- **Formato de payloads**: JSON `snake_case`, UTF-8. Los adjuntos usan `multipart/form-data` y la descarga devuelve el archivo binario.
+- **Fechas y horas**:
+  - Campos `date` (día clínico): `YYYY-MM-DD` (`2026-12-09`).
+  - Timestamps: UTC. La base guarda UTC; la clínica opera por defecto en `America/Asuncion`. Los timestamps de servicios clínicos (`ServiceOut.created_at`/`updated_at`, `server_time`, versiones de sync) se serializan con sufijo `Z` (`2026-12-09T18:00:00.123456Z`); en PostgreSQL el resto de recursos devuelve el offset (`+00:00`).
+- **Moneda**: `NUMERIC(10, 2)` en precios de catálogo y `service_cost`; los importes salen como **string** con dos decimales (`"150000.00"`), también cuando el campo es nullable (`service_cost` puede ser `null`).
+- **Autenticación**: `Authorization: Bearer <access_token>` (JWT HS256). Un token revocado (`token_version`) o un usuario inactivo devuelve `401`.
+- **Idempotencia**:
+  - Cabecera `Idempotency-Key` **opcional** en las mutaciones de `clients`, `animals`, `appointments` (POST/PATCH, `transition`, `attend`) y en los POST clínicos de consultas, vacunas y exámenes.
+  - **Obligatoria** en `POST /api/v1/sync/push`; el resto de endpoints la ignora.
+  - Clave vacía, solo espacios o de más de 64 caracteres → `422`. La misma clave con **otro cuerpo** en la misma ruta y usuario → `409`. Repetir clave + mismo cuerpo devuelve la respuesta original sin reaplicar.
+- **Delta sync**: `POST /api/v1/sync/pull` con `since` (y opcionalmente `limit`/`cursor`) para consultas, vacunas y exámenes. Los listados de clientes, animales y citas aceptan `updated_since=<ISO-8601>`.
 
 ### Formato estándar de errores
 
 ```json
 {
   "detail": "Descripción legible del error",
-  "code": "CONFLICT_APPOINTMENT_OVERLAP"
+  "code": "APPOINTMENT_CLOSED"
 }
 ```
+
+`code` solo aparece en errores de dominio (`DomainError`); los `HTTPException` simples devuelven únicamente `detail`.
 
 | HTTP | Significado | Acción esperada en Android |
 | :--- | :--- | :--- |
 | `400` / `422` | Validación de esquema o regla de negocio inválida | Mostrar error de campo; si venía de cola sync, marcar `FAILED_CONFLICT`. |
-| `401` | Token ausente, expirado o inválido | `TokenAuthenticator` intenta `/auth/refresh`; si falla, limpia sesión y va a Login. |
+| `401` | Token ausente, expirado, revocado o usuario inactivo | `TokenAuthenticator` intenta `/auth/refresh`; si falla, limpia sesión y va a Login. |
 | `403` | Rol/permiso insuficiente | Mostrar aviso de permiso insuficiente. |
-| `404` | Recurso inexistente | Remover caché obsoleta o informar al usuario. |
-| `409` | Conflicto de estado/unicidad (ej. solapamiento de cita, cédula/microchip duplicado) | No reintentar automáticamente; marcar `FAILED_CONFLICT` para resolución humana. |
-| `429` | Límite de intentos excedido (rate limit / lockout login) | Respetar espera antes de reintentar. |
+| `404` | Recurso inexistente (o cita de otro profesional) | Remover caché obsoleta o informar al usuario. |
+| `409` | Conflicto de estado/unicidad (solapamiento, cita cerrada, cédula/microchip duplicado, `Idempotency-Key` reutilizada) | No reintentar automáticamente; marcar `FAILED_CONFLICT` para resolución humana. |
+| `413` | Adjunto mayor a 5 MB | Avisar y pedir otro archivo. |
+| `429` | Límite de intentos excedido (lockout de login) | Respetar `Retry-After` antes de reintentar. |
 | `503` | Servicio o PostgreSQL temporalmente no disponible | En `WorkManager`, devolver `Result.retry()` con backoff exponencial. |
 
 ---
 
-## 2. Endpoints implementados (`server/`)
+## 2. Inventario de endpoints implementados
 
-Estos endpoints **existen hoy y están probados** en `server/`:
+**68 endpoints**: `GET /health` + **67 rutas bajo `/api/v1`**. Todos existen literalmente en los routers de `server/app/api/v1/` (verificado por AST sobre los decoradores y los `prefix` de cada `APIRouter`, más `include_router` en `server/app/api/v1/router.py`).
 
-| Método | Ruta | Auth | Descripción |
+`Permiso` = codename evaluado por `require_permission`/`require_any_permission`. **`Bearer`** significa solo JWT válido, sin permiso específico.
+
+### 2.1 Meta y salud
+
+| Método | Ruta | Permiso | Request | Response |
+| :--- | :--- | :--- | :--- | :--- |
+| `GET` | `/health` | Pública | — | `200 HealthOut {status, database}` o `503 {status:"degraded", database:"error"}` (hace `SELECT 1`). |
+| `GET` | `/api/v1/info` | Pública | — | `ApiInfoOut {service, version, environment, timezone, currency_symbol, modules}`. |
+
+### 2.2 Autenticación
+
+| Método | Ruta | Permiso | Request | Response |
+| :--- | :--- | :--- | :--- | :--- |
+| `POST` | `/api/v1/auth/login` | Pública | `{username, password}` | `TokenResponse {access_token, refresh_token, token_type:"bearer", expires_in, user}`. Bloqueo `429` + `Retry-After` tras 5 fallos en 30 min por `username + IP`. |
+| `POST` | `/api/v1/auth/refresh` | Pública (refresh token) | `{refresh_token}` | Nuevo `TokenResponse`; rota el refresh (el anterior queda revocado). Refresh inválido/usado → `401`. |
+| `POST` | `/api/v1/auth/logout` | Bearer | `{refresh_token}` | `204`. Revoca ese refresh **e invalida los access tokens vigentes** (`token_version++`). |
+| `POST` | `/api/v1/auth/change-password` | Bearer | `{current_password, new_password}` (8–128) | `204`. Revoca todos los refresh tokens y sube `token_version`. `400` si la actual no coincide o es igual a la nueva. |
+| `GET` | `/api/v1/auth/me` | Bearer | — | `MeOut {id, username, email, full_name, role, is_active, permissions[]}` con los codenames canónicos del rol. |
+
+### 2.3 Usuarios
+
+| Método | Ruta | Permiso | Request / notas | Response |
+| :--- | :--- | :--- | :--- | :--- |
+| `GET` | `/api/v1/users` | `custom_user.view_user` | `q`, `inactivos=0\|1`, `limit` (50, 1–200), `offset` | `UserListOut {items, total, limit, offset}` |
+| `POST` | `/api/v1/users` | `custom_user.add_user` | `{username, password, email?, full_name, role}` | `201 UserAdminOut` |
+| `GET` | `/api/v1/users/{id}` | `custom_user.view_user` | — | `UserAdminOut` (incluye `inactive_username`) |
+| `PATCH` | `/api/v1/users/{id}` | `custom_user.change_user` | `{username?, email?, full_name?, role?}` | `UserAdminOut` |
+| `DELETE` | `/api/v1/users/{id}` | `custom_user.change_user` | Soft-delete: guarda `inactive_username`, renombra el `username`, revoca sesiones | `204`; `409` auto-desactivación o ya inactivo |
+| `POST` | `/api/v1/users/{id}/activate` | `custom_user.change_user` | — | `200 UserAdminOut`; `409` si el username original ya está tomado |
+| `POST` | `/api/v1/users/{id}/password` | `custom_user.change_user` | `{new_password}` | `204`; revoca sesiones del usuario |
+
+Un editor con rol `administracion` no puede gestionar cuentas `admin` (`403`) ni cambiar roles (`403`).
+
+### 2.4 Configuración clínica
+
+| Método | Ruta | Permiso | Request | Response |
+| :--- | :--- | :--- | :--- | :--- |
+| `GET` | `/api/v1/config/clinic` | Bearer | — | `{currency_symbol, pagination, document_footer, logo_url}` |
+| `PATCH` | `/api/v1/config/clinic` | `configuration.change_page` | Cualquier subconjunto del anterior (`currency_symbol` 1–8, `pagination` 1–100, `document_footer` ≤2000, `logo_url` ≤500) | `ClinicConfigOut` |
+
+### 2.5 Catálogos
+
+| Método | Ruta | Permiso | Notas |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/health` | Pública | Verifica salud de la app y conexión a PostgreSQL (`SELECT 1`). Devuelve `200` (`status: "ok"`, `database: "ok"`) o `503` (`status: "degraded"`, `database: "error"`). |
-| `GET` | `/api/v1/info` | Pública | Metadatos del servidor: versión, entorno, `timezone`, `currency_symbol` y estado de módulos (`ready`, `skeleton`, `planned`). |
-| `POST` | `/api/v1/auth/login` | Pública | Recibe `{ "username": "...", "password": "..." }` y devuelve `access_token`, `refresh_token`, `token_type: "bearer"`, `expires_in` y `user`. Bloquea con `429` tras 5 fallos en 30 min por `username + IP` (cabecera `Retry-After`). |
-| `POST` | `/api/v1/auth/refresh` | Pública (refresh token) | Recibe `{ "refresh_token": "..." }`, rota el token y emite un nuevo par. Un refresh ya usado o revocado devuelve `401`. |
-| `POST` | `/api/v1/auth/logout` | Bearer | Recibe `{ "refresh_token": "..." }` y revoca ese refresh token (`204`). |
-| `POST` | `/api/v1/auth/change-password` | Bearer | Recibe `{ "current_password": "...", "new_password": "..." }`; revoca todos los refresh tokens del usuario (`204`). |
-| `GET` | `/api/v1/auth/me` | Bearer | Devuelve el usuario autenticado (`id`, `username`, `email`, `full_name`, `role`, `is_active`) más `permissions`: la matriz RBAC del rol. |
-| `GET` | `/api/v1/users` | Permiso `custom_user.view_user` | Listado paginado (`q`, `inactivos=1`, `limit`, `offset`) con `items`, `total`, `limit` y `offset`. |
-| `POST` | `/api/v1/users` | Permiso `custom_user.add_user` | Alta de usuario. Email único case-insensitive, incluyendo cuentas inactivas. |
-| `GET` | `/api/v1/users/{id}` | Permiso `custom_user.view_user` | Detalle de usuario (incluye `inactive_username`). |
-| `PATCH` | `/api/v1/users/{id}` | Permiso `custom_user.change_user` | Edición parcial (`username`, `email`, `full_name`, `role`). |
-| `DELETE` | `/api/v1/users/{id}` | Permiso `custom_user.change_user` | Soft-delete: guarda `inactive_username` y renombra el `username`. Bloquea la auto-desactivación (`409`). |
-| `POST` | `/api/v1/users/{id}/activate` | Permiso `custom_user.change_user` | Reactivación: restaura el `username` original si sigue libre (`409` si no). |
-| `POST` | `/api/v1/users/{id}/password` | Permiso `custom_user.change_user` | Cambio de clave por administrador; revoca las sesiones del usuario. |
-| `GET` | `/api/v1/config/clinic` | Bearer | Configuración clínica global (`currency_symbol`, `pagination`, `document_footer`, `logo_url`). |
-| `PATCH` | `/api/v1/config/clinic` | Permiso `configuration.change_page` | Actualiza la configuración clínica (parcial). |
-| `GET` | `/api/v1/catalogs/species` | Bearer | Especies del catálogo (seed idempotente de base). |
-| `POST` | `/api/v1/catalogs/species` | Permiso `animal.add_specie` | Alta de especie (`409` si el nombre existe). |
-| `PATCH`/`DELETE` | `/api/v1/catalogs/species/{id}` | `animal.change_specie` / `animal.delete_specie` | Edición y borrado (cascada a razas/colores; `409` si hay animales). |
-| `GET` | `/api/v1/catalogs/breeds` | Bearer | Razas, filtrables por `?specie_id=`. |
-| `POST` | `/api/v1/catalogs/breeds` | Permiso `animal.add_breed` | Alta de raza por especie. |
-| `GET` | `/api/v1/catalogs/colors` | Bearer | Colores, filtrables por `?specie_id=`. |
-| `POST` | `/api/v1/catalogs/colors` | Permiso `animal.add_color` | Alta de color por especie. |
-| `GET` | `/api/v1/clients` | Permiso `client.view_client` | Listado paginado con `q` (nombre, cédula, email, teléfono) y `updated_since`. |
-| `POST` | `/api/v1/clients` | Permiso `client.add_client` | Alta con contactos anidados y `Idempotency-Key`; aviso no bloqueante `warnings: ["duplicate_name"]`. |
-| `GET`/`PATCH`/`DELETE` | `/api/v1/clients/{id}` | `client.view_client` / `client.change_client` / `client.delete_client` | Detalle, edición (reemplaza contactos si se envían) y borrado (`409` si tiene animales). |
-| `GET` | `/api/v1/clients/{id}/delete-check` | Permiso `client.view_client` | Conteo de dependencias antes de borrar. |
-| `GET` | `/api/v1/clients/export.csv` | Permiso `client.view_client` | Export CSV `clientes.csv`. |
-| `GET` | `/api/v1/animals` | Permiso `animal.view_animal` | Listado paginado con `q`, `owner_id` y `updated_since`. |
-| `POST` | `/api/v1/animals` | Permiso `animal.add_animal` | Alta con FKs de catálogo (`422` si raza/color no pertenecen a la especie) e `Idempotency-Key`. |
-| `GET`/`PATCH`/`DELETE` | `/api/v1/animals/{id}` | `animal.view_animal` / `animal.change_animal` / `animal.delete_animal` | Detalle, edición y borrado; el rol `veterinario` recibe `403` al borrar. |
-| `GET` | `/api/v1/animals/{id}/delete-check` | Permiso `animal.view_animal` | Conteo de dependencias (`citas`, `total`). |
-| `GET` | `/api/v1/appointments` | Permiso `appointment.view_appointment` | Listado con `date`, `view=day\|week` (semana de lunes a domingo), `status`, `professional_id`, `updated_since`, paginado; devuelve las citas que solapan el rango y `veterinario` solo ve las suyas. |
-| `POST` | `/api/v1/appointments` | Permiso `appointment.add_appointment` | Alta; solapamiento con cita bloqueante (`pending`, `confirmed`, `in_consultation`, `attended`) devuelve `409` con `code: CONFLICT_APPOINTMENT_OVERLAP`. |
-| `GET`/`PATCH` | `/api/v1/appointments/{id}` | `appointment.view_appointment` / `appointment.change_appointment` | Detalle y edición; una cita `attended` no se puede modificar (`409 APPOINTMENT_ATTENDED_LOCKED`). |
-| `POST` | `/api/v1/appointments/{id}/transition` | Permiso `appointment.change_appointment` | Cambios de estado: `cancelled`/`no_show` no se reactivan (`APPOINTMENT_CLOSED`), `attended` exige consulta enlazada (`APPOINTMENT_REQUIRES_CONSULTATION`). |
-| `DELETE` | `/api/v1/appointments/{id}` | Permiso `appointment.delete_appointment` | Siempre `200` con `result`: `deleted` si no tiene consulta; con consulta la marca `cancelled` y devuelve la cita. |
-| `GET` | `/api/v1/appointments/pulse?date=` | Permiso `appointment.view_appointment` | Conteo por estado del día (citas que lo solapan) y próximas 8 citas bloqueantes no atendidas; `veterinario` solo ve las suyas. |
-| `GET` | `/api/v1/dashboard/summary?date=` | Permiso `appointment.view_appointment` | KPIs del día (conteos, total, bloqueantes, cerradas); `veterinario` solo ve sus citas. |
+| `GET` | `/api/v1/catalogs/species` | Bearer | Lista ordenada por nombre. |
+| `POST` | `/api/v1/catalogs/species` | `animal.add_specie` | `{name}`; `409` si el nombre existe. |
+| `PATCH` | `/api/v1/catalogs/species/{id}` | `animal.change_specie` | `{name}`; `409` duplicado. |
+| `DELETE` | `/api/v1/catalogs/species/{id}` | `animal.delete_specie` | `204`; `409` si hay animales de esa especie. |
+| `GET` | `/api/v1/catalogs/breeds` | Bearer | Filtro opcional `?specie_id=`. |
+| `POST` | `/api/v1/catalogs/breeds` | `animal.add_breed` | `{name, specie_id}`; `422` especie inexistente, `409` duplicado. |
+| `GET` | `/api/v1/catalogs/colors` | Bearer | Filtro opcional `?specie_id=`. |
+| `POST` | `/api/v1/catalogs/colors` | `animal.add_color` | `{name, specie_id}`. |
+| `GET` | `/api/v1/catalogs/consultation-types` | Bearer | `[{id, name, price}]` (precio string). |
+| `POST` | `/api/v1/catalogs/consultation-types` | `services.add_consultationtype` | `{name, price}`; `201`. |
+| `GET` | `/api/v1/catalogs/vaccine-types` | Bearer | Filtro opcional `?specie_id=` (filtra `vaccine_for_id`). |
+| `POST` | `/api/v1/catalogs/vaccine-types` | `services.add_vaccinetype` | `{name, price, vaccine_for_id?, booster_frequency}`; `booster_frequency ∈ {15d,30d,1y,daily,custom}` (default `custom`). |
+| `GET` | `/api/v1/catalogs/exam-categories` | Bearer | `[{id, name}]` |
+| `POST` | `/api/v1/catalogs/exam-categories` | `services.add_examcategory` | `{name}` |
+| `GET` | `/api/v1/catalogs/exam-names` | Bearer | Filtro opcional `?category_id=`. |
+| `POST` | `/api/v1/catalogs/exam-names` | `services.add_examname` | `{name, price, category_id}`; `422` categoría inexistente. |
 
-### Matriz RBAC
+> El nombre exacto de los permisos de catálogo clínico no lleva guion bajo entre modelo y tipo: `add_consultationtype`, `add_vaccinetype`, `add_examcategory`, `add_examname`.
 
-Espejo de `medvet/custom_user` (`GRUPOS` + `PERMISOS_EXCLUIDOS`), servida en `GET /api/v1/auth/me` como codenames `<app>.<acción>_<modelo>`:
+### 2.6 Clientes
 
-| Rol | Apps con permiso |
-| :--- | :--- |
-| `admin` | Todas (`admin` es superusuario). |
-| `administracion` | `client`, `animal`, `appointment`, `services`, `payment`, `inventory`, `invoicing`, `custom_user`, `configuration` |
-| `veterinario` | `animal`, `appointment`, `services` — **sin** `animal.delete_animal` |
-| `recepcion` | `client`, `animal`, `appointment`, `services`, `payment` |
+| Método | Ruta | Permiso | Notas |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/v1/clients` | `client.view_client` | `q` (nombre, cédula, email, teléfono, celular), `updated_since`, `limit` (50, 1–200), `offset`. Devuelve `items/total/limit/offset`. |
+| `POST` | `/api/v1/clients` | `client.add_client` | `ClientIn` con `contacts[]` anidados; `Idempotency-Key` opcional; `409` cédula duplicada; aviso no bloqueante `warnings: ["duplicate_name"]`. `201 ClientWriteOut`. |
+| `GET` | `/api/v1/clients/{id}` | `client.view_client` | `ClientOut` con contactos. |
+| `PATCH` | `/api/v1/clients/{id}` | `client.change_client` | Parcial; si se envía `contacts` **reemplaza** la lista completa; `Idempotency-Key` opcional; `null` en columnas NOT NULL → `422`. |
+| `GET` | `/api/v1/clients/{id}/delete-check` | `client.view_client` | `{animales, total}` |
+| `DELETE` | `/api/v1/clients/{id}` | `client.delete_client` | `204`; `409` si tiene animales. |
+| `GET` | `/api/v1/clients/export.csv` | `client.view_client` | CSV `clientes.csv` (UTF-8 con BOM; celdas con prefijo de fórmula se escapan). |
 
-Un editor con rol `administracion` recibe `403` al intentar modificar cuentas con rol `admin`.
+### 2.7 Animales
 
+| Método | Ruta | Permiso | Notas |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/v1/animals` | `animal.view_animal` | `q` (nombre/microchip), `owner_id`, `updated_since`, `limit` (50, 1–200), `offset`. |
+| `POST` | `/api/v1/animals` | `animal.add_animal` | `AnimalIn`; `422` si raza/color no pertenecen a la especie; `409` microchip duplicado; `Idempotency-Key` opcional. |
+| `GET` | `/api/v1/animals/{id}` | `animal.view_animal` | `AnimalOut` con `specie_name`, `breed_name`, `color_name`. |
+| `PATCH` | `/api/v1/animals/{id}` | `animal.change_animal` | Parcial; `null` en campos obligatorios → `422`; `Idempotency-Key` opcional. |
+| `GET` | `/api/v1/animals/{id}/delete-check` | `animal.view_animal` | `{citas, total}` |
+| `DELETE` | `/api/v1/animals/{id}` | `animal.delete_animal` | `204`; `409` si tiene citas; el rol `veterinario` recibe `403`. |
 
-### Ejemplo `GET /api/v1/info`
+### 2.8 Servicios clínicos (Fase 3)
+
+| Método | Ruta | Permiso | Request | Response |
+| :--- | :--- | :--- | :--- | :--- |
+| `GET` | `/api/v1/animals/{animal_id}/consultations` | `services.view_consultation` | — | `[ConsultationOut]` por `date DESC, id DESC`. |
+| `POST` | `/api/v1/animals/{animal_id}/consultations` | `services.add_consultation` | `ConsultationIn`; `Idempotency-Key` opcional | `201 ConsultationOut`. Con `appointment_id` enlaza y atiende la cita (ver §3.1). |
+| `GET` | `/api/v1/animals/{animal_id}/vaccines` | `services.view_vaccine` | — | `[VaccineOut]` por `date DESC, id DESC`. |
+| `POST` | `/api/v1/animals/{animal_id}/vaccines` | `services.add_vaccine` | `VaccineIn`; `Idempotency-Key` opcional | `201 VaccineOut`. Costo y refuerzo autoritativos del servidor. |
+| `GET` | `/api/v1/animals/{animal_id}/exams` | `services.view_exam` | — | `[ExamOut]` por `date DESC, id DESC`. |
+| `POST` | `/api/v1/animals/{animal_id}/exams` | `services.add_exam` | `ExamIn`; `Idempotency-Key` opcional | `201 ExamOut`. |
+| `GET` | `/api/v1/animals/{animal_id}/timeline` | Cualquiera de `services.view_consultation`, `services.view_vaccine`, `services.view_exam` | — | `[TimelineItemOut]` (consultas, vacunas y exámenes unificados). |
+| `GET` | `/api/v1/vaccines/boosters` | `services.view_vaccine` | `days` (30, 0–3650), `overdue` (false) | `[BoosterOut]` de animales vivos. |
+| `POST` | `/api/v1/exams/{exam_id}/attachment` | `services.add_exam` | `multipart/form-data`, campo `file` | `201 {attachment_name, attachment_url}`. |
+| `GET` | `/api/v1/exams/{exam_id}/attachment` | `services.view_exam` | — | Archivo binario; `404` si el examen no tiene adjunto o el archivo no está. |
+
+#### `ConsultationIn` / `ConsultationOut`
+
+```
+consultation_type_id: int ≥1          consultation_type_id, consultation_type_name
+date: date? (default: hoy local)      date: date
+appointment_id: int? ≥1               appointment_id: int|null
+title: str ≤255 (default "")
+temperature: decimal? 20.0–45.0 °C    temperature: string "38.5"|null
+bodyweight: decimal? 0.01–999.00 kg   bodyweight: string "12.30"|null
+body_condition: ""|"0".."4"           body_condition: str
+hydration ≤25, mucous_membrane ≤10, palpable_thyroid ≤10, palpable_thyroid_note ≤255,
+auscultation ≤10, auscultation_note ≤255, abdominal_palpation ≤10,
+abdominal_palpation_note ≤255, additional_findings, indications
+                                      id, animal_id, service_type:"consultation",
+                                      service_cost: string|null, paid: bool,
+                                      created_at, updated_at
+```
+
+- `service_cost` se congela desde `consultation_types.price`; el cliente no lo envía.
+- **Con `appointment_id` la cita queda `attended` y enlazada en la misma transacción** (ver §3.1): `422` si la cita está `cancelled`/`no_show`, ya `attended`, no existe o es de otro animal; `409` si otra consulta ya la tiene enlazada (incluye la carrera contra el índice único `ux_consultations_appointment_id`).
+
+#### `VaccineIn` / `VaccineOut`
+
+```
+vaccine_type_id: int ≥1               vaccine_type_id, vaccine_type_name
+date: date? (default hoy local)       date
+vaccine_in_consultation_id: int?      vaccine_in_consultation_id: int|null
+lot: str ≤255 (default "")
+booster: date? (solo con frecuencia "custom")
+booster_frequency: str? ("15d","30d","1y","daily","custom")
+note: str
+                                      id, animal_id, service_type:"vaccine",
+                                      service_cost, paid, booster, booster_frequency,
+                                      created_at, updated_at
+```
+
+- `service_cost` = `vaccine_types.price`; `booster` se calcula con la frecuencia del tipo (o la enviada) y **no puede ser anterior a la aplicación** (`422`).
+- `422` si el tipo está atado a otra especie (`vaccine_for_id`) o si la consulta vinculada no existe / es de otro animal.
+
+#### `ExamIn` / `ExamOut`
+
+```
+exam_name_ids: [int] (≥1, deduplicado)   exam_names: [{id, name, price}]
+exam_type: "collect"|"request"|"annex"   exam_type
+exam_in_consultation_id: int?            exam_in_consultation_id: int|null
+date: date? (default hoy local)          date
+note: str                                note
+                                         attachment_name: str|null
+                                         attachment_url: str|null
+                                         id, animal_id, service_type:"exam",
+                                         service_cost, paid, created_at, updated_at
+```
+
+- `service_cost` autoritativo: suma de `exam_names.price` para `collect`; **`0.00`** para `request` y `annex`.
+- `422` con nombres inexistentes, lista vacía o consulta vinculada inválida.
+
+#### `TimelineItemOut`
+
+```
+{kind: "consultation"|"vaccine"|"exam", id, date, title, detail, service_cost: string|null, paid: bool}
+```
+
+Orden descendente por `(date, id)`. `detail` es texto ya armado por el servidor (lote/refuerzo/nota, etiqueta del tipo de examen + nota).
+
+#### `BoosterOut`
+
+```
+{vaccine_id, animal_id, animal_name, client_id, client_name,
+ vaccine_type_name, booster: date, days_left: int}
+```
+
+Ventana: `booster <= hoy + days`; con `overdue=false` además `booster >= hoy`; con `overdue=true` incluye vencidos. Excluye animales fallecidos y vacunas sin refuerzo.
+
+#### Adjuntos
+
+- Extensiones: `pdf`, `jpg`, `jpeg`, `png`, `webp` (`422` si no).
+- Tamaño máximo **5 MB** (`413` si se supera); archivo vacío → `422`.
+- `attachment_url` = `/api/v1/exams/{exam_id}/attachment`.
+- El POST reemplaza el adjunto anterior (borra el archivo previo).
+
+### 2.9 Citas
+
+| Método | Ruta | Permiso | Notas |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/v1/appointments/pulse?date=` | `appointment.view_appointment` | `{date, counts{por estado}, next[AppointmentOut]}`: conteo del día (citas que lo solapan) + próximas 8 bloqueantes no atendidas ni en consulta. `veterinario` solo las suyas. |
+| `GET` | `/api/v1/appointments` | `appointment.view_appointment` | `date`, `view=day\|week` (semana lunes–domingo del ancla), `status`, `professional_id`, `updated_since`, `limit` (100, 1–500), `offset`. `veterinario` solo las suyas. |
+| `POST` | `/api/v1/appointments` | `appointment.add_appointment` | `AppointmentIn {animal_id, professional_id?, consultation_type_name, start_at, end_at, notes}`; `Idempotency-Key` opcional; `201`. |
+| `GET` | `/api/v1/appointments/{id}` | `appointment.view_appointment` | `AppointmentOut`; cita de otro profesional → `404`. |
+| `PATCH` | `/api/v1/appointments/{id}` | `appointment.change_appointment` | Parcial; `null` en NOT NULL → `422`; `409 APPOINTMENT_ATTENDED_LOCKED` si ya fue atendida; `Idempotency-Key` opcional. |
+| `POST` | `/api/v1/appointments/{id}/transition` | `appointment.change_appointment` | `{status}`; `Idempotency-Key` opcional. Errores: `APPOINTMENT_ATTENDED_LOCKED`, `APPOINTMENT_CLOSED` (cancelada/no-show no se reactiva), `APPOINTMENT_REQUIRES_CONSULTATION` (`attended` sin consulta enlazada), solapamiento `CONFLICT_APPOINTMENT_OVERLAP`. |
+| `POST` | `/api/v1/appointments/{id}/attend` | `services.add_consultation` | `ConsultationIn`; `Idempotency-Key` opcional; `200 AttendOut {appointment, consultation}`. |
+| `DELETE` | `/api/v1/appointments/{id}` | `appointment.delete_appointment` | Siempre `200` con `{result: "deleted"\|"cancelled", appointment?}`: sin consulta borra; con consulta la marca `cancelled` y la devuelve. |
+
+Reglas de agenda:
+- `AppointmentIn` valida `end_at > start_at` y duración ≤ 24 h (`422`).
+- Solapamiento bloqueante (`pending`, `confirmed`, `in_consultation`, `attended`) → `409` con `code: CONFLICT_APPOINTMENT_OVERLAP`. Se evalúan las citas del profesional indicado **y** las que no tienen profesional; si la cita nueva tampoco lleva `professional_id`, cualquier cita bloqueante del rango choca.
+- `AppointmentOut {id, animal_id, professional_id, consultation_type_name, start_at, end_at, status, notes, consultation_id}`.
+- Estados: `pending`, `confirmed`, `in_consultation`, `attended`, `cancelled`, `no_show`. Cerrados: `cancelled`, `no_show`.
+- Un `veterinario` que pide una cita ajena por ID recibe `404` (no se filtra su existencia).
+
+### 2.10 Panel, búsqueda y recordatorios
+
+| Método | Ruta | Permiso | Notas |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/v1/dashboard/summary?date=` | `appointment.view_appointment` | `{date, counts, total, blocking, closed}` del día; `veterinario` solo sus citas. |
+| `GET` | `/api/v1/search?q=` | Cualquiera de `client.view_client`, `animal.view_animal`, `appointment.view_appointment` | `q` ≤100 (vacío devuelve `q:""` y listas vacías). `{q, clients[], animals[], appointments[]}`, 20 ítems máx. por sección (`SearchItemOut {id, type, label, subtitle}`). Cada sección solo se completa si el rol tiene su permiso. |
+| `GET` | `/api/v1/reminders/whatsapp` | `client.view_client` | `booster_days` (0), `unpaid_days` (30), ambos 0–3650. Ver §2.10.2. |
+
+#### 2.10.1 Búsqueda global
+
+- **Clientes**: `name`, `cedula`, `email` (no teléfono/celular).
+- **Animales**: `name`, `microchip`, nombre/cédula del dueño, especie y raza.
+- **Citas**: tipo de consulta, nombre/microchip del animal, nombre/cédula del dueño; si el término contiene `consulta|consult`, `vacuna|vacc` o `examen|exam`, se amplía a ese tipo.
+- No busca consultas, vacunas ni exámenes (ver §5).
+
+#### 2.10.2 `GET /api/v1/reminders/whatsapp`
+
+```json
+{
+  "booster_days": 0,
+  "unpaid_days": 30,
+  "items": [{
+    "owner_id": 1, "owner_name": "Ana", "phone": "595981123456",
+    "link": "https://wa.me/595981123456?text=...",
+    "message": "Hola, Ana. Tenés 1 refuerzo y 0 servicios impagos.\n- ...",
+    "lines": ["Refuerzo de Antirrábica de Toby el 12/12/2026."],
+    "boosters": 1, "unpaid": 0, "total": 1
+  }],
+  "boosters": 1, "unpaid": 0, "clients": 1, "with_phone": 1, "without_phone": 0
+}
+```
+
+- **Refuerzos**: solo si el rol tiene `services.view_vaccinetype`; ventana `booster <= hoy + booster_days` (incluye vencidos, igual que `boosters?overdue=true`).
+- **Impagos**: solo si el rol tiene `payment.view_paymentregister`; servicios clínicos con `service_cost > 0` y `date <= hoy - unpaid_days`.
+- Solo animales vivos. Teléfono: primer contacto con celular, luego `cellphone`, luego `phone`; se normaliza con el código de país de la clínica.
+
+### 2.11 Sincronización offline
+
+| Método | Ruta | Permiso | Request | Response |
+| :--- | :--- | :--- | :--- | :--- |
+| `POST` | `/api/v1/sync/pull` | Cualquiera de `services.view_consultation`, `services.view_vaccine`, `services.view_exam` | `{since?, animal_id?, limit?, cursor?}` | `{server_time, consultations[], vaccines[], exams[], next_cursor?}` |
+| `POST` | `/api/v1/sync/push` | Cabecera `Idempotency-Key` **obligatoria**; permiso de endpoint cualquiera de `services.add_*`/`services.change_*`; **cada operación valida el suyo** | `{operations: [SyncOperationIn]}` (1–200) | `200 {results: [SyncResultOut]}` |
+
+#### `POST /api/v1/sync/pull`
+
+```json
+{ "since": "2026-12-01T00:00:00Z", "animal_id": 12, "limit": 200, "cursor": null }
+```
+
+- `limit` (1–1000) acota **cada colección** por separado, no el total; el orden es `(updated_at, id)`.
+- `cursor` es opaco (base64url). Al enviarlo **se ignora `since`**: el cursor ya lleva el corte de la página anterior.
+- `next_cursor` aparece **solo si queda otra página** en alguna colección; un cliente que no envía `limit`/`cursor` recibe el volcado completo, como antes.
+- `server_time` se captura antes de las tres consultas: lo que cambie durante la lectura entra en el próximo pull.
+- `cursor` inválido → `422`.
+
+#### `POST /api/v1/sync/push`
+
+```json
+{
+  "operations": [
+    {
+      "local_id": "7f1c...-uuid",
+      "entity": "consultation",
+      "op": "create",
+      "animal_id": 12,
+      "server_id": null,
+      "payload": {
+        "consultation_type_id": 3,
+        "date": "2026-12-09",
+        "title": "Control",
+        "appointment_id": 55
+      }
+    },
+    {
+      "local_id": "9ab2...-uuid",
+      "entity": "vaccine",
+      "op": "update",
+      "animal_id": 12,
+      "server_id": 41,
+      "payload": { "vaccine_type_id": 2, "date": "2026-12-09", "updated_at": "2026-12-09T18:00:00.000000Z" }
+    }
+  ]
+}
+```
+
+- `entity ∈ {consultation, vaccine, exam}`, `op ∈ {create, update}`, `local_id` 1–120, `animal_id ≥1`, `server_id ≥1` **obligatorio en `update`**.
+- **Costos autoritativos**: create y update recalculan `service_cost` desde el catálogo (`consultation_types.price`, `vaccine_types.price`, suma de `exam_names.price`; `0.00` en `request`/`annex`). Lo que mande el cliente en `service_cost` se ignora.
+- **Timestamps del servidor**: en `create`, `created_at`/`updated_at` los pone el servidor; un `updated_at` del cliente en el payload se ignora.
+- **Control de versión en `update`**: si el payload trae `updated_at` y no coincide con el del servidor → resultado `conflict` (no se aplica). Si no lo trae, se aplica.
+- Validaciones por ítem: cita/consulta/tipo/especie inválidos, `server_id` de otro animal, examen pagado con cambios en la lista de exámenes → `rejected` con `detail`.
+- **Todo el lote es una transacción**. Un `IntegrityError` real (carrera) revierte el lote y devuelve `409`; el reintento con la misma `Idempotency-Key` vuelve a aplicar.
+- Respuesta por ítem: `{local_id, status: "applied"|"conflict"|"rejected", server_id?, detail?}`. `200` incluso con ítems rechazados.
+- Permiso insuficiente por operación → ese ítem `rejected` (`"Permiso insuficiente: <codename>."`), no un `403` global.
+
+### 2.12 Atender una cita creando la consulta
+
+`POST /api/v1/appointments/{id}/attend` y `POST /api/v1/animals/{animal_id}/consultations` con `appointment_id` hacen lo mismo de forma atómica: crean la consulta, setean `appointment.consultation_id` y pasan la cita a `attended` en la misma transacción. El índice único `ux_consultations_appointment_id` (migración `0008`) impide más de una consulta por cita.
+
+Rechazos:
+
+| Situación | HTTP | `code` / detalle |
+| :--- | :--- | :--- |
+| Cita `cancelled` o `no_show` | `422` | "La cita está {status}: no se puede asociar una consulta." |
+| Cita ya `attended` | `422` (POST consulta) / `409` (attend) | "La cita ya fue atendida." |
+| Otra consulta ya enlazada | `409` | "La cita ya tiene una consulta asociada." (en `attend`: "No se pudo atender la cita: ya tiene una consulta asociada." si gana la carrera) |
+| Cita inexistente / de otro animal | `422` (POST consulta) / `404` (attend) | "La cita indicada no existe." / "Cita inexistente." |
+| `attend` con `appointment_id` distinto en el body | `422` | "La consulta no puede enlazarse a otra cita." |
+
+`transition` a `attended` **no** crea la consulta: exige que ya exista una enlazada (`409 APPOINTMENT_REQUIRES_CONSULTATION`).
+
+---
+
+## 3. Matriz RBAC
+
+Espejo de `medvet/custom_user` (`GRUPOS` + `PERMISOS_EXCLUIDOS`), servida en `GET /api/v1/auth/me` y validada en cada endpoint. Codenames `<app_label>.<acción>_<modelo>`.
+
+| Rol | Apps con permiso | Exclusión |
+| :--- | :--- | :--- |
+| `admin` | Todos los codenames (superusuario). | — |
+| `administracion` | `client`, `animal`, `appointment`, `services`, `payment`, `inventory`, `invoicing`, `custom_user`, `configuration` | No gestiona cuentas `admin` ni cambia roles (`403`). |
+| `veterinario` | `client`, `animal`, `appointment`, `services` | `animal.delete_animal` (`403`); sus citas: listados/pulse filtran y el acceso por ID ajeno da `404`. |
+| `recepcion` | `client`, `animal`, `appointment`, `services`, `payment` | **Sin escritura clínica**: se excluyen todos los `services.add_*`, `services.change_*` y `services.delete_*`; conserva `services.view_*`. |
+
+- La app clínica es **`services`** (plural): `services.view_consultation`, `services.add_vaccine`, `services.change_exam`, `services.view_vaccinetype`, etc.
+- `service.*` (singular) solo se acepta como **alias de compatibilidad** en `core/permissions.py`; ningún decorador ni respuesta pública lo emite.
+- Consecuencia práctica: `recepcion` puede agendar/editar citas y tiene permiso de cobros (endpoints de Fase 4 aún ausentes), pero **no** atender citas ni crear consultas/vacunas/exámenes; `veterinario` sí puede crear y editar servicios clínicos, y también gestionar clientes, animales (salvo borrar) y catálogos clínicos.
+
+---
+
+## 4. Estado de módulos
+
+`GET /api/v1/info` devuelve hoy, literalmente:
 
 ```json
 {
@@ -110,9 +396,9 @@ Un editor con rol `administracion` recibe `403` al intentar modificar cuentas co
   "modules": {
     "health": "ready",
     "auth": "ready",
-    "clients": "skeleton",
-    "animals": "skeleton",
-    "appointments": "skeleton",
+    "clients": "ready",
+    "animals": "ready",
+    "appointments": "ready",
     "services": "planned",
     "payments": "planned",
     "inventory": "planned"
@@ -120,22 +406,37 @@ Un editor con rol `administracion` recibe `403` al intentar modificar cuentas co
 }
 ```
 
+| Módulo | Estado funcional real | Estado publicado en `/info` |
+| :--- | :--- | :--- |
+| Fase 1 (auth, usuarios, config, catálogos, clientes, animales) | Implementado y con tests | `ready` |
+| Fase 2 (citas, pulso, dashboard, búsqueda, recordatorios) | Implementado y con tests | `ready` |
+| **Fase 3 (servicios clínicos, timeline, adjuntos, sync)** | **Implementado y con tests** | `services: "planned"` ⚠️ |
+| Fase 4 (pagos, inventario, facturación) | Pendiente | `payments`/`inventory: "planned"` |
+
+> ⚠️ **Discrepancia abierta (código, no doc)**: `server/app/api/v1/meta.py` todavía publica `services: "planned"` aunque los endpoints de §2.8 y §2.11 existen y están cubiertos por `server/tests/test_fase3_server.py`. Corregirlo a `ready` es un cambio de backend fuera del alcance documental de #50; hasta entonces, el estado operativo de Fase 3 es **ready** y el contrato válido es el de este documento.
+
 ---
 
-## 3. Endpoints planificados (Fases 1 a 4)
+## 5. No implementado / fuera de alcance
 
-Se implementarán de forma incremental con sus tests y migraciones Alembic correspondientes:
+Para que nadie programe contra endpoints que no existen:
 
-### Fase 3 — Servicios, Historia Clínica y Sync Offline
-- `GET /api/v1/catalogs/consultation-types`, `/vaccine-types`, `/exam-names`
-- `GET /api/v1/animals/{animal_id}/history` (línea temporal unificada: citas, consultas, vacunas, exámenes)
-- `POST /api/v1/animals/{animal_id}/consultations` (con `appointment_id` opcional que marca la cita como `attended`)
-- `POST /api/v1/animals/{animal_id}/vaccines` (calcula fecha de refuerzo si aplica)
-- `POST /api/v1/animals/{animal_id}/exams` + subida de archivo adjunto (`multipart/form-data`)
-- `GET /api/v1/sync/pull?updated_since=...` y `POST /api/v1/sync/push` (con `Idempotency-Key` y reporte por ítem `applied` / `conflict`).
+- **Catálogos clínicos**: solo `GET` + `POST`. **No** hay `PATCH` ni `DELETE` de `consultation-types`, `vaccine-types`, `exam-categories` ni `exam-names`.
+- **Razas y colores**: solo `GET` + `POST`; **no** hay `PATCH`/`DELETE` (a diferencia de `species`).
+- **Servicios clínicos**: solo listado y alta. **No** hay `GET/{id}`, `PATCH` ni `DELETE` de consultas, vacunas o exámenes; las ediciones offline se aplican por `POST /api/v1/sync/push` (`op: "update"`).
+- **Timeline**: la ruta es `/api/v1/animals/{id}/timeline`. **No existe** `/history` (nombre de un borrador anterior).
+- **Sync pull**: es `POST /api/v1/sync/pull` con `since`/`cursor`. **No existe** `GET /api/v1/sync/pull?updated_since=`.
+- **Búsqueda global**: no busca por teléfono/celular ni dentro de consultas, vacunas o exámenes; solo clientes, animales y citas.
+- **Adjuntos**: solo `POST` (subir/reemplazar) y `GET` (descargar); no hay borrado ni listado de adjuntos.
+- **Fase 4**: `/payments/*`, `/inventory/*`, `/invoicing/*` no existen todavía.
+- **Borrado de citas con consulta**: no borra la consulta; marca la cita `cancelled` y la conserva.
+- `GET /api/v1/catalogs/breeds/{id}` y equivalentes de detalle no existen: los catálogos se sirven completos y se filtran en cliente.
 
-### Fase 4 — Pagos e Inventario FIFO
-- `GET /api/v1/payments/unpaid` (basado en la regla de pago derivado)
-- `POST /api/v1/payments` (transacción atómica: recalcula `service_cost`, cuotas `1..6`, crea `PaymentRegister`, `Payment` y emite `Invoice` bajo `InvoiceSerie`)
-- `GET /api/v1/inventory/products`, `/products/{id}/batches`
-- `POST /api/v1/inventory/movements` (`entry`, `sale`, `adjustment`, `loss` consumiendo `StockBatch` por FIFO).
+---
+
+## 6. Registro de verificación
+
+- Rutas enumeradas por AST de `@router.<verbo>` + `APIRouter(prefix=...)` en `server/app/api/v1/*.py` e `include_router` de `router.py`: **67 rutas `/api/v1` + `/health`**.
+- Permisos tomados de `require_permission`/`require_any_permission` de cada endpoint y de `core/permissions.py`.
+- Esquemas tomados de `server/app/schemas/{services,appointments,animals,clients,catalog,config,auth,users,search,reminders,health}.py`.
+- Esquema de BD: `server/alembic/versions/0007_clinical_services.py` y `0008_consultation_appointment_unique.py` (índice único `ux_consultations_appointment_id`).

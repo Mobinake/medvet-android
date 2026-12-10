@@ -14,8 +14,16 @@ import androidx.room.TypeConverters
         AnimalEntity::class,
         AppointmentEntity::class,
         PendingSyncOpEntity::class,
+        ConsultationTypeEntity::class,
+        VaccineTypeEntity::class,
+        ExamCategoryEntity::class,
+        ExamNameEntity::class,
+        ConsultationEntity::class,
+        VaccineEntity::class,
+        ExamEntity::class,
+        ExamNameRefEntity::class,
     ],
-    version = 4,
+    version = 6,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -31,4 +39,14 @@ abstract class MedVetDatabase : RoomDatabase() {
     abstract fun pendingOpDao(): PendingOpDao
 
     abstract fun searchDao(): SearchDao
+
+    abstract fun clinicalCatalogDao(): ClinicalCatalogDao
+
+    abstract fun consultationDao(): ConsultationDao
+
+    abstract fun vaccineDao(): VaccineDao
+
+    abstract fun examDao(): ExamDao
+
+    abstract fun timelineDao(): TimelineDao
 }

@@ -1,9 +1,11 @@
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
+from app.api.v1 import search
 from app.core.datetimes import naive_utc
 from app.models.animal import Animal
 from app.models.appointment import Appointment
@@ -190,10 +192,18 @@ def test_buscador_oculta_bloques_sin_permiso(
     vet_user: User,
     vet_password: str,
     auth_headers: Callable[[str, str], dict[str, str]],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     headers = auth_headers(vet_user.username, vet_password)
     dueno = _crear_cliente(db_session, "Cliente Veterinario")
     _crear_animal(db_session, dueno.id, catalog_refs, "Animal Veterinario")
+    # El rol interno que no tenga `client.*` no ve el bloque de clientes; hoy los
+    # tres roles de la matriz lo tienen, así que se simula el permiso faltante.
+    monkeypatch.setattr(
+        search,
+        "has_permission",
+        lambda _role, codename: codename != "client.view_client",
+    )
 
     respuesta = client.get(API, params={"q": "Veterinario"}, headers=headers)
 
