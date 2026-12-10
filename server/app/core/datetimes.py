@@ -24,3 +24,8 @@ def query_date(value: datetime, tz: ZoneInfo) -> date:
     if value.tzinfo is None:
         return value.date()
     return as_local(value, tz).date()
+
+
+def iso_utc(value: datetime) -> str:
+    """ISO-8601 UTC con sufijo Z, la marca de versión que usa el delta sync."""
+    return f"{naive_utc(value).isoformat(timespec='microseconds')}Z"

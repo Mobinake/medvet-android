@@ -1,0 +1,879 @@
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.core.clinical import next_booster_date
+from app.core.config import get_settings
+from app.core.datetimes import naive_utc
+from app.models.animal import Animal
+from app.models.appointment import Appointment
+from app.models.client import Client
+from app.models.service import (
+    Consultation,
+    ConsultationType,
+    ExamCategory,
+    ExamName,
+    Vaccine,
+    VaccineType,
+)
+from app.models.user import User
+
+API = "/api/v1"
+
+
+def _texto_iso(momento: datetime) -> str:
+    return f"{naive_utc(momento).isoformat(timespec='microseconds')}Z"
+
+
+def _cliente(db: Session, nombre: str = "Duena Clinica") -> Client:
+    cliente = Client(name=nombre, cedula="", city="Asuncion")
+    db.add(cliente)
+    db.commit()
+    db.refresh(cliente)
+    return cliente
+
+
+def _animal(
+    db: Session,
+    owner_id: int,
+    catalog_refs: dict[str, int],
+    nombre: str = "Bidu",
+) -> Animal:
+    animal = Animal(
+        owner_id=owner_id,
+        specie_id=catalog_refs["specie_id"],
+        breed_id=catalog_refs["breed_id"],
+        color_id=catalog_refs["color_id"],
+        name=nombre,
+    )
+    db.add(animal)
+    db.commit()
+    db.refresh(animal)
+    return animal
+
+
+def _tipo_consulta(db: Session, precio: str = "150.00") -> ConsultationType:
+    tipo = ConsultationType(name="Consulta general", price=Decimal(precio))
+    db.add(tipo)
+    db.commit()
+    db.refresh(tipo)
+    return tipo
+
+
+def _tipo_vacuna(
+    db: Session,
+    precio: str = "50.00",
+    frecuencia: str = "1y",
+) -> VaccineType:
+    tipo = VaccineType(name="Antirrabica", price=Decimal(precio), booster_frequency=frecuencia)
+    db.add(tipo)
+    db.commit()
+    db.refresh(tipo)
+    return tipo
+
+
+def _nombres_examen(db: Session, precios: tuple[str, ...] = ("80.00", "20.00")) -> list[int]:
+    categoria = ExamCategory(name="Laboratorio")
+    db.add(categoria)
+    db.commit()
+    db.refresh(categoria)
+    ids = []
+    for indice, precio in enumerate(precios, start=1):
+        nombre = ExamName(
+            name=f"Examen {indice}",
+            price=Decimal(precio),
+            category_id=categoria.id,
+        )
+        db.add(nombre)
+        db.commit()
+        db.refresh(nombre)
+        ids.append(nombre.id)
+    return ids
+
+
+def _cita(
+    db: Session,
+    animal_id: int,
+    horas: int,
+    *,
+    status: str = "pending",
+) -> Appointment:
+    inicio = datetime.now(UTC).replace(second=0, microsecond=0) + timedelta(hours=horas)
+    cita = Appointment(
+        animal_id=animal_id,
+        consultation_type_name="Consulta general",
+        start_at=naive_utc(inicio),
+        end_at=naive_utc(inicio + timedelta(minutes=30)),
+        status=status,
+    )
+    db.add(cita)
+    db.commit()
+    db.refresh(cita)
+    return cita
+
+
+@pytest.fixture()
+def media_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setattr(get_settings(), "media_root", str(tmp_path))
+    return tmp_path
+
+
+@pytest.fixture()
+def headers(
+    auth_headers: Callable[[str, str], dict[str, str]],
+    admin_user: User,
+    admin_password: str,
+) -> dict[str, str]:
+    return auth_headers(admin_user.username, admin_password)
+
+
+@dataclass
+class _Entorno:
+    cliente: Client
+    animal: Animal
+    consulta: ConsultationType
+    vacuna: VaccineType
+    examenes: list[int]
+
+
+def _entorno(
+    db: Session,
+    catalog_refs: dict[str, int],
+    *,
+    precio_consulta: str = "150.00",
+    precio_vacuna: str = "50.00",
+    frecuencia: str = "1y",
+) -> _Entorno:
+    cliente = _cliente(db)
+    animal = _animal(db, cliente.id, catalog_refs)
+    return _Entorno(
+        cliente=cliente,
+        animal=animal,
+        consulta=_tipo_consulta(db, precio_consulta),
+        vacuna=_tipo_vacuna(db, precio_vacuna, frecuencia),
+        examenes=_nombres_examen(db),
+    )
+
+
+def test_catalogo_clinico_alta_y_listado(
+    client: TestClient,
+    db_session: Session,
+    catalog_refs: dict[str, int],
+    headers: dict[str, str],
+) -> None:
+    creado = client.post(
+        f"{API}/catalogs/consultation-types",
+        json={"name": "Consulta dermatologica", "price": "120.50"},
+        headers=headers,
+    )
+    assert creado.status_code == 201, creado.text
+    assert creado.json()["price"] == "120.50"
+
+    listado = client.get(f"{API}/catalogs/consultation-types", headers=headers)
+    assert listado.status_code == 200
+    assert [item["name"] for item in listado.json()] == ["Consulta dermatologica"]
+
+    vacuna = client.post(
+        f"{API}/catalogs/vaccine-types",
+        json={
+            "name": "Sextuple",
+            "price": "75",
+            "vaccine_for_id": catalog_refs["specie_id"],
+            "booster_frequency": "15d",
+        },
+        headers=headers,
+    )
+    assert vacuna.status_code == 201, vacuna.text
+    assert vacuna.json()["price"] == "75.00"
+    filtradas = client.get(
+        f"{API}/catalogs/vaccine-types",
+        params={"specie_id": catalog_refs["specie_id"]},
+        headers=headers,
+    )
+    assert [item["id"] for item in filtradas.json()] == [vacuna.json()["id"]]
+
+    categoria = client.post(
+        f"{API}/catalogs/exam-categories",
+        json={"name": "Imagenologia"},
+        headers=headers,
+    )
+    assert categoria.status_code == 201, categoria.text
+    examen = client.post(
+        f"{API}/catalogs/exam-names",
+        json={"name": "Radiografia", "price": "90", "category_id": categoria.json()["id"]},
+        headers=headers,
+    )
+    assert examen.status_code == 201, examen.text
+    assert examen.json() == {
+        "id": examen.json()["id"],
+        "name": "Radiografia",
+        "price": "90.00",
+        "category_id": categoria.json()["id"],
+    }
+
+    inexistente = client.post(
+        f"{API}/catalogs/exam-names",
+        json={"name": "Ecografia", "price": "100", "category_id": 99999},
+        headers=headers,
+    )
+    assert inexistente.status_code == 422, inexistente.text
+
+
+def test_service_cost_se_congela_desde_el_catalogo(
+    client: TestClient,
+    db_session: Session,
+    catalog_refs: dict[str, int],
+    headers: dict[str, str],
+) -> None:
+    datos = _entorno(db_session, catalog_refs)
+    animal = datos.animal
+    tipo = datos.consulta
+    vacuna = datos.vacuna
+    examenes = datos.examenes
+
+    creada = client.post(
+        f"{API}/animals/{animal.id}/consultations",
+        json={
+            "consultation_type_id": tipo.id,
+            "title": "Control anual",
+            "temperature": "38.5",
+            "bodyweight": "12.4",
+            "body_condition": "2",
+        },
+        headers=headers,
+    )
+    assert creada.status_code == 201, creada.text
+    consulta = creada.json()
+    assert consulta["service_type"] == "consultation"
+    assert consulta["service_cost"] == "150.00"
+    assert consulta["paid"] is False
+    assert consulta["temperature"] == "38.5"
+    assert consulta["bodyweight"] == "12.40"
+    assert consulta["consultation_type_name"] == "Consulta general"
+
+    tipo.price = Decimal("999.00")
+    db_session.commit()
+    listado = client.get(f"{API}/animals/{animal.id}/consultations", headers=headers)
+    assert listado.json()[0]["service_cost"] == "150.00"
+
+    con_costo = client.post(
+        f"{API}/animals/{animal.id}/exams",
+        json={"exam_name_ids": examenes, "exam_type": "collect"},
+        headers=headers,
+    )
+    assert con_costo.status_code == 201, con_costo.text
+    assert con_costo.json()["service_cost"] == "100.00"
+    assert [item["price"] for item in con_costo.json()["exam_names"]] == ["80.00", "20.00"]
+
+    pedido = client.post(
+        f"{API}/animals/{animal.id}/exams",
+        json={"exam_name_ids": [examenes[0]], "exam_type": "request"},
+        headers=headers,
+    )
+    assert pedido.status_code == 201, pedido.text
+    assert pedido.json()["service_cost"] == "0.00"
+    assert pedido.json()["paid"] is True
+
+    adjunto = client.post(
+        f"{API}/animals/{animal.id}/exams",
+        json={"exam_name_ids": [examenes[0]], "exam_type": "annex"},
+        headers=headers,
+    )
+    assert adjunto.json()["service_cost"] == "0.00"
+
+    vacuna_creada = client.post(
+        f"{API}/animals/{animal.id}/vaccines",
+        json={"vaccine_type_id": vacuna.id, "lot": "L-17"},
+        headers=headers,
+    )
+    assert vacuna_creada.status_code == 201, vacuna_creada.text
+    assert vacuna_creada.json()["service_cost"] == "50.00"
+
+
+def test_validaciones_clinicas_devuelven_422(
+    client: TestClient,
+    db_session: Session,
+    catalog_refs: dict[str, int],
+    headers: dict[str, str],
+) -> None:
+    datos = _entorno(db_session, catalog_refs)
+    animal = datos.animal
+    tipo = datos.consulta
+
+    temperatura = client.post(
+        f"{API}/animals/{animal.id}/consultations",
+        json={"consultation_type_id": tipo.id, "temperature": "46.0"},
+        headers=headers,
+    )
+    assert temperatura.status_code == 422, temperatura.text
+
+    condicion = client.post(
+        f"{API}/animals/{animal.id}/consultations",
+        json={"consultation_type_id": tipo.id, "body_condition": "7"},
+        headers=headers,
+    )
+    assert condicion.status_code == 422, condicion.text
+
+    sin_examenes = client.post(
+        f"{API}/animals/{animal.id}/exams",
+        json={"exam_name_ids": [], "exam_type": "collect"},
+        headers=headers,
+    )
+    assert sin_examenes.status_code == 422, sin_examenes.text
+
+    inexistente = client.post(
+        f"{API}/animals/{animal.id}/consultations",
+        json={"consultation_type_id": 99999},
+        headers=headers,
+    )
+    assert inexistente.status_code == 422, inexistente.text
+
+
+@pytest.mark.parametrize(
+    ("aplicacion", "frecuencia", "esperado"),
+    [
+        (date(2026, 1, 10), "15d", date(2026, 1, 25)),
+        (date(2026, 1, 10), "30d", date(2026, 2, 9)),
+        (date(2026, 1, 10), "daily", date(2026, 1, 11)),
+        (date(2026, 3, 15), "1y", date(2027, 3, 15)),
+        (date(2028, 2, 29), "1y", date(2029, 2, 28)),
+        (date(2028, 2, 29), "custom", date(2028, 4, 1)),
+    ],
+)
+def test_next_booster_date(aplicacion: date, frecuencia: str, esperado: date) -> None:
+    personalizado = date(2028, 4, 1) if frecuencia == "custom" else None
+    assert next_booster_date(aplicacion, frecuencia, personalizado) == esperado
+
+
+def test_refuerzo_calculado_y_personalizado(
+    client: TestClient,
+    db_session: Session,
+    catalog_refs: dict[str, int],
+    headers: dict[str, str],
+) -> None:
+    datos = _entorno(db_session, catalog_refs, frecuencia="30d")
+    animal = datos.animal
+    tipo = datos.consulta
+
+    por_defecto = client.post(
+        f"{API}/animals/{animal.id}/vaccines",
+        json={"vaccine_type_id": tipo.id, "date": "2026-01-10"},
+        headers=headers,
+    )
+    assert por_defecto.status_code == 201, por_defecto.text
+    assert por_defecto.json()["booster_frequency"] == "30d"
+    assert por_defecto.json()["booster"] == "2026-02-09"
+
+    anual_bisiesto = client.post(
+        f"{API}/animals/{animal.id}/vaccines",
+        json={
+            "vaccine_type_id": tipo.id,
+            "date": "2028-02-29",
+            "booster_frequency": "1y",
+        },
+        headers=headers,
+    )
+    assert anual_bisiesto.json()["booster"] == "2029-02-28"
+
+    personalizado = client.post(
+        f"{API}/animals/{animal.id}/vaccines",
+        json={
+            "vaccine_type_id": tipo.id,
+            "date": "2026-05-01",
+            "booster_frequency": "custom",
+            "booster": "2026-06-15",
+        },
+        headers=headers,
+    )
+    assert personalizado.json()["booster"] == "2026-06-15"
+
+    refuerzos = client.get(f"{API}/vaccines/boosters", params={"days": 30}, headers=headers)
+    assert refuerzos.status_code == 200, refuerzos.text
+    assert refuerzos.json() == []
+
+
+def test_boosters_filtra_vivos_y_vencidos(
+    client: TestClient,
+    db_session: Session,
+    catalog_refs: dict[str, int],
+    headers: dict[str, str],
+) -> None:
+    datos = _entorno(db_session, catalog_refs, frecuencia="custom")
+    animal = datos.animal
+    cliente = datos.cliente
+    tipo = datos.consulta
+
+    hoy = datetime.now(UTC).date()
+    for delta in (-5, 10, 400):
+        vacuna = Vaccine(
+            animal_id=animal.id,
+            date=hoy - timedelta(days=30),
+            service_cost=Decimal("50.00"),
+            vaccine_type_id=tipo.id,
+            booster=hoy + timedelta(days=delta),
+            booster_frequency="custom",
+        )
+        db_session.add(vacuna)
+    db_session.commit()
+
+    animal_muerto = _animal(db_session, cliente.id, catalog_refs, "Finado")
+    animal_muerto.is_deceased = True
+    db_session.commit()
+    db_session.add(
+        Vaccine(
+            animal_id=animal_muerto.id,
+            date=hoy - timedelta(days=30),
+            service_cost=Decimal("50.00"),
+            vaccine_type_id=tipo.id,
+            booster=hoy + timedelta(days=5),
+            booster_frequency="custom",
+        ),
+    )
+    db_session.commit()
+
+    proximos = client.get(f"{API}/vaccines/boosters", params={"days": 30}, headers=headers)
+    assert proximos.status_code == 200, proximos.text
+    assert [item["days_left"] for item in proximos.json()] == [10]
+    assert proximos.json()[0]["animal_name"] == animal.name
+    assert proximos.json()[0]["client_name"] == cliente.name
+
+    con_vencidos = client.get(
+        f"{API}/vaccines/boosters",
+        params={"days": 30, "overdue": "true"},
+        headers=headers,
+    )
+    assert [item["days_left"] for item in con_vencidos.json()] == [-5, 10]
+
+
+def test_attend_crea_consulta_y_bloquea_reintentos(
+    client: TestClient,
+    db_session: Session,
+    catalog_refs: dict[str, int],
+    headers: dict[str, str],
+) -> None:
+    datos = _entorno(db_session, catalog_refs)
+    animal = datos.animal
+    tipo = datos.consulta
+
+    cita = _cita(db_session, animal.id, horas=3)
+    respuesta = client.post(
+        f"{API}/appointments/{cita.id}/attend",
+        json={"consultation_type_id": tipo.id, "temperature": "38.7", "title": "Primera visita"},
+        headers=headers,
+    )
+    assert respuesta.status_code == 200, respuesta.text
+    cuerpo = respuesta.json()
+    assert cuerpo["appointment"]["status"] == "attended"
+    assert cuerpo["appointment"]["consultation_id"] == cuerpo["consultation"]["id"]
+    assert cuerpo["consultation"]["appointment_id"] == cita.id
+    assert cuerpo["consultation"]["animal_id"] == animal.id
+    assert cuerpo["consultation"]["service_cost"] == "150.00"
+
+    db_session.expire_all()
+    guardada = db_session.get(Appointment, cita.id)
+    assert guardada is not None and guardada.status == "attended"
+
+    repetido = client.post(
+        f"{API}/appointments/{cita.id}/attend",
+        json={"consultation_type_id": tipo.id},
+        headers=headers,
+    )
+    assert repetido.status_code == 409, repetido.text
+
+    cancelada = _cita(db_session, animal.id, horas=5, status="cancelled")
+    antes = db_session.scalar(select(func.count()).select_from(Consultation)) or 0
+    rechazada = client.post(
+        f"{API}/appointments/{cancelada.id}/attend",
+        json={"consultation_type_id": tipo.id},
+        headers=headers,
+    )
+    assert rechazada.status_code == 409, rechazada.text
+    despues = db_session.scalar(select(func.count()).select_from(Consultation)) or 0
+    assert antes == despues
+
+
+def test_adjuntos_de_examen_validan_tamano_y_extension(
+    client: TestClient,
+    db_session: Session,
+    catalog_refs: dict[str, int],
+    headers: dict[str, str],
+    media_root: Path,
+) -> None:
+    datos = _entorno(db_session, catalog_refs)
+    animal = datos.animal
+    examenes = datos.examenes
+
+    examen = client.post(
+        f"{API}/animals/{animal.id}/exams",
+        json={"exam_name_ids": [examenes[0]], "exam_type": "annex"},
+        headers=headers,
+    ).json()
+    assert examen["attachment_url"] is None
+
+    sin_adjunto = client.get(f"{API}/exams/{examen['id']}/attachment", headers=headers)
+    assert sin_adjunto.status_code == 404
+
+    contenido = b"%PDF-1.4 informe de laboratorio"
+    subido = client.post(
+        f"{API}/exams/{examen['id']}/attachment",
+        files={"file": ("informe final.pdf", contenido, "application/pdf")},
+        headers=headers,
+    )
+    assert subido.status_code == 201, subido.text
+    assert subido.json() == {
+        "attachment_name": "informe_final.pdf",
+        "attachment_url": f"/api/v1/exams/{examen['id']}/attachment",
+    }
+    esperado = media_root / "exams" / str(animal.id) / str(examen["id"]) / "informe_final.pdf"
+    assert esperado.is_file()
+
+    descarga = client.get(f"{API}/exams/{examen['id']}/attachment", headers=headers)
+    assert descarga.status_code == 200
+    assert descarga.content == contenido
+    assert descarga.headers["content-type"] == "application/pdf"
+
+    anonimo = client.get(f"{API}/exams/{examen['id']}/attachment")
+    assert anonimo.status_code == 401
+
+    extension = client.post(
+        f"{API}/exams/{examen['id']}/attachment",
+        files={"file": ("virus.exe", b"MZ", "application/octet-stream")},
+        headers=headers,
+    )
+    assert extension.status_code == 422, extension.text
+
+    grande = client.post(
+        f"{API}/exams/{examen['id']}/attachment",
+        files={"file": ("grande.png", b"x" * (5 * 1024 * 1024 + 1), "image/png")},
+        headers=headers,
+    )
+    assert grande.status_code == 413, grande.text
+
+
+def test_timeline_ordena_por_fecha_y_id_descendente(
+    client: TestClient,
+    db_session: Session,
+    catalog_refs: dict[str, int],
+    headers: dict[str, str],
+) -> None:
+    datos = _entorno(db_session, catalog_refs, frecuencia="custom")
+    animal = datos.animal
+    tipo = datos.consulta
+    vacuna = datos.vacuna
+    examenes = datos.examenes
+
+    base = datetime.now(UTC).date()
+    viejo = client.post(
+        f"{API}/animals/{animal.id}/exams",
+        json={"exam_name_ids": [examenes[0]], "date": (base - timedelta(days=5)).isoformat()},
+        headers=headers,
+    ).json()
+    medio_uno = client.post(
+        f"{API}/animals/{animal.id}/consultations",
+        json={"consultation_type_id": tipo.id, "date": (base - timedelta(days=2)).isoformat()},
+        headers=headers,
+    ).json()
+    medio_dos = client.post(
+        f"{API}/animals/{animal.id}/consultations",
+        json={"consultation_type_id": tipo.id, "date": (base - timedelta(days=2)).isoformat()},
+        headers=headers,
+    ).json()
+    nuevo = client.post(
+        f"{API}/animals/{animal.id}/vaccines",
+        json={
+            "vaccine_type_id": vacuna.id,
+            "date": (base - timedelta(days=1)).isoformat(),
+            "booster_frequency": "custom",
+        },
+        headers=headers,
+    ).json()
+
+    timeline = client.get(f"{API}/animals/{animal.id}/timeline", headers=headers)
+    assert timeline.status_code == 200, timeline.text
+    obtenido = [(item["kind"], item["id"]) for item in timeline.json()]
+    assert obtenido == [
+        ("vaccine", nuevo["id"]),
+        ("consultation", max(medio_uno["id"], medio_dos["id"])),
+        ("consultation", min(medio_uno["id"], medio_dos["id"])),
+        ("exam", viejo["id"]),
+    ]
+    assert timeline.json()[0]["service_cost"] == "50.00"
+
+
+def test_sync_pull_filtra_por_since_y_animal(
+    client: TestClient,
+    db_session: Session,
+    catalog_refs: dict[str, int],
+    headers: dict[str, str],
+) -> None:
+    datos = _entorno(db_session, catalog_refs)
+    animal = datos.animal
+    cliente = datos.cliente
+    tipo = datos.consulta
+
+    primero = client.post(
+        f"{API}/animals/{animal.id}/consultations",
+        json={"consultation_type_id": tipo.id},
+        headers=headers,
+    ).json()
+
+    inicial = client.post(f"{API}/sync/pull", json={}, headers=headers)
+    assert inicial.status_code == 200, inicial.text
+    cuerpo = inicial.json()
+    assert [item["id"] for item in cuerpo["consultations"]] == [primero["id"]]
+    assert cuerpo["vaccines"] == [] and cuerpo["exams"] == []
+    assert cuerpo["server_time"].endswith("Z")
+
+    otro_animal = _animal(db_session, cliente.id, catalog_refs, "Otra mascota")
+    segundo = client.post(
+        f"{API}/animals/{otro_animal.id}/consultations",
+        json={"consultation_type_id": tipo.id},
+        headers=headers,
+    ).json()
+
+    solo_uno = client.post(
+        f"{API}/sync/pull",
+        json={"animal_id": otro_animal.id},
+        headers=headers,
+    )
+    assert [item["id"] for item in solo_uno.json()["consultations"]] == [segundo["id"]]
+
+    con_since = client.post(
+        f"{API}/sync/pull",
+        json={"since": cuerpo["server_time"]},
+        headers=headers,
+    )
+    assert [item["id"] for item in con_since.json()["consultations"]] == [segundo["id"]]
+
+
+def test_sync_push_aplica_conflictos_y_rechazos(
+    client: TestClient,
+    db_session: Session,
+    catalog_refs: dict[str, int],
+    headers: dict[str, str],
+) -> None:
+    datos = _entorno(db_session, catalog_refs)
+    animal = datos.animal
+    tipo = datos.consulta
+
+    operaciones = {
+        "operations": [
+            {
+                "local_id": "loc-1",
+                "entity": "consultation",
+                "op": "create",
+                "animal_id": animal.id,
+                "server_id": None,
+                "payload": {"consultation_type_id": tipo.id, "title": "Offline"},
+            },
+            {
+                "local_id": "loc-2",
+                "entity": "consultation",
+                "op": "create",
+                "animal_id": animal.id,
+                "server_id": None,
+                "payload": {"title": "Falta tipo"},
+            },
+            {
+                "local_id": "loc-3",
+                "entity": "vaccine",
+                "op": "update",
+                "animal_id": animal.id,
+                "server_id": 99999,
+                "payload": {"lot": "X"},
+            },
+        ],
+    }
+    respuesta = client.post(
+        f"{API}/sync/push",
+        json=operaciones,
+        headers={**headers, "Idempotency-Key": "lote-clinico-1"},
+    )
+    assert respuesta.status_code == 200, respuesta.text
+    resultados = respuesta.json()["results"]
+    assert [item["local_id"] for item in resultados] == ["loc-1", "loc-2", "loc-3"]
+    assert [item["status"] for item in resultados] == ["applied", "rejected", "rejected"]
+    assert resultados[0]["server_id"] is not None
+    assert resultados[1]["detail"]
+    assert "no existe" in resultados[2]["detail"]
+
+    consulta_id = resultados[0]["server_id"]
+    detalle = client.post(f"{API}/sync/pull", json={}, headers=headers).json()["consultations"]
+    version = next(item["updated_at"] for item in detalle if item["id"] == consulta_id)
+
+    aplicada = client.post(
+        f"{API}/sync/push",
+        json={
+            "operations": [
+                {
+                    "local_id": "loc-4",
+                    "entity": "consultation",
+                    "op": "update",
+                    "animal_id": animal.id,
+                    "server_id": consulta_id,
+                    "payload": {"title": "Corregido", "updated_at": version},
+                },
+            ],
+        },
+        headers={**headers, "Idempotency-Key": "lote-clinico-2"},
+    )
+    assert aplicada.json()["results"][0]["status"] == "applied"
+    db_session.expire_all()
+    assert db_session.get(Consultation, consulta_id).title == "Corregido"
+
+    conflictiva = client.post(
+        f"{API}/sync/push",
+        json={
+            "operations": [
+                {
+                    "local_id": "loc-5",
+                    "entity": "consultation",
+                    "op": "update",
+                    "animal_id": animal.id,
+                    "server_id": consulta_id,
+                    "payload": {"title": "Viejo", "updated_at": version},
+                },
+            ],
+        },
+        headers={**headers, "Idempotency-Key": "lote-clinico-3"},
+    )
+    conflicto = conflictiva.json()["results"][0]
+    assert conflicto["status"] == "conflict"
+    assert conflicto["server_id"] == consulta_id
+    assert "updated_at" in conflicto["detail"]
+
+
+def test_sync_push_reintento_idempotente(
+    client: TestClient,
+    db_session: Session,
+    catalog_refs: dict[str, int],
+    headers: dict[str, str],
+) -> None:
+    datos = _entorno(db_session, catalog_refs)
+    animal = datos.animal
+    tipo = datos.consulta
+
+    cuerpo = {
+        "operations": [
+            {
+                "local_id": "retry-1",
+                "entity": "consultation",
+                "op": "create",
+                "animal_id": animal.id,
+                "server_id": None,
+                "payload": {"consultation_type_id": tipo.id},
+            },
+        ],
+    }
+    encabezados = {**headers, "Idempotency-Key": "reintento-clinico"}
+    sin_clave = client.post(f"{API}/sync/push", json=cuerpo, headers=headers)
+    assert sin_clave.status_code == 422, sin_clave.text
+
+    primera = client.post(f"{API}/sync/push", json=cuerpo, headers=encabezados)
+    segunda = client.post(f"{API}/sync/push", json=cuerpo, headers=encabezados)
+
+    assert primera.status_code == 200, primera.text
+    assert segunda.status_code == 200
+    assert primera.json() == segunda.json()
+    total = db_session.scalar(select(func.count()).select_from(Consultation)) or 0
+    assert total == 1
+
+    distinto = client.post(
+        f"{API}/sync/push",
+        json={"operations": []},
+        headers=encabezados,
+    )
+    assert distinto.status_code in (409, 422)
+
+
+def test_permiso_insuficiente_en_rebanada_clinica(
+    client: TestClient,
+    db_session: Session,
+    catalog_refs: dict[str, int],
+    invitado_user: User,
+    invitado_password: str,
+    auth_headers: Callable[[str, str], dict[str, str]],
+) -> None:
+    datos = _entorno(db_session, catalog_refs)
+    animal = datos.animal
+    tipo = datos.consulta
+    headers = auth_headers(invitado_user.username, invitado_password)
+
+    respuesta = client.post(
+        f"{API}/animals/{animal.id}/consultations",
+        json={"consultation_type_id": tipo.id},
+        headers=headers,
+    )
+    assert respuesta.status_code == 403, respuesta.text
+
+    timeline = client.get(f"{API}/animals/{animal.id}/timeline", headers=headers)
+    assert timeline.status_code == 403, timeline.text
+
+    vacio = client.post(f"{API}/sync/pull", json={}, headers=headers)
+    assert vacio.status_code == 403, vacio.text
+
+
+def test_sync_create_conserva_la_version_del_cliente(
+    client: TestClient,
+    db_session: Session,
+    catalog_refs: dict[str, int],
+    headers: dict[str, str],
+) -> None:
+    datos = _entorno(db_session, catalog_refs)
+    animal = datos.animal
+    tipo = datos.consulta
+    version = "2026-01-05T10:00:00.000000Z"
+
+    creada = client.post(
+        f"{API}/sync/push",
+        json={
+            "operations": [
+                {
+                    "local_id": "offline-1",
+                    "entity": "consultation",
+                    "op": "create",
+                    "animal_id": animal.id,
+                    "server_id": None,
+                    "payload": {
+                        "consultation_type_id": tipo.id,
+                        "date": "2026-01-05",
+                        "updated_at": version,
+                        "created_at": version,
+                    },
+                },
+            ],
+        },
+        headers={**headers, "Idempotency-Key": "version-cliente"},
+    )
+    assert creada.status_code == 200, creada.text
+    consulta_id = creada.json()["results"][0]["server_id"]
+
+    db_session.expire_all()
+    guardada = db_session.get(Consultation, consulta_id)
+    assert guardada is not None
+    assert guardada.updated_at == datetime(2026, 1, 5, 10, 0, 0)
+
+    actualizada = client.post(
+        f"{API}/sync/push",
+        json={
+            "operations": [
+                {
+                    "local_id": "offline-2",
+                    "entity": "consultation",
+                    "op": "update",
+                    "animal_id": animal.id,
+                    "server_id": consulta_id,
+                    "payload": {"title": "Editada offline", "updated_at": version},
+                },
+            ],
+        },
+        headers={**headers, "Idempotency-Key": "version-cliente-2"},
+    )
+    assert actualizada.json()["results"][0]["status"] == "applied"

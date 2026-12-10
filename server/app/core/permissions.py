@@ -16,6 +16,9 @@ _APP_MODELS: dict[str, tuple[str, ...]] = {
         "ExamCategory",
         "ExamName",
         "Service",
+        "Consultation",
+        "Vaccine",
+        "Exam",
         "ReminderLog",
     ),
     "payment": ("PaymentMethod", "PaymentRegister", "Payment"),
@@ -75,5 +78,16 @@ def permissions_for_role(role: str) -> list[str]:
     return sorted(_ROLE_PERMISSIONS.get(role, frozenset()))
 
 
+# El contrato móvil nombra la app clínica `service`; el app label de Django es `services`.
+_APP_ALIASES: dict[str, str] = {"service": "services"}
+
+
+def _normalizar(codename: str) -> str:
+    app_label, separador, resto = codename.partition(".")
+    if not separador:
+        return codename
+    return f"{_APP_ALIASES.get(app_label, app_label)}.{resto}"
+
+
 def has_permission(role: str, codename: str) -> bool:
-    return codename in _ROLE_PERMISSIONS.get(role, frozenset())
+    return _normalizar(codename) in _ROLE_PERMISSIONS.get(role, frozenset())

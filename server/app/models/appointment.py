@@ -76,7 +76,16 @@ class Appointment(TimestampMixin, Base):
         nullable=False,
     )
     notes: Mapped[str] = mapped_column(Text, default="", nullable=False)
-    consultation_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    consultation_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey(
+            "consultations.id",
+            ondelete="SET NULL",
+            use_alter=True,
+            name="fk_appointments_consultation_id",
+        ),
+        nullable=True,
+    )
 
     animal = relationship("Animal", back_populates="appointments")
     professional = relationship("User")
@@ -91,6 +100,7 @@ class AppointmentDayLock(TimestampMixin, Base):
     day: Mapped[date] = mapped_column(Date, unique=True, nullable=False, index=True)
 
 
+Index("ux_appointments_consultation_id", Appointment.consultation_id, unique=True)
 Index(
     "ux_appointments_blocking_professional_start",
     Appointment.professional_id,

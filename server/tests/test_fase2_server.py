@@ -1,5 +1,6 @@
 from collections.abc import Callable
 from datetime import UTC, date, datetime, time, timedelta
+from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -12,6 +13,7 @@ from app.core.whatsapp import normalize_phone, wa_link
 from app.models.animal import Animal
 from app.models.appointment import Appointment
 from app.models.client import Client
+from app.models.service import Consultation
 from app.models.user import User
 
 REMINDERS = "/api/v1/reminders/whatsapp"
@@ -393,6 +395,20 @@ def test_tipo_de_consulta_solo_espacios_devuelve_422(
     assert actualizada.status_code == 422, actualizada.text
 
 
+def _consultation_type_id(db_session: Session) -> int:
+    from sqlalchemy import select
+
+    from app.models.service import ConsultationType
+
+    tipo = db_session.scalar(select(ConsultationType))
+    if tipo is None:
+        tipo = ConsultationType(name="Consulta general", price=Decimal("150.00"))
+        db_session.add(tipo)
+        db_session.commit()
+        db_session.refresh(tipo)
+    return tipo.id
+
+
 def test_delete_devuelve_200_con_resultado(
     client: TestClient,
     db_session: Session,
@@ -416,7 +432,15 @@ def test_delete_devuelve_200_con_resultado(
     assert db_session.get(Appointment, simple.id) is None
 
     con_consulta = _crear_cita(db_session, animal.id, _local(dia, 17), "Consulta enlazada")
-    con_consulta.consultation_id = 42
+    consulta = Consultation(
+        animal_id=animal.id,
+        date=_hoy(),
+        service_cost=Decimal("150.00"),
+        consultation_type_id=_consultation_type_id(db_session),
+    )
+    db_session.add(consulta)
+    db_session.commit()
+    con_consulta.consultation_id = consulta.id
     db_session.commit()
     conservada = client.delete(f"{APPOINTMENTS}/{con_consulta.id}", headers=headers)
     assert conservada.status_code == 200
@@ -427,7 +451,7 @@ def test_delete_devuelve_200_con_resultado(
     fila = db_session.get(Appointment, con_consulta.id)
     assert fila is not None
     assert fila.status == "cancelled"
-    assert fila.consultation_id == 42
+    assert fila.consultation_id == consulta.id
 
 
 def test_semana_de_agenda_arranca_el_lunes(

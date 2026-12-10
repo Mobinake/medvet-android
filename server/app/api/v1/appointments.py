@@ -9,6 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_permission
+from app.api.v1.services import ADD_CONSULTATION, build_consultation
 from app.core import idempotency
 from app.core.config import get_settings
 from app.core.database import get_db
@@ -32,6 +33,7 @@ from app.schemas.appointments import (
     PulseOut,
     TransitionIn,
 )
+from app.schemas.services import AttendOut, ConsultationIn, ConsultationOut
 
 router = APIRouter(prefix="/appointments", tags=["appointments"])
 
@@ -433,3 +435,62 @@ def delete_appointment(
     db.delete(appointment)
     db.commit()
     return DeleteResultOut(result="deleted")
+
+
+@router.post("/{appointment_id}/attend", response_model=AttendOut)
+def attend_appointment(
+    appointment_id: int,
+    payload: ConsultationIn,
+    db: Annotated[Session, Depends(get_db)],
+    _: Annotated[User, Depends(require_permission(ADD_CONSULTATION))],
+) -> AttendOut:
+    stmt = select(Appointment).where(Appointment.id == appointment_id)
+    if db.get_bind().dialect.name == "postgresql":
+        stmt = stmt.with_for_update()
+    appointment = db.scalar(stmt)
+    if appointment is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Cita inexistente.")
+    if appointment.status == AppointmentStatus.ATTENDED.value:
+        raise HTTPException(status.HTTP_409_CONFLICT, "La cita ya fue atendida.")
+    if appointment.status in CLOSED_STATUSES:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"La cita está {appointment.status}: no se puede atender.",
+        )
+    if appointment.consultation_id is not None:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "La cita ya tiene una consulta asociada.",
+        )
+
+    animal = db.get(Animal, appointment.animal_id)
+    if animal is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Animal inexistente.")
+    if payload.appointment_id is not None and payload.appointment_id != appointment.id:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "La consulta no puede enlazarse a otra cita.",
+        )
+
+    consultation = build_consultation(
+        db,
+        animal,
+        payload.model_copy(update={"appointment_id": appointment.id}),
+    )
+    appointment.consultation_id = consultation.id
+    appointment.status = AppointmentStatus.ATTENDED.value
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "No se pudo atender la cita: ya tiene una consulta asociada.",
+        ) from exc
+
+    db.refresh(appointment)
+    db.refresh(consultation)
+    return AttendOut(
+        appointment=AppointmentOut.model_validate(appointment),
+        consultation=ConsultationOut.model_validate(consultation),
+    )

@@ -11,6 +11,7 @@ htmlcov/
 *.db
 *.sqlite3
 *.sqlite
+media/
 .env
 .env.*
 !.env.example

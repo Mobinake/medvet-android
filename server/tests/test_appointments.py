@@ -1,12 +1,15 @@
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.models.appointment import Appointment
+from app.models.service import Consultation, ConsultationType
 from app.models.user import User
 
 API = "/api/v1/appointments"
@@ -28,6 +31,25 @@ def _animal(
     response = client.post("/api/v1/animals", json=payload, headers=headers)
     assert response.status_code == 201, response.text
     return response.json()["id"]
+
+
+def _consulta(db_session: Session, animal_id: int) -> int:
+    tipo = db_session.scalar(select(ConsultationType))
+    if tipo is None:
+        tipo = ConsultationType(name="Consulta general", price=Decimal("100.00"))
+        db_session.add(tipo)
+        db_session.commit()
+        db_session.refresh(tipo)
+    consulta = Consultation(
+        animal_id=animal_id,
+        date=datetime.now(UTC).date(),
+        service_cost=tipo.price,
+        consultation_type_id=tipo.id,
+    )
+    db_session.add(consulta)
+    db_session.commit()
+    db_session.refresh(consulta)
+    return consulta.id
 
 
 def _slot(hours_from_now: int, minutes: int = 30) -> tuple[str, str]:
@@ -219,7 +241,7 @@ def test_transiciones_prohibidas(
 
     cita = db_session.get(Appointment, cita_id)
     assert cita is not None
-    cita.consultation_id = 1
+    cita.consultation_id = _consulta(db_session, animal_id)
     db_session.commit()
 
     atendida = client.post(
@@ -282,7 +304,7 @@ def test_borrado_conserva_consulta(
     ).json()["id"]
     cita = db_session.get(Appointment, cita_id)
     assert cita is not None
-    cita.consultation_id = 9
+    cita.consultation_id = _consulta(db_session, animal_id)
     db_session.commit()
 
     borrado = client.delete(f"{API}/{cita_id}", headers=headers)
