@@ -11,6 +11,7 @@ import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 @HiltAndroidApp
@@ -30,7 +31,8 @@ class MedVetApp : Application(), Configuration.Provider {
         super.onCreate()
         appScope.launch {
             auth.bootstrap()
-            if (auth.state.value is SessionState.LoggedIn) {
+            val state = auth.state.first { it !is SessionState.Loading }
+            if (state is SessionState.LoggedIn) {
                 syncScheduler.requestSync()
             }
         }

@@ -1,4 +1,4 @@
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class ClinicConfigOut(BaseModel):
@@ -15,3 +15,8 @@ class ClinicConfigUpdate(BaseModel):
     pagination: int | None = Field(default=None, ge=1, le=100)
     document_footer: str | None = Field(default=None, max_length=2000)
     logo_url: str | None = Field(default=None, max_length=500)
+
+    @field_validator("currency_symbol", mode="before")
+    @classmethod
+    def _strip_currency_symbol(cls, value: str | None) -> str | None:
+        return value.strip() if isinstance(value, str) else value

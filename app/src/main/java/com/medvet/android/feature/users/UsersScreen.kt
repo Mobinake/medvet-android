@@ -3,6 +3,7 @@ package com.medvet.android.feature.users
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -56,6 +57,7 @@ fun UsersScreen(
 
     val canChange = user.hasPermission(Permissions.USER_CHANGE)
     val canAdd = user.hasPermission(Permissions.USER_ADD)
+    val errorText = state.error?.messageText()
 
     LaunchedEffect(state.saved) {
         if (state.saved) viewModel.consumeSaved()
@@ -80,8 +82,10 @@ fun UsersScreen(
                 onClick = { viewModel.onIncludeInactiveChange(!state.includeInactive) },
                 label = { Text(stringResource(R.string.users_include_inactive)) },
             )
-            state.error?.let {
-                Text(text = it.messageText(), color = MaterialTheme.colorScheme.error)
+            if (editorId == null && passwordId == null) {
+                errorText?.let {
+                    Text(text = it, color = MaterialTheme.colorScheme.error)
+                }
             }
 
             if (state.items.isEmpty() && !state.loading) {
@@ -116,6 +120,7 @@ fun UsersScreen(
         UserEditorDialog(
             existing = editorTarget,
             isAdmin = user.role == UserRole.ADMIN,
+            errorText = errorText,
             onDismiss = { editorId = null },
             onSubmit = { username, password, email, fullName, role ->
                 val onResult: (Boolean) -> Unit = { accepted -> if (accepted) editorId = null }
@@ -132,6 +137,7 @@ fun UsersScreen(
     if (passwordId != null) {
         val targetId = passwordId
         PasswordDialog(
+            errorText = errorText,
             onDismiss = { passwordId = null },
             onSubmit = { newPassword ->
                 if (targetId != null) {
@@ -207,6 +213,7 @@ private fun UserCard(
 private fun UserEditorDialog(
     existing: UserAccount?,
     isAdmin: Boolean,
+    errorText: String?,
     onDismiss: () -> Unit,
     onSubmit: (username: String, password: String, email: String?, fullName: String, role: String) -> Unit,
 ) {
@@ -263,7 +270,13 @@ private fun UserEditorDialog(
                     label = { Text(stringResource(R.string.field_email)) },
                     singleLine = true,
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                errorText?.let {
+                    Text(text = it, color = MaterialTheme.colorScheme.error)
+                }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
                     roles.forEach { option ->
                         FilterChip(
                             selected = role == option.wire,
@@ -289,24 +302,33 @@ private fun UserEditorDialog(
 }
 
 @Composable
-private fun PasswordDialog(onDismiss: () -> Unit, onSubmit: (String) -> Unit) {
+private fun PasswordDialog(
+    errorText: String?,
+    onDismiss: () -> Unit,
+    onSubmit: (String) -> Unit,
+) {
     var password by rememberSaveable { mutableStateOf("") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.users_reset_password)) },
         text = {
-            OutlinedTextField(
-                value = password,
-                onValueChange = { password = it },
-                label = { Text(stringResource(R.string.settings_new_password)) },
-                singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .imePadding(),
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    label = { Text(stringResource(R.string.settings_new_password)) },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .imePadding(),
+                )
+                errorText?.let {
+                    Text(text = it, color = MaterialTheme.colorScheme.error)
+                }
+            }
         },
         confirmButton = {
             Button(onClick = { onSubmit(password) }, enabled = password.length >= 8) {

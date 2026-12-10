@@ -10,7 +10,8 @@ import com.medvet.android.data.remote.dto.ChangePasswordRequestDto
 import com.medvet.android.data.remote.dto.LoginRequestDto
 import com.medvet.android.data.remote.dto.MeDto
 import com.medvet.android.data.remote.dto.RefreshRequestDto
-import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import javax.inject.Inject
 import javax.inject.Named
 import javax.inject.Singleton
@@ -39,7 +40,8 @@ class SessionRepository @Inject constructor(
     private val _state = MutableStateFlow<SessionState>(SessionState.Loading)
     override val state: StateFlow<SessionState> = _state.asStateFlow()
 
-    private val bootstrapped = AtomicBoolean(false)
+    private val bootstrapMutex = Mutex()
+    private var bootstrapped = false
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     init {
@@ -52,26 +54,29 @@ class SessionRepository @Inject constructor(
     }
 
     override suspend fun bootstrap() {
-        if (!bootstrapped.compareAndSet(false, true)) return
-        serverUrlStore.read()?.let { endpoint.override(it) }
+        bootstrapMutex.withLock {
+            if (bootstrapped) return@withLock
+            bootstrapped = true
+            serverUrlStore.read()?.let { endpoint.override(it) }
 
-        val stored = store.read()
-        if (stored == null) {
-            _state.value = SessionState.LoggedOut
-            return
-        }
-        tokens.set(stored.accessToken, stored.refreshToken)
+            val stored = store.read()
+            if (stored == null) {
+                _state.value = SessionState.LoggedOut
+                return@withLock
+            }
+            tokens.set(stored.accessToken, stored.refreshToken)
 
-        val cached = runCatching { json.decodeFromString<MeDto>(stored.userJson) }.getOrNull()
-        _state.value = cached?.let { SessionState.LoggedIn(it.toAccount()) } ?: SessionState.LoggedOut
+            val cached = runCatching { json.decodeFromString<MeDto>(stored.userJson) }.getOrNull()
+            _state.value = cached?.let { SessionState.LoggedIn(it.toAccount()) } ?: SessionState.LoggedOut
 
-        runCatching {
-            val me = api.me()
-            store.write(stored.copy(userJson = json.encodeToString(me)))
-            _state.value = SessionState.LoggedIn(me.toAccount())
-        }.onFailure { failure ->
-            if (failure.toApiFailure() is ApiFailure.Unauthorized) {
-                clearLocalSession()
+            runCatching {
+                val me = api.me()
+                store.write(stored.copy(userJson = json.encodeToString(me)))
+                _state.value = SessionState.LoggedIn(me.toAccount())
+            }.onFailure { failure ->
+                if (failure.toApiFailure() is ApiFailure.Unauthorized) {
+                    clearLocalSession()
+                }
             }
         }
     }

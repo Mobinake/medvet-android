@@ -53,35 +53,34 @@ class AnimalRepository @Inject constructor(
     suspend fun save(draft: AnimalDraft): String {
         val existing = draft.localId?.let { animalDao.get(it) }
         val localId = existing?.localId ?: UUID.randomUUID().toString()
-        val status = when {
-            existing == null -> SyncStatus.PENDING_CREATE
-            existing.syncStatus == SyncStatus.PENDING_CREATE -> SyncStatus.PENDING_CREATE
-            else -> SyncStatus.PENDING_UPDATE
-        }
-        animalDao.upsert(
-            AnimalEntity(
-                localId = localId,
-                serverId = existing?.serverId,
-                ownerLocalId = draft.ownerLocalId,
-                specieId = draft.specieId,
-                breedId = draft.breedId,
-                colorId = draft.colorId,
-                name = draft.name.trim(),
-                sex = draft.sex,
-                fur = draft.fur,
-                birthdate = draft.birthdate,
-                spayNeuter = draft.spayNeuter,
-                spayNeuterDate = draft.spayNeuterDate,
-                microchip = draft.microchip.trim(),
-                isDeceased = draft.isDeceased,
-                note = draft.note,
-                syncStatus = status,
-                updatedAt = System.currentTimeMillis(),
-            ),
+        val serverId = existing?.serverId
+        val status = if (serverId == null) SyncStatus.PENDING_CREATE else SyncStatus.PENDING_UPDATE
+        val previousKey = pendingOpDao.forEntity(localId).firstOrNull()?.idempotencyKey
+        val entity = AnimalEntity(
+            localId = localId,
+            serverId = serverId,
+            ownerLocalId = draft.ownerLocalId,
+            specieId = draft.specieId,
+            breedId = draft.breedId,
+            colorId = draft.colorId,
+            name = draft.name.trim(),
+            sex = draft.sex,
+            fur = draft.fur,
+            birthdate = draft.birthdate,
+            spayNeuter = draft.spayNeuter,
+            spayNeuterDate = draft.spayNeuterDate,
+            microchip = draft.microchip.trim(),
+            isDeceased = draft.isDeceased,
+            note = draft.note,
+            syncStatus = status,
+            updatedAt = System.currentTimeMillis(),
         )
+        val keepKey = previousKey != null && existing != null && existing.mismoCuerpo(entity)
+        animalDao.upsert(entity)
         enqueueSingleOp(
             localId,
             if (status == SyncStatus.PENDING_CREATE) SyncEngine.OP_CREATE else SyncEngine.OP_UPDATE,
+            if (keepKey) previousKey else null,
         )
         scheduler.requestSync()
         return localId
@@ -94,8 +93,19 @@ class AnimalRepository @Inject constructor(
     }
 
     suspend fun retry(localId: String) {
-        animalDao.markStatus(localId, SyncStatus.PENDING_UPDATE)
-        enqueueSingleOp(localId, SyncEngine.OP_UPDATE)
+        val current = animalDao.get(localId) ?: return
+        val status = if (current.serverId == null) {
+            SyncStatus.PENDING_CREATE
+        } else {
+            SyncStatus.PENDING_UPDATE
+        }
+        val previousKey = pendingOpDao.forEntity(localId).firstOrNull()?.idempotencyKey
+        animalDao.markStatus(localId, status)
+        enqueueSingleOp(
+            localId,
+            if (status == SyncStatus.PENDING_CREATE) SyncEngine.OP_CREATE else SyncEngine.OP_UPDATE,
+            previousKey,
+        )
         scheduler.requestSync()
     }
 
@@ -105,7 +115,11 @@ class AnimalRepository @Inject constructor(
         return runCatching { api.animalDeleteCheck(serverId).total }.getOrNull()
     }
 
-    private suspend fun enqueueSingleOp(localId: String, operation: String) {
+    private suspend fun enqueueSingleOp(
+        localId: String,
+        operation: String,
+        idempotencyKey: String? = null,
+    ) {
         pendingOpDao.deleteForEntity(localId)
         pendingOpDao.insert(
             PendingSyncOpEntity(
@@ -113,9 +127,16 @@ class AnimalRepository @Inject constructor(
                 entityType = SyncEngine.ENTITY_ANIMAL,
                 entityLocalId = localId,
                 operation = operation,
-                idempotencyKey = UUID.randomUUID().toString(),
+                idempotencyKey = idempotencyKey ?: UUID.randomUUID().toString(),
                 createdAt = System.currentTimeMillis(),
             ),
         )
     }
+
+    private fun AnimalEntity.mismoCuerpo(other: AnimalEntity): Boolean =
+        ownerLocalId == other.ownerLocalId && specieId == other.specieId && breedId == other.breedId &&
+            colorId == other.colorId && name == other.name && sex == other.sex && fur == other.fur &&
+            birthdate == other.birthdate && spayNeuter == other.spayNeuter &&
+            spayNeuterDate == other.spayNeuterDate && microchip == other.microchip &&
+            isDeceased == other.isDeceased && note == other.note
 }
