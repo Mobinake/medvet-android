@@ -220,7 +220,16 @@
     <string name="clinical_exam_names">Exámenes</string>
     <string name="clinical_exam_names_empty">No hay exámenes en el catálogo; creá uno abajo.</string>
     <string name="clinical_exam_attachment">Adjunto</string>
-    <string name="clinical_attachment_pick">Elegir imagen</string>
+    <string name="clinical_attachment_pick">Elegir archivo</string>
+    <string name="clinical_detail_open">Ver detalle</string>
+    <string name="clinical_detail_title">Detalle</string>
+    <string name="clinical_detail_loading">Cargando detalle…</string>
+    <string name="clinical_attachment_open">Abrir adjunto</string>
+    <string name="clinical_attachment_download">Descargar adjunto</string>
+    <string name="clinical_attachment_downloading">Descargando adjunto…</string>
+    <string name="clinical_attachment_pending">El adjunto se sube al sincronizar.</string>
+    <string name="clinical_attachment_none">Sin adjunto</string>
+    <string name="clinical_attachment_no_viewer">No hay una app instalada para abrir el archivo.</string>
     <string name="clinical_exam_quick_create">Crear examen rápido</string>
     <string name="clinical_exam_name">Nombre del examen</string>
     <string name="clinical_exam_price">Precio</string>

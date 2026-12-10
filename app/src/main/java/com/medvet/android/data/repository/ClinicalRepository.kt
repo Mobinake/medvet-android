@@ -20,6 +20,7 @@ import com.medvet.android.data.local.VaccineDao
 import com.medvet.android.data.local.VaccineEntity
 import com.medvet.android.data.local.VaccineTypeEntity
 import java.math.BigDecimal
+import java.math.RoundingMode
 import java.time.LocalDate
 import java.util.UUID
 import javax.inject.Inject
@@ -72,7 +73,23 @@ const val EXAM_TYPE_COLLECT = "collect"
 const val EXAM_TYPE_REQUEST = "request"
 const val EXAM_TYPE_ANNEX = "annex"
 
+private const val ERROR_PRICE = "El precio debe ser un número mayor o igual a 0."
+
 val BOOSTER_FREQUENCIES = listOf("15d", "30d", "1y", "daily", BOOSTER_CUSTOM)
+
+/**
+ * Normaliza un precio escrito a mano ("150", "150,5", " 150.555 ") a dos decimales.
+ * Devuelve null cuando no es un numero valido o es negativo.
+ */
+fun normalizePriceOrNull(price: String): String? {
+    val text = price.trim().replace(',', '.')
+    if (text.isBlank()) return "0.00"
+    val value = text.toBigDecimalOrNull() ?: return null
+    if (value.signum() < 0) return null
+    return value.setScale(2, RoundingMode.HALF_UP).toPlainString()
+}
+
+fun formatMoney(value: BigDecimal): String = value.setScale(2, RoundingMode.HALF_UP).toPlainString()
 
 fun boosterDate(date: String, frequency: String): String? {
     val base = runCatching { LocalDate.parse(date) }.getOrNull() ?: return null
@@ -99,13 +116,16 @@ class ClinicalCatalogRepository @Inject constructor(
 
     fun examNames(): Flow<List<ExamNameEntity>> = dao.observeExamNames()
 
-    suspend fun quickCreateExamName(name: String, price: String, categoryId: Int): String {
+    suspend fun quickCreateExamName(name: String, price: String, categoryId: Int): Result<String> {
+        // why: un precio no numerico o con mas de 2 decimales rompia el cobro al guardar — #49
+        val normalizedPrice = normalizePriceOrNull(price)
+            ?: return Result.failure(IllegalStateException(ERROR_PRICE))
         val localId = UUID.randomUUID().toString()
         dao.upsertExamName(
             ExamNameEntity(
                 localId = localId,
                 name = name.trim(),
-                price = price.trim().ifBlank { "0.00" },
+                price = normalizedPrice,
                 categoryId = categoryId,
             ),
         )
@@ -120,7 +140,7 @@ class ClinicalCatalogRepository @Inject constructor(
             ),
         )
         scheduler.requestSync()
-        return localId
+        return Result.success(localId)
     }
 }
 
@@ -138,6 +158,19 @@ class ClinicalRepository @Inject constructor(
         timelineDao.observeTimeline(animalLocalId)
 
     fun observeExamBoosters(): Flow<List<VaccineEntity>> = vaccineDao.observeBoosters()
+
+    suspend fun consultation(localId: String): ConsultationEntity? = consultationDao.get(localId)
+
+    suspend fun vaccine(localId: String): VaccineEntity? = vaccineDao.get(localId)
+
+    suspend fun exam(localId: String): ExamEntity? = examDao.get(localId)
+
+    suspend fun examNamesFor(examLocalId: String): List<ExamNameEntity> {
+        val ids = examDao.nameLocalIds(examLocalId)
+        // why: Room no acepta IN () y un examen recien creado puede no tener refs — #49
+        if (ids.isEmpty()) return emptyList()
+        return catalogDao.examNames(ids)
+    }
 
     suspend fun saveConsultation(draft: ConsultationDraft): Result<String> {
         val type = catalogDao.consultationType(draft.consultationTypeId)
@@ -215,7 +248,7 @@ class ClinicalRepository @Inject constructor(
         // why: request/annex no cobran, collect suma el precio de cada examen — contrato fase 3
         val cost = if (draft.examType == EXAM_TYPE_COLLECT) {
             names.fold(BigDecimal.ZERO) { total, name -> total + parseMoney(name.price) }
-                .setScale(2)
+                .setScale(2, RoundingMode.HALF_UP)
                 .toPlainString()
         } else {
             "0.00"

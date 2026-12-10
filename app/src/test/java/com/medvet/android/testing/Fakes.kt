@@ -548,6 +548,17 @@ class FakeMedVetApi : MedVetApi {
         )
     }
 
+    var attachmentBytes: ByteArray = byteArrayOf(1, 2, 3)
+    var attachmentContentType: String = "application/pdf"
+    var downloadError: Throwable? = null
+    val downloadedExamIds = mutableListOf<Int>()
+
+    override suspend fun downloadExamAttachment(id: Int): okhttp3.ResponseBody {
+        downloadedExamIds += id
+        downloadError?.let { throw it }
+        return attachmentBytes.toResponseBody(attachmentContentType.toMediaType())
+    }
+
     companion object {
         fun defaultAppointment() = AppointmentDto(
             id = 10,

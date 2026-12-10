@@ -43,6 +43,7 @@ import com.medvet.android.data.remote.dto.UserDto
 import com.medvet.android.data.remote.dto.UserPageDto
 import com.medvet.android.data.remote.dto.UserUpdateDto
 import okhttp3.MultipartBody
+import okhttp3.ResponseBody
 import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.DELETE
@@ -54,6 +55,7 @@ import retrofit2.http.POST
 import retrofit2.http.Part
 import retrofit2.http.Path
 import retrofit2.http.Query
+import retrofit2.http.Streaming
 
 interface MedVetApi {
     @POST("api/v1/auth/login")
@@ -145,6 +147,11 @@ interface MedVetApi {
         @Path("id") id: Int,
         @Part file: MultipartBody.Part,
     ): AttachmentDto
+
+    /** Descarga del adjunto remoto; se escribe por streaming en filesDir/attachments. */
+    @Streaming
+    @GET("api/v1/exams/{id}/attachment")
+    suspend fun downloadExamAttachment(@Path("id") id: Int): ResponseBody
 
     @GET("api/v1/clients")
     suspend fun clients(

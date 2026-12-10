@@ -66,10 +66,10 @@ class VaccineFormViewModel @Inject constructor(
     private val repository: ClinicalRepository,
     catalog: ClinicalCatalogRepository,
     animals: AnimalRepository,
-    savedStateHandle: SavedStateHandle,
+    private val savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
     private val _state = MutableStateFlow(
-        VaccineFormState(animalLocalId = savedStateHandle["animalLocalId"] ?: ""),
+        restoreDraft() ?: VaccineFormState(animalLocalId = savedStateHandle[KEY_ANIMAL] ?: ""),
     )
     val uiState: StateFlow<VaccineFormState> = _state
 
@@ -90,7 +90,9 @@ class VaccineFormViewModel @Inject constructor(
     }
 
     fun update(transform: (VaccineFormState) -> VaccineFormState) {
-        _state.value = transform(_state.value).copy(error = null)
+        val next = transform(_state.value).copy(error = null)
+        _state.value = next
+        persist(next)
     }
 
     fun save(onSaved: () -> Unit) {
@@ -128,11 +130,47 @@ class VaccineFormViewModel @Inject constructor(
                 return@launch
             }
             _state.value = _state.value.copy(saved = true)
+            clearDraft()
             onSaved()
         }
     }
 
+    /** why: el borrador debe sobrevivir la muerte del proceso — #49 */
+    private fun restoreDraft(): VaccineFormState? {
+        if (!savedStateHandle.contains(KEY_DATE)) return null
+        return VaccineFormState(
+            animalLocalId = savedStateHandle[KEY_ANIMAL] ?: "",
+            vaccineTypeId = savedStateHandle.get<Int>(KEY_TYPE),
+            date = savedStateHandle.get<String>(KEY_DATE).orEmpty().ifBlank { LocalDate.now().toString() },
+            lot = savedStateHandle.get<String>(KEY_LOT).orEmpty(),
+            boosterFrequency = savedStateHandle.get<String>(KEY_FREQUENCY) ?: BOOSTER_CUSTOM,
+            booster = savedStateHandle.get<String>(KEY_BOOSTER).orEmpty(),
+            note = savedStateHandle.get<String>(KEY_NOTE).orEmpty(),
+        )
+    }
+
+    private fun persist(state: VaccineFormState) {
+        savedStateHandle[KEY_TYPE] = state.vaccineTypeId
+        savedStateHandle[KEY_DATE] = state.date
+        savedStateHandle[KEY_LOT] = state.lot
+        savedStateHandle[KEY_FREQUENCY] = state.boosterFrequency
+        savedStateHandle[KEY_BOOSTER] = state.booster
+        savedStateHandle[KEY_NOTE] = state.note
+    }
+
+    private fun clearDraft() {
+        listOf(KEY_TYPE, KEY_DATE, KEY_LOT, KEY_FREQUENCY, KEY_BOOSTER, KEY_NOTE)
+            .forEach { savedStateHandle.remove<Any>(it) }
+    }
+
     private companion object {
+        const val KEY_ANIMAL = "animalLocalId"
+        const val KEY_TYPE = "draft_vaccine_type"
+        const val KEY_DATE = "draft_vaccine_date"
+        const val KEY_LOT = "draft_vaccine_lot"
+        const val KEY_FREQUENCY = "draft_vaccine_frequency"
+        const val KEY_BOOSTER = "draft_vaccine_booster"
+        const val KEY_NOTE = "draft_vaccine_note"
         const val ERROR_TYPE = "Elegí el tipo de vacuna."
         const val ERROR_DATE = "Fecha inválida (AAAA-MM-DD)."
         const val ERROR_BOOSTER = "Fecha de refuerzo inválida (AAAA-MM-DD)."

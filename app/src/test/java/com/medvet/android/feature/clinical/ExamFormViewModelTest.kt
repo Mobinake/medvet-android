@@ -23,6 +23,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -61,10 +62,12 @@ class ExamFormViewModelTest {
         Dispatchers.resetMain()
     }
 
-    private fun viewModel() = ExamFormViewModel(
+    private fun viewModel(
+        handle: SavedStateHandle = SavedStateHandle(mapOf("animalLocalId" to "animal-1")),
+    ) = ExamFormViewModel(
         repository = clinical,
         catalog = clinicalCatalog,
-        savedStateHandle = SavedStateHandle(mapOf("animalLocalId" to "animal-1")),
+        savedStateHandle = handle,
     )
 
     @Test
@@ -150,5 +153,82 @@ class ExamFormViewModelTest {
 
         assertEquals("El adjunto supera los 5 MB permitidos.", viewModel.uiState.value.error)
         assertNull(viewModel.uiState.value.attachmentPath)
+    }
+
+    @Test
+    fun `un precio no numerico en la creacion rapida no crea el examen`() = runTest(dispatcher) {
+        val viewModel = viewModel()
+        viewModel.update { it.copy(quickName = "Radiografía", quickPrice = "abc", quickCategoryId = 1) }
+
+        viewModel.quickCreate()
+        advanceUntilIdle()
+
+        assertTrue(catalog.examNames.values.none { it.name == "Radiografía" })
+        assertTrue(pending.rows.isEmpty())
+        assertTrue(viewModel.uiState.value.error.orEmpty().contains("precio"))
+        assertTrue(viewModel.uiState.value.selectedIds.isEmpty())
+    }
+
+    @Test
+    fun `un precio con mas de dos decimales se redondea y el cobro no rompe`() = runTest(dispatcher) {
+        val viewModel = viewModel()
+        viewModel.update { it.copy(quickName = "Radiografía", quickPrice = "100,125", quickCategoryId = 1) }
+
+        viewModel.quickCreate()
+        advanceUntilIdle()
+
+        val created = catalog.examNames.values.single { it.name == "Radiografía" }
+        assertEquals("100.13", created.price)
+
+        viewModel.save { }
+        advanceUntilIdle()
+
+        assertEquals("100.13", exams.rows.values.single().serviceCost)
+    }
+
+    @Test
+    fun `el borrador del examen se restaura al recrear el formulario`() {
+        val handle = SavedStateHandle(
+            mapOf(
+                "animalLocalId" to "animal-1",
+                "draft_exam_date" to "2026-12-01",
+                "draft_exam_type" to "request",
+                "draft_exam_selected" to arrayListOf("hemograma"),
+                "draft_exam_note" to "nota guardada",
+                "draft_exam_attachment_path" to "/privado/attachments/foto.jpg",
+                "draft_exam_attachment_name" to "foto.jpg",
+                "draft_exam_quick_name" to "Perfil",
+                "draft_exam_quick_price" to "10",
+                "draft_exam_quick_category" to 1,
+            ),
+        )
+
+        val viewModel = viewModel(handle)
+
+        val state = viewModel.uiState.value
+        assertEquals("animal-1", state.animalLocalId)
+        assertEquals("2026-12-01", state.date)
+        assertEquals("request", state.examType)
+        assertEquals(setOf("hemograma"), state.selectedIds)
+        assertEquals("nota guardada", state.note)
+        assertEquals("/privado/attachments/foto.jpg", state.attachmentPath)
+        assertEquals("foto.jpg", state.attachmentName)
+        assertEquals("Perfil", state.quickName)
+        assertEquals("10", state.quickPrice)
+        assertEquals(1, state.quickCategoryId)
+    }
+
+    @Test
+    fun `guardar el examen limpia el borrador persistido`() = runTest(dispatcher) {
+        val handle = SavedStateHandle(mapOf("animalLocalId" to "animal-1"))
+        val viewModel = viewModel(handle)
+        viewModel.toggleName("hemograma")
+        assertEquals(true, handle.contains("draft_exam_date"))
+
+        viewModel.save { }
+        advanceUntilIdle()
+
+        assertFalse(handle.contains("draft_exam_date"))
+        assertFalse(handle.contains("draft_exam_selected"))
     }
 }
