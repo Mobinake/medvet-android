@@ -4,6 +4,7 @@ import androidx.annotation.StringRes
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.medvet.android.core.sync.SyncTrigger
 import com.medvet.android.data.remote.MedVetApi
 import com.medvet.android.ui.messageRes
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -28,6 +29,7 @@ data class RemindersUiState(
 class RemindersViewModel @Inject constructor(
     private val api: MedVetApi,
     private val savedStateHandle: SavedStateHandle,
+    private val sync: SyncTrigger,
 ) : ViewModel() {
     private val _state = MutableStateFlow(
         // why: los filtros deben sobrevivir la muerte del proceso — #49
@@ -56,6 +58,15 @@ class RemindersViewModel @Inject constructor(
 
     fun apply() {
         load()
+    }
+
+    /** Pull-to-refresh: empuja los cambios pendientes antes de recalcular los recordatorios. */
+    fun refresh() {
+        viewModelScope.launch {
+            _state.update { it.copy(loading = true) }
+            sync.syncNow()
+            load()
+        }
     }
 
     private fun load() {
