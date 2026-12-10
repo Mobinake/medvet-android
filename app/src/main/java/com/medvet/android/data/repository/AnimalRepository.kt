@@ -50,6 +50,11 @@ class AnimalRepository @Inject constructor(
 
     suspend fun get(localId: String): AnimalEntity? = animalDao.get(localId)
 
+    /** Pull-to-refresh: fuerza un sync completo (push + pull). */
+    suspend fun refresh() {
+        scheduler.syncNow()
+    }
+
     suspend fun save(draft: AnimalDraft): String {
         val existing = draft.localId?.let { animalDao.get(it) }
         val localId = existing?.localId ?: UUID.randomUUID().toString()
@@ -87,6 +92,14 @@ class AnimalRepository @Inject constructor(
     }
 
     suspend fun delete(localId: String) {
+        val current = animalDao.get(localId) ?: return
+        if (current.serverId == null) {
+            // why: un animal creado offline no existe en el servidor; se borra de verdad para no
+            // dejar una fila fantasma en PENDING_UPDATE — #48
+            pendingOpDao.deleteForEntity(localId)
+            animalDao.delete(localId)
+            return
+        }
         enqueueSingleOp(localId, SyncEngine.OP_DELETE)
         animalDao.markStatus(localId, SyncStatus.PENDING_UPDATE)
         scheduler.requestSync()
@@ -94,17 +107,24 @@ class AnimalRepository @Inject constructor(
 
     suspend fun retry(localId: String) {
         val current = animalDao.get(localId) ?: return
+        val previous = pendingOpDao.forEntity(localId).firstOrNull()
+        if (previous?.operation == SyncEngine.OP_DELETE) {
+            // why: reintentar un borrado fallido no puede resucitar el animal como update — #48
+            animalDao.markStatus(localId, SyncStatus.PENDING_UPDATE)
+            enqueueSingleOp(localId, SyncEngine.OP_DELETE, previous.idempotencyKey)
+            scheduler.requestSync()
+            return
+        }
         val status = if (current.serverId == null) {
             SyncStatus.PENDING_CREATE
         } else {
             SyncStatus.PENDING_UPDATE
         }
-        val previousKey = pendingOpDao.forEntity(localId).firstOrNull()?.idempotencyKey
         animalDao.markStatus(localId, status)
         enqueueSingleOp(
             localId,
             if (status == SyncStatus.PENDING_CREATE) SyncEngine.OP_CREATE else SyncEngine.OP_UPDATE,
-            previousKey,
+            previous?.idempotencyKey,
         )
         scheduler.requestSync()
     }

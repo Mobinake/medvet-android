@@ -33,7 +33,10 @@ class MedVetApp : Application(), Configuration.Provider {
             auth.bootstrap()
             val state = auth.state.first { it !is SessionState.Loading }
             if (state is SessionState.LoggedIn) {
+                // why: ademas del sync al abrir, un trabajo periodico mantiene la agenda fresca
+                // aunque la app quede en segundo plano — #48
                 syncScheduler.requestSync()
+                syncScheduler.requestPeriodicSync()
             }
         }
     }

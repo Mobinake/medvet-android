@@ -96,6 +96,7 @@ class SyncEngineTest {
         vaccineDao = com.medvet.android.testing.FakeVaccineDao(),
         examDao = com.medvet.android.testing.FakeExamDao(),
         attachmentStore = com.medvet.android.testing.FakeAttachmentStore(),
+        window = SyncWindow(),
     )
 
     @Test
@@ -219,6 +220,7 @@ class SyncEngineTest {
             vaccineDao = com.medvet.android.testing.FakeVaccineDao(),
             examDao = com.medvet.android.testing.FakeExamDao(),
             attachmentStore = com.medvet.android.testing.FakeAttachmentStore(),
+            window = SyncWindow(),
         ).pull()
 
         assertEquals(2, api.clientCalls)
@@ -382,12 +384,45 @@ class SyncEngineTest {
     }
 
     @Test
-    fun `pull de citas pide la semana y no envia updated since`() = runBlocking {
+    fun `pull de citas cubre la semana visible mas el margen y no envia updated since`() = runBlocking {
         engine(FakeAuth.withAppointments()).pull()
 
-        assertEquals(listOf("week"), api.appointmentQueryViews)
-        assertEquals(listOf(LocalDate.now().with(DayOfWeek.MONDAY).toString()), api.appointmentQueryDates)
-        assertEquals(listOf<String?>(null), api.appointmentUpdatedSince)
+        val monday = LocalDate.now().with(DayOfWeek.MONDAY)
+        // why: el sync deja de limitarse a la semana de hoy; cubre anterior/actual/siguiente — #48
+        assertEquals(listOf("week", "week", "week"), api.appointmentQueryViews)
+        assertEquals(
+            listOf(monday.minusDays(7), monday, monday.plusDays(7)).map { it.toString() },
+            api.appointmentQueryDates,
+        )
+        assertTrue(api.appointmentUpdatedSince.all { it == null })
+    }
+
+    @Test
+    fun `el pull de citas sigue la fecha visible que informa la agenda`() = runBlocking {
+        val window = SyncWindow()
+        val target = LocalDate.of(2027, 3, 10)
+        window.setVisibleDate(target)
+
+        SyncEngine(
+            api = api,
+            catalogDao = FakeCatalogDao(),
+            clientDao = clients,
+            animalDao = animals,
+            appointmentDao = appointments,
+            pendingOpDao = pending,
+            stateStore = MemorySyncState(),
+            auth = FakeAuth.withAppointments(),
+            clinicalCatalogDao = com.medvet.android.testing.FakeClinicalCatalogDao(),
+            consultationDao = com.medvet.android.testing.FakeConsultationDao(),
+            vaccineDao = com.medvet.android.testing.FakeVaccineDao(),
+            examDao = com.medvet.android.testing.FakeExamDao(),
+            attachmentStore = com.medvet.android.testing.FakeAttachmentStore(),
+            window = window,
+        ).pull()
+
+        val monday = target.with(DayOfWeek.MONDAY)
+        assertTrue(api.appointmentQueryDates.contains(monday.toString()))
+        assertTrue(api.appointmentQueryDates.contains(monday.plusDays(7).toString()))
     }
 
     @Test
@@ -398,6 +433,99 @@ class SyncEngineTest {
         engine(state = state).pull()
 
         assertEquals(listOf<String?>("2026-12-01T00:00:00Z"), api.animalUpdatedSince)
+    }
+
+    @Test
+    fun `el 422 propaga el detail del servidor a la cola`() = runBlocking {
+        clients.rows["local-1"] = clientRow("local-1")
+        pending.rows += pendingOp(operation = SyncEngine.OP_CREATE, entityLocalId = "local-1")
+        api.clientErrorCode = 422
+        api.clientErrorBody = """{"detail":[{"loc":["body","name"],"msg":"El nombre es obligatorio"}]}"""
+
+        engine().push()
+
+        val op = pending.rows.single()
+        assertEquals("name: El nombre es obligatorio", op.lastError)
+        assertTrue(op.terminal)
+        assertEquals(SyncStatus.FAILED_CONFLICT, clients.rows["local-1"]?.syncStatus)
+    }
+
+    @Test
+    fun `una operacion terminal no se reenvia en el siguiente push`() = runBlocking {
+        clients.rows["local-1"] = clientRow("local-1")
+        pending.rows += pendingOp(operation = SyncEngine.OP_CREATE, entityLocalId = "local-1")
+        api.clientErrorCode = 403
+
+        engine().push()
+        engine().push()
+
+        // why: el rechazo se reintenta solo cuando el usuario lo pide — #48
+        assertEquals(1, api.clientKeys.size)
+        assertTrue(pending.rows.single().terminal)
+        assertEquals(SyncStatus.FAILED_CONFLICT, clients.rows["local-1"]?.syncStatus)
+    }
+
+    @Test
+    fun `un 401 no quema la operacion`() = runBlocking {
+        clients.rows["local-1"] = clientRow("local-1")
+        pending.rows += pendingOp(operation = SyncEngine.OP_CREATE, entityLocalId = "local-1")
+        api.clientErrorCode = 401
+
+        engine().push()
+
+        val op = pending.rows.single()
+        assertTrue(!op.terminal)
+        assertEquals(SyncStatus.PENDING_CREATE, clients.rows["local-1"]?.syncStatus)
+    }
+
+    @Test
+    fun `el pull trae las citas antes que los servicios clinicos`() = runBlocking {
+        // why: la consulta necesita el appointmentLocalId ya resuelto — #48
+        engine(
+            FakeAuth(
+                setOf(
+                    "client.view_client",
+                    "animal.view_animal",
+                    "appointment.view_appointment",
+                    "services.view_consultation",
+                ),
+            ),
+        ).pull()
+
+        val appointmentsAt = api.callOrder.indexOf("appointments")
+        val clinicalAt = api.callOrder.indexOf("clinical")
+        assertTrue(appointmentsAt >= 0)
+        assertTrue(clinicalAt >= 0)
+        assertTrue(appointmentsAt < clinicalAt)
+    }
+
+    @Test
+    fun `el cursor guarda el instante mayor y no el string mayor`() = runBlocking {
+        api.clientList = listOf(
+            clientDto(1, "Uno").copy(updatedAt = "2026-12-09T10:00:00Z"),
+            clientDto(2, "Dos").copy(updatedAt = "2026-12-09T10:00:00.500Z"),
+        )
+
+        val state = MemorySyncState()
+        SyncEngine(
+            api = api,
+            catalogDao = FakeCatalogDao(),
+            clientDao = clients,
+            animalDao = animals,
+            appointmentDao = appointments,
+            pendingOpDao = pending,
+            stateStore = state,
+            auth = FakeAuth.permissive(),
+            clinicalCatalogDao = com.medvet.android.testing.FakeClinicalCatalogDao(),
+            consultationDao = com.medvet.android.testing.FakeConsultationDao(),
+            vaccineDao = com.medvet.android.testing.FakeVaccineDao(),
+            examDao = com.medvet.android.testing.FakeExamDao(),
+            attachmentStore = com.medvet.android.testing.FakeAttachmentStore(),
+            window = SyncWindow(),
+        ).pull()
+
+        // "…00.500Z" es posterior a "…00Z" aunque como texto sea menor
+        assertEquals("2026-12-09T10:00:00.500Z", state.lastClientsSync())
     }
 
     private fun weekInstant(hour: Int): String =
@@ -512,6 +640,17 @@ private class FakePendingOpDao : PendingOpDao {
         if (index >= 0) rows[index] = rows[index].copy(attempts = rows[index].attempts + 1, lastError = error)
     }
 
+    override suspend fun markTerminal(id: String, error: String?) {
+        val index = rows.indexOfFirst { it.id == id }
+        if (index >= 0) {
+            rows[index] = rows[index].copy(
+                attempts = rows[index].attempts + 1,
+                lastError = error,
+                terminal = true,
+            )
+        }
+    }
+
     override fun observePendingCount(): Flow<Int> = flowOf(rows.size)
 
     override fun observeFailedOps(entityType: String): Flow<List<PendingSyncOpEntity>> =
@@ -624,6 +763,7 @@ private class FakeCatalogDao : CatalogDao {
 private class FakeApi : MedVetApi {
     var createdClientId = 1
     var clientErrorCode: Int? = null
+    var clientErrorBody: String = "{}"
     val clientKeys = mutableListOf<String>()
     var clientList: List<ClientDto> = emptyList()
     var animalList: List<AnimalDto> = emptyList()
@@ -645,6 +785,7 @@ private class FakeApi : MedVetApi {
     val appointmentQueryViews = mutableListOf<String?>()
     val appointmentUpdatedSince = mutableListOf<String?>()
     val animalUpdatedSince = mutableListOf<String?>()
+    val callOrder = mutableListOf<String>()
 
     override suspend fun createClient(
         idempotencyKey: String,
@@ -705,7 +846,10 @@ private class FakeApi : MedVetApi {
             .message("error")
             .build()
         return HttpException(
-            retrofit2.Response.error<Any>("{}".toResponseBody("application/json".toMediaType()), raw),
+            retrofit2.Response.error<Any>(
+                clientErrorBody.toResponseBody("application/json".toMediaType()),
+                raw,
+            ),
         )
     }
 
@@ -780,6 +924,7 @@ private class FakeApi : MedVetApi {
         limit: Int,
         offset: Int,
     ): AppointmentPageDto {
+        callOrder += "appointments"
         appointmentQueryDates += date
         appointmentQueryViews += view
         appointmentUpdatedSince += updatedSince
@@ -843,6 +988,29 @@ private class FakeApi : MedVetApi {
         )
     }
 
+    override suspend fun attendAppointment(
+        id: Int,
+        idempotencyKey: String,
+        body: com.medvet.android.data.remote.dto.ConsultationWriteDto,
+    ): com.medvet.android.data.remote.dto.AppointmentAttendDto =
+        com.medvet.android.data.remote.dto.AppointmentAttendDto(
+            appointment = AppointmentDto(
+                id = id,
+                animalId = 3,
+                consultationTypeName = "Consulta general",
+                startAt = "2026-12-09T09:00:00Z",
+                endAt = "2026-12-09T10:00:00Z",
+                status = "attended",
+                consultationId = 900,
+            ),
+            consultation = com.medvet.android.data.remote.dto.ConsultationDto(
+                id = 900,
+                animalId = 3,
+                date = body.date,
+                consultationTypeId = body.consultationTypeId,
+            ),
+        )
+
     override suspend fun deleteAppointment(id: Int): retrofit2.Response<AppointmentDeleteResultDto> {
         appointmentDeleteCalls += 1
         appointmentDeleteErrorCode?.let { throw httpError(it) }
@@ -873,8 +1041,10 @@ private class FakeApi : MedVetApi {
 
     override suspend fun pullClinical(
         body: com.medvet.android.data.remote.dto.SyncPullRequestDto,
-    ): com.medvet.android.data.remote.dto.SyncPullResponseDto =
-        com.medvet.android.data.remote.dto.SyncPullResponseDto()
+    ): com.medvet.android.data.remote.dto.SyncPullResponseDto {
+        callOrder += "clinical"
+        return com.medvet.android.data.remote.dto.SyncPullResponseDto()
+    }
 
     override suspend fun pushClinical(
         idempotencyKey: String,

@@ -189,4 +189,53 @@ class ClientRepositoryTest {
         assertEquals("clave-original", pending.rows.single().idempotencyKey)
         assertEquals(SyncStatus.PENDING_CREATE, clients.rows["local-1"]?.syncStatus)
     }
+
+    @Test
+    fun `borrar un cliente creado offline lo elimina localmente y limpia la cola`() = runBlocking {
+        clients.rows["local-1"] = ClientEntity(
+            localId = "local-1",
+            name = "Ana",
+            syncStatus = SyncStatus.PENDING_CREATE,
+        )
+        pending.insert(
+            PendingSyncOpEntity(
+                id = "op-create",
+                entityType = SyncEngine.ENTITY_CLIENT,
+                entityLocalId = "local-1",
+                operation = SyncEngine.OP_CREATE,
+                idempotencyKey = "clave",
+                createdAt = 1L,
+            ),
+        )
+
+        repository.delete("local-1")
+
+        assertNull(clients.rows["local-1"])
+        assertEquals(0, pending.rows.size)
+    }
+
+    @Test
+    fun `retry despues de un delete fallido vuelve a encolar el delete`() = runBlocking {
+        clients.rows["local-1"] = ClientEntity(
+            localId = "local-1",
+            serverId = 9,
+            name = "Ana",
+            syncStatus = SyncStatus.PENDING_UPDATE,
+        )
+        pending.insert(
+            PendingSyncOpEntity(
+                id = "op-delete",
+                entityType = SyncEngine.ENTITY_CLIENT,
+                entityLocalId = "local-1",
+                operation = SyncEngine.OP_DELETE,
+                idempotencyKey = "clave-delete",
+                createdAt = 1L,
+            ),
+        )
+
+        repository.retry("local-1")
+
+        assertEquals(SyncEngine.OP_DELETE, pending.rows.single().operation)
+        assertEquals("clave-delete", pending.rows.single().idempotencyKey)
+    }
 }

@@ -23,7 +23,7 @@ import androidx.room.TypeConverters
         ExamEntity::class,
         ExamNameRefEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)

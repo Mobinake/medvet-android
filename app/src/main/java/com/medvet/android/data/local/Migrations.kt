@@ -370,3 +370,13 @@ val MIGRATION_4_5 = object : Migration(4, 5) {
         )
     }
 }
+
+/**
+ * 5 -> 6: `pending_sync_ops.terminal` marca las operaciones rechazadas por el servidor para que el
+ * sync no las reenvie en cada corrida (#48).
+ */
+val MIGRATION_5_6 = object : Migration(5, 6) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE pending_sync_ops ADD COLUMN terminal INTEGER NOT NULL DEFAULT 0")
+    }
+}

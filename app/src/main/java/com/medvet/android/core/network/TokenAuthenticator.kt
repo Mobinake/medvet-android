@@ -2,6 +2,7 @@ package com.medvet.android.core.network
 
 import com.medvet.android.core.session.SessionBus
 import com.medvet.android.core.session.SessionCleaner
+import com.medvet.android.core.sync.SessionDataWiper
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.runBlocking
@@ -12,8 +13,19 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.Route
 
+enum class RefreshOutcome {
+    /** Hay tokens nuevos: se puede reintentar la peticion. */
+    REFRESHED,
+
+    /** El servidor rechazo el refresh token: la sesion ya no sirve. */
+    REJECTED,
+
+    /** No se pudo concluir (red caida, timeout, 5xx): no se revoca la sesion. */
+    INCONCLUSIVE,
+}
+
 interface TokenRefresher {
-    fun refreshSync(refreshToken: String): Boolean
+    fun refreshSync(refreshToken: String): RefreshOutcome
 }
 
 @Singleton
@@ -22,6 +34,7 @@ class TokenAuthenticator @Inject constructor(
     private val refresher: TokenRefresher,
     private val store: SessionCleaner,
     private val sessionBus: SessionBus,
+    private val wiper: SessionDataWiper,
 ) : Authenticator {
     private val refreshMutex = Mutex()
 
@@ -42,12 +55,19 @@ class TokenAuthenticator @Inject constructor(
                     revokeSession()
                     return@withLock null
                 }
-                if (!refresher.refreshSync(refresh)) {
-                    revokeSession()
-                    return@withLock null
+                when (refresher.refreshSync(refresh)) {
+                    RefreshOutcome.REFRESHED -> {
+                        val renewed = tokens.accessToken ?: return@withLock null
+                        response.request.withBearer(renewed)
+                    }
+                    // why: un timeout o un 5xx del refresh no es motivo para cerrar la sesion del
+                    // veterinario; se deja fallar la peticion y el proximo sync reintenta — #48
+                    RefreshOutcome.INCONCLUSIVE -> null
+                    RefreshOutcome.REJECTED -> {
+                        revokeSession()
+                        null
+                    }
                 }
-                val renewed = tokens.accessToken ?: return@withLock null
-                response.request.withBearer(renewed)
             }
         }
     }
@@ -55,6 +75,8 @@ class TokenAuthenticator @Inject constructor(
     private suspend fun revokeSession() {
         tokens.clear()
         store.clearStored()
+        // why: la revocacion tambien tiene que borrar los datos de la clinica del equipo — #48
+        wiper.wipe()
         sessionBus.notifyRevoked()
     }
 

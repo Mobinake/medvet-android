@@ -153,6 +153,7 @@ class ClinicalRepository @Inject constructor(
     private val catalogDao: ClinicalCatalogDao,
     private val pendingOpDao: PendingOpDao,
     private val scheduler: SyncTrigger,
+    private val appointments: AppointmentRepository,
 ) {
     fun observeTimeline(animalLocalId: String): Flow<List<TimelineRow>> =
         timelineDao.observeTimeline(animalLocalId)
@@ -204,7 +205,27 @@ class ClinicalRepository @Inject constructor(
             ),
         )
         enqueue(localId, SyncEngine.ENTITY_CONSULTATION)
+        draft.appointmentLocalId?.let { appointmentLocalId ->
+            attend(appointmentLocalId, localId)
+        }
         return Result.success(localId)
+    }
+
+    /**
+     * Intenta crear la consulta y atender la cita en una sola llamada (`POST /appointments/{id}/attend`).
+     *
+     * why: el servidor enlaza la consulta y marca la cita atendida en la misma transaccion; si no hay
+     * red la creacion queda encolada con `appointment_id` y el sync hace lo mismo despues — #48
+     */
+    private suspend fun attend(appointmentLocalId: String, consultationLocalId: String) {
+        val row = consultationDao.get(consultationLocalId) ?: return
+        appointments.attend(appointmentLocalId, row.toWriteDto(appointmentServerId = null))
+            .onSuccess { attended ->
+                consultationDao.markSynced(consultationLocalId, attended.consultation.id)
+                pendingOpDao.deleteForEntity(consultationLocalId)
+            }
+        // onFailure: la operacion encolada resuelve el enlace cuando vuelva la red o el servidor
+        // acepte el dato; el conflicto queda visible en la cola con el detail del servidor
     }
 
     suspend fun saveVaccine(draft: VaccineDraft): Result<String> {
@@ -285,6 +306,11 @@ class ClinicalRepository @Inject constructor(
             SyncEngine.ENTITY_VACCINE -> vaccineDao.markStatus(localId, SyncStatus.PENDING_CREATE)
             else -> examDao.markStatus(localId, SyncStatus.PENDING_CREATE)
         }
+        // why: la operacion vieja quedo terminal con el error; se reemplaza solo esa para no perder
+        // el adjunto pendiente del mismo examen — #48
+        pendingOpDao.forEntity(localId)
+            .filter { it.entityType == kind }
+            .forEach { pendingOpDao.delete(it.id) }
         enqueue(localId, kind)
         scheduler.requestSync()
     }

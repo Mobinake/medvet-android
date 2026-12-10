@@ -10,7 +10,9 @@ import com.medvet.android.data.local.PendingOpDao
 import com.medvet.android.data.local.PendingSyncOpEntity
 import com.medvet.android.data.local.SyncStatus
 import com.medvet.android.data.remote.MedVetApi
+import com.medvet.android.data.remote.dto.AppointmentAttendDto
 import com.medvet.android.data.remote.dto.AppointmentTransitionDto
+import com.medvet.android.data.remote.dto.ConsultationWriteDto
 import com.medvet.android.domain.model.AppointmentStatus
 import java.io.IOException
 import java.util.UUID
@@ -54,6 +56,43 @@ class AppointmentRepository @Inject constructor(
         pendingOpDao.observeFailedOps(SyncEngine.ENTITY_APPOINTMENT)
 
     suspend fun get(localId: String): AppointmentEntity? = dao.get(localId)
+
+    /** Pull-to-refresh: fuerza un sync completo (push + pull) sin pasar por WorkManager. */
+    suspend fun refresh() {
+        scheduler.syncNow()
+    }
+
+    /**
+     * Atiende la cita creando la consulta con `POST /appointments/{id}/attend`.
+     *
+     * why: el servidor enlaza `consultation_id` + `status=attended` en una transaccion; transicionar
+     * antes de que la consulta exista devolvia 409 APPOINTMENT_REQUIRES_CONSULTATION — #48
+     */
+    suspend fun attend(
+        localId: String,
+        consultation: ConsultationWriteDto,
+    ): Result<AppointmentAttendDto> {
+        val existing = dao.get(localId) ?: return Result.failure(ApiFailure.NotFound())
+        val serverId = existing.serverId
+            ?: return Result.failure(ApiFailure.NotFound("La cita aún no existe en el servidor."))
+        return try {
+            val attended = api.attendAppointment(serverId, UUID.randomUUID().toString(), consultation)
+            dao.upsert(
+                existing.copy(
+                    status = AppointmentStatus.ATTENDED,
+                    consultationId = attended.consultation.id,
+                    syncStatus = SyncStatus.SYNCED,
+                    updatedAt = System.currentTimeMillis(),
+                ),
+            )
+            pendingOpDao.deleteForEntity(localId)
+            Result.success(attended)
+        } catch (error: IOException) {
+            Result.failure(error.toApiFailure())
+        } catch (error: HttpException) {
+            Result.failure(error.toApiFailure())
+        }
+    }
 
     suspend fun save(draft: AppointmentDraft): Result<String> {
         val existing = draft.localId?.let { dao.get(it) }
@@ -208,8 +247,18 @@ class AppointmentRepository @Inject constructor(
         operation: PendingSyncOpEntity,
         failure: ApiFailure,
     ): PushOutcome {
+        if (!failure.isServerRejection()) {
+            pendingOpDao.markAttempt(operation.id, failure.message)
+            return PushOutcome.Deferred
+        }
+        // why: una cita nueva rechazada con 409 (solapamiento) no existe en el servidor; dejarla
+        // como FAILED_CONFLICT la mostraba como fantasma en la agenda — #48
+        if (failure is ApiFailure.Conflict && entity.serverId == null) {
+            pendingOpDao.deleteForEntity(entity.localId)
+            dao.delete(entity.localId)
+            return PushOutcome.Rejected(failure)
+        }
         pendingOpDao.markAttempt(operation.id, failure.message)
-        if (!failure.isServerRejection()) return PushOutcome.Deferred
         if (failure is ApiFailure.Conflict || failure is ApiFailure.Validation) {
             dao.markStatus(entity.localId, SyncStatus.FAILED_CONFLICT)
         }

@@ -8,6 +8,7 @@ import com.medvet.android.data.remote.dto.AppointmentCreateDto
 import com.medvet.android.data.remote.dto.AppointmentDeleteResultDto
 import com.medvet.android.data.remote.dto.AppointmentDto
 import com.medvet.android.data.remote.dto.AppointmentPageDto
+import com.medvet.android.data.remote.dto.AppointmentAttendDto
 import com.medvet.android.data.remote.dto.AppointmentTransitionDto
 import com.medvet.android.data.remote.dto.AppointmentUpdateDto
 import com.medvet.android.data.remote.dto.BreedDto
@@ -22,6 +23,7 @@ import com.medvet.android.data.remote.dto.ClinicConfigUpdateDto
 import com.medvet.android.data.remote.dto.BoosterDto
 import com.medvet.android.data.remote.dto.AttachmentDto
 import com.medvet.android.data.remote.dto.ConsultationTypeDto
+import com.medvet.android.data.remote.dto.ConsultationWriteDto
 import com.medvet.android.data.remote.dto.DashboardSummaryDto
 import com.medvet.android.data.remote.dto.ExamCategoryDto
 import com.medvet.android.data.remote.dto.ExamNameDto
@@ -243,6 +245,17 @@ interface MedVetApi {
         @Path("id") id: Int,
         @Body body: AppointmentTransitionDto,
     ): AppointmentDto
+
+    /**
+     * Atiende la cita creando su consulta en una sola transaccion del servidor.
+     * why: evita el 409 APPOINTMENT_REQUIRES_CONSULTATION de transicionar antes de que exista — #48
+     */
+    @POST("api/v1/appointments/{id}/attend")
+    suspend fun attendAppointment(
+        @Path("id") id: Int,
+        @Header("Idempotency-Key") idempotencyKey: String,
+        @Body body: ConsultationWriteDto,
+    ): AppointmentAttendDto
 
     @DELETE("api/v1/appointments/{id}")
     suspend fun deleteAppointment(@Path("id") id: Int): Response<AppointmentDeleteResultDto>

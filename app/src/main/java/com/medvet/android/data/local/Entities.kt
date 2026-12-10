@@ -191,6 +191,11 @@ data class PendingSyncOpEntity(
     val createdAt: Long,
     val attempts: Int = 0,
     val lastError: String? = null,
+    /**
+     * why: una operacion rechazada por el servidor (403/404/413/422) no puede reintentarse en cada
+     * sync; queda visible con su error hasta que el usuario la reintente — #48
+     */
+    val terminal: Boolean = false,
 )
 
 data class ClientWithContacts(
