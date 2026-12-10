@@ -1,6 +1,6 @@
 """consulta unica por cita: indice unique en consultations.appointment_id
 
-Revision ID: 0008_consultation_appointment_unique
+Revision ID: 0008_consult_appt_unique
 Revises: 0007_clinical_services
 Create Date: 2026-12-10 12:10:00
 """
@@ -9,7 +9,7 @@ from collections.abc import Sequence
 
 from alembic import op
 
-revision: str = "0008_consultation_appointment_unique"
+revision: str = "0008_consult_appt_unique"
 down_revision: str | Sequence[str] | None = "0007_clinical_services"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
