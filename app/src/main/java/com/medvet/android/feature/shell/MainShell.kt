@@ -34,13 +34,16 @@ import com.medvet.android.domain.model.Permissions
 import com.medvet.android.domain.model.UserAccount
 import com.medvet.android.domain.navigation.NavSection
 import com.medvet.android.domain.navigation.visibleSections
+import com.medvet.android.feature.agenda.AgendaScreen
+import com.medvet.android.feature.agenda.AppointmentDetailScreen
+import com.medvet.android.feature.agenda.AppointmentFormScreen
 import com.medvet.android.feature.animals.AnimalDetailScreen
 import com.medvet.android.feature.animals.AnimalFormScreen
 import com.medvet.android.feature.animals.AnimalsScreen
 import com.medvet.android.feature.clients.ClientDetailScreen
 import com.medvet.android.feature.clients.ClientFormScreen
 import com.medvet.android.feature.clients.ClientsScreen
-import com.medvet.android.feature.home.HomeScreen
+import com.medvet.android.feature.dashboard.DashboardScreen
 import com.medvet.android.feature.profile.ProfileScreen
 import com.medvet.android.feature.settings.SettingsScreen
 import com.medvet.android.feature.users.UsersScreen
@@ -104,7 +107,13 @@ fun MainShell(
                 startDestination = HomeRoute,
                 modifier = Modifier.padding(innerPadding),
             ) {
-                composable<HomeRoute> { HomeScreen() }
+                composable<HomeRoute> {
+                    DashboardScreen(
+                        user = user,
+                        onOpenAgenda = { navController.navigate(AgendaRoute) },
+                        onNewAppointment = { navController.navigate(AppointmentFormRoute()) },
+                    )
+                }
                 composable<ClientsRoute> {
                     if (user.hasPermission(Permissions.CLIENT_VIEW)) {
                         ClientsScreen(
@@ -178,6 +187,43 @@ fun MainShell(
                         ForbiddenScreen()
                     }
                 }
+                composable<AgendaRoute> {
+                    if (user.hasPermission(Permissions.APPOINTMENT_VIEW)) {
+                        AgendaScreen(
+                            canAdd = user.hasPermission(Permissions.APPOINTMENT_ADD),
+                            canChange = user.hasPermission(Permissions.APPOINTMENT_CHANGE),
+                            onOpen = { localId ->
+                                navController.navigate(AppointmentDetailRoute(localId))
+                            },
+                            onNew = { date -> navController.navigate(AppointmentFormRoute(date = date)) },
+                        )
+                    } else {
+                        ForbiddenScreen()
+                    }
+                }
+                composable<AppointmentDetailRoute> {
+                    if (user.hasPermission(Permissions.APPOINTMENT_VIEW)) {
+                        AppointmentDetailScreen(
+                            canEdit = user.hasPermission(Permissions.APPOINTMENT_CHANGE),
+                            canDelete = user.hasPermission(Permissions.APPOINTMENT_DELETE),
+                            onEdit = { localId ->
+                                navController.navigate(AppointmentFormRoute(localId = localId))
+                            },
+                            onDeleted = { navController.popBackStack() },
+                        )
+                    } else {
+                        ForbiddenScreen()
+                    }
+                }
+                composable<AppointmentFormRoute> {
+                    if (user.hasPermission(Permissions.APPOINTMENT_ADD) ||
+                        user.hasPermission(Permissions.APPOINTMENT_CHANGE)
+                    ) {
+                        AppointmentFormScreen(onDone = { navController.popBackStack() })
+                    } else {
+                        ForbiddenScreen()
+                    }
+                }
                 composable<UsersRoute> {
                     if (user.hasPermission(Permissions.USER_VIEW)) {
                         UsersScreen(user = user)
@@ -219,6 +265,9 @@ private fun NavBackStackEntry?.currentSection(): NavSection {
         entry.destination.hasRoute<AnimalsRoute>() ||
             entry.destination.hasRoute<AnimalFormRoute>() ||
             entry.destination.hasRoute<AnimalDetailRoute>() -> NavSection.ANIMALS
+        entry.destination.hasRoute<AgendaRoute>() ||
+            entry.destination.hasRoute<AppointmentDetailRoute>() ||
+            entry.destination.hasRoute<AppointmentFormRoute>() -> NavSection.AGENDA
         entry.destination.hasRoute<UsersRoute>() -> NavSection.USERS
         entry.destination.hasRoute<SettingsRoute>() -> NavSection.SETTINGS
         else -> NavSection.PROFILE
@@ -229,6 +278,7 @@ private fun NavSection.route(): Any = when (this) {
     NavSection.HOME -> HomeRoute
     NavSection.CLIENTS -> ClientsRoute
     NavSection.ANIMALS -> AnimalsRoute
+    NavSection.AGENDA -> AgendaRoute
     NavSection.USERS -> UsersRoute
     NavSection.SETTINGS -> SettingsRoute
     NavSection.PROFILE -> ProfileRoute

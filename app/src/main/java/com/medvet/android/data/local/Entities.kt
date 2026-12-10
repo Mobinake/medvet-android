@@ -146,6 +146,26 @@ data class AnimalEntity(
     val updatedAt: Long = 0L,
 )
 
+@Entity(
+    tableName = "appointments",
+    indices = [Index("serverId"), Index("startAt"), Index("status")],
+)
+data class AppointmentEntity(
+    @PrimaryKey val localId: String,
+    val serverId: Int? = null,
+    val animalLocalId: String,
+    val animalServerId: Int? = null,
+    val professionalId: Int? = null,
+    val consultationTypeName: String,
+    val startAt: Long,
+    val endAt: Long,
+    val status: String,
+    val notes: String = "",
+    val consultationId: Int? = null,
+    val syncStatus: SyncStatus = SyncStatus.PENDING_CREATE,
+    val updatedAt: Long = 0L,
+)
+
 @Entity(tableName = "pending_sync_ops", indices = [Index("entityLocalId")])
 data class PendingSyncOpEntity(
     @PrimaryKey val id: String,

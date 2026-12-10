@@ -1,5 +1,7 @@
 package com.medvet.android.testing
 
+import com.medvet.android.core.datastore.AgendaPreference
+import com.medvet.android.core.datastore.AgendaPreferencesStorage
 import com.medvet.android.core.datastore.ServerUrlStorage
 import com.medvet.android.core.session.AuthGateway
 import com.medvet.android.core.session.SessionState
@@ -8,6 +10,8 @@ import com.medvet.android.core.sync.SyncStateStore
 import com.medvet.android.core.sync.SyncTrigger
 import com.medvet.android.data.local.AnimalDao
 import com.medvet.android.data.local.AnimalEntity
+import com.medvet.android.data.local.AppointmentDao
+import com.medvet.android.data.local.AppointmentEntity
 import com.medvet.android.data.local.BreedEntity
 import com.medvet.android.data.local.CatalogDao
 import com.medvet.android.data.local.ClientContactEntity
@@ -26,10 +30,17 @@ import com.medvet.android.data.remote.dto.AnimalDeleteCheckDto
 import com.medvet.android.data.remote.dto.AnimalDto
 import com.medvet.android.data.remote.dto.AnimalPageDto
 import com.medvet.android.data.remote.dto.AnimalWriteDto
+import com.medvet.android.data.remote.dto.AppointmentCreateDto
+import com.medvet.android.data.remote.dto.AppointmentDeleteResultDto
+import com.medvet.android.data.remote.dto.AppointmentDto
+import com.medvet.android.data.remote.dto.AppointmentPageDto
+import com.medvet.android.data.remote.dto.AppointmentTransitionDto
+import com.medvet.android.data.remote.dto.AppointmentUpdateDto
 import com.medvet.android.data.remote.dto.BreedDto
 import com.medvet.android.data.remote.dto.ChangePasswordRequestDto
 import com.medvet.android.data.remote.dto.ClinicConfigDto
 import com.medvet.android.data.remote.dto.ClinicConfigUpdateDto
+import com.medvet.android.data.remote.dto.DashboardSummaryDto
 import com.medvet.android.data.remote.dto.ClientDeleteCheckDto
 import com.medvet.android.data.remote.dto.ClientDto
 import com.medvet.android.data.remote.dto.ClientPageDto
@@ -37,6 +48,7 @@ import com.medvet.android.data.remote.dto.ClientWriteDto
 import com.medvet.android.data.remote.dto.ColorDto
 import com.medvet.android.data.remote.dto.LoginRequestDto
 import com.medvet.android.data.remote.dto.MeDto
+import com.medvet.android.data.remote.dto.PulseDto
 import com.medvet.android.data.remote.dto.RefreshRequestDto
 import com.medvet.android.data.remote.dto.SpecieDto
 import com.medvet.android.data.remote.dto.TokenResponseDto
@@ -193,6 +205,20 @@ class FakeMedVetApi : MedVetApi {
     var deleteClientCalls = 0
     var animalDeleteCheckTotal: Int? = 0
 
+    var appointmentPage: AppointmentPageDto = AppointmentPageDto(emptyList(), 0, 100, 0)
+    var pulse: PulseDto = PulseDto("2026-12-09")
+    var dashboardSummary: DashboardSummaryDto = DashboardSummaryDto("2026-12-09")
+    var createdAppointment: AppointmentDto = defaultAppointment()
+    var updatedAppointment: AppointmentDto = defaultAppointment()
+    var transitionedAppointment: AppointmentDto = defaultAppointment()
+    var appointmentCreateError: Throwable? = null
+    var appointmentUpdateError: Throwable? = null
+    var appointmentTransitionError: Throwable? = null
+    val appointmentCreates = mutableListOf<AppointmentCreateDto>()
+    val appointmentUpdates = mutableListOf<Pair<Int, AppointmentUpdateDto>>()
+    val appointmentTransitions = mutableListOf<Pair<Int, AppointmentTransitionDto>>()
+    val appointmentQueries = mutableListOf<Pair<String?, String>>()
+
     override suspend fun me(): MeDto {
         meCalls += 1
         meError?.let { throw it }
@@ -261,6 +287,53 @@ class FakeMedVetApi : MedVetApi {
     override suspend fun animalDeleteCheck(id: Int): AnimalDeleteCheckDto =
         AnimalDeleteCheckDto(animalDeleteCheckTotal ?: 0, animalDeleteCheckTotal ?: 0)
 
+    override suspend fun appointments(
+        date: String?,
+        view: String,
+        status: String?,
+        professionalId: Int?,
+        limit: Int,
+        offset: Int,
+    ): AppointmentPageDto {
+        appointmentQueries += date to view
+        return appointmentPage
+    }
+
+    override suspend fun pulse(date: String?): PulseDto = pulse
+
+    override suspend fun dashboardSummary(date: String?): DashboardSummaryDto = dashboardSummary
+
+    override suspend fun createAppointment(
+        idempotencyKey: String,
+        body: AppointmentCreateDto,
+    ): AppointmentDto {
+        appointmentCreates += body
+        appointmentCreateError?.let { throw it }
+        return createdAppointment
+    }
+
+    override suspend fun updateAppointment(
+        id: Int,
+        idempotencyKey: String,
+        body: AppointmentUpdateDto,
+    ): AppointmentDto {
+        appointmentUpdates += id to body
+        appointmentUpdateError?.let { throw it }
+        return updatedAppointment.copy(id = id)
+    }
+
+    override suspend fun transitionAppointment(
+        id: Int,
+        body: AppointmentTransitionDto,
+    ): AppointmentDto {
+        appointmentTransitions += id to body
+        appointmentTransitionError?.let { throw it }
+        return transitionedAppointment.copy(id = id, status = body.status)
+    }
+
+    override suspend fun deleteAppointment(id: Int): AppointmentDeleteResultDto =
+        AppointmentDeleteResultDto("deleted")
+
     override suspend fun refresh(body: RefreshRequestDto): TokenResponseDto = TODO("no usado")
 
     override suspend fun deactivateUser(id: Int) = TODO("no usado")
@@ -315,6 +388,16 @@ class FakeMedVetApi : MedVetApi {
     ): AnimalDto = TODO("no usado")
 
     companion object {
+        fun defaultAppointment() = AppointmentDto(
+            id = 10,
+            animalId = 3,
+            professionalId = null,
+            consultationTypeName = "Consulta general",
+            startAt = "2026-12-09T09:00:00Z",
+            endAt = "2026-12-09T10:00:00Z",
+            status = "pending",
+        )
+
         fun defaultMe() = MeDto(
             id = 1,
             username = "admin",
@@ -541,4 +624,75 @@ class FakeCatalogDao : CatalogDao {
     override fun observeBreeds(specieId: Int): Flow<List<BreedEntity>> = flowOf(emptyList())
 
     override fun observeColors(specieId: Int): Flow<List<ColorEntity>> = flowOf(emptyList())
+}
+
+class FakeAppointmentDao : AppointmentDao {
+    val rows = mutableMapOf<String, AppointmentEntity>()
+    private val published = MutableStateFlow<Map<String, AppointmentEntity>>(emptyMap())
+
+    private fun publish() {
+        published.value = rows.toMap()
+    }
+
+    override fun observeRange(startAt: Long, endAt: Long): Flow<List<AppointmentEntity>> =
+        published.map { all ->
+            all.values
+                .filter { it.startAt in startAt until endAt }
+                .sortedBy { it.startAt }
+        }
+
+    override fun observeNext(fromAt: Long, limit: Int): Flow<List<AppointmentEntity>> =
+        published.map { all ->
+            all.values
+                .filter {
+                    it.startAt >= fromAt &&
+                        it.status in setOf(
+                            com.medvet.android.domain.model.AppointmentStatus.PENDING,
+                            com.medvet.android.domain.model.AppointmentStatus.CONFIRMED,
+                        )
+                }
+                .sortedBy { it.startAt }
+                .take(limit)
+        }
+
+    override fun observeOne(localId: String): Flow<AppointmentEntity?> = published.map { it[localId] }
+
+    override suspend fun get(localId: String): AppointmentEntity? = rows[localId]
+
+    override suspend fun findByServerId(serverId: Int): AppointmentEntity? =
+        rows.values.firstOrNull { it.serverId == serverId }
+
+    override fun observePending(): Flow<List<AppointmentEntity>> = published.map { all ->
+        all.values.filter { it.syncStatus != SyncStatus.SYNCED }
+    }
+
+    override suspend fun upsert(appointment: AppointmentEntity) {
+        rows[appointment.localId] = appointment
+        publish()
+    }
+
+    override suspend fun delete(localId: String) {
+        rows.remove(localId)
+        publish()
+    }
+
+    override suspend fun markSynced(localId: String, serverId: Int) {
+        rows[localId] = rows.getValue(localId).copy(serverId = serverId, syncStatus = SyncStatus.SYNCED)
+        publish()
+    }
+
+    override suspend fun markStatus(localId: String, status: SyncStatus) {
+        rows[localId] = rows.getValue(localId).copy(syncStatus = status)
+        publish()
+    }
+}
+
+class FakeAgendaPreferencesStorage : AgendaPreferencesStorage {
+    var stored: AgendaPreference = AgendaPreference()
+
+    override suspend fun read(): AgendaPreference = stored
+
+    override suspend fun write(view: String, dateEpochDay: Long) {
+        stored = AgendaPreference(view, dateEpochDay)
+    }
 }
