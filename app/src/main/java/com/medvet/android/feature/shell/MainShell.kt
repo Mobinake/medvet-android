@@ -112,6 +112,9 @@ fun MainShell(
                         user = user,
                         onOpenAgenda = { navController.navigate(AgendaRoute) },
                         onNewAppointment = { navController.navigate(AppointmentFormRoute()) },
+                        onOpenAppointment = { localId ->
+                            navController.navigate(AppointmentDetailRoute(localId))
+                        },
                     )
                 }
                 composable<ClientsRoute> {

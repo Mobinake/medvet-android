@@ -1,5 +1,6 @@
 package com.medvet.android.feature.dashboard
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -19,141 +20,24 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
-import androidx.lifecycle.SavedStateHandle
-import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewModelScope
 import com.medvet.android.R
-import com.medvet.android.data.local.AppointmentEntity
-import com.medvet.android.data.repository.AppointmentRepository
-import com.medvet.android.domain.model.AppointmentStatus
-import com.medvet.android.domain.model.Permissions
 import com.medvet.android.domain.model.UserAccount
 import com.medvet.android.ui.appointmentStatusLabel
 import com.medvet.android.ui.appointmentTimeLabel
-import dagger.hilt.android.lifecycle.HiltViewModel
-import java.time.LocalDate
-import java.time.ZoneId
-import javax.inject.Inject
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.stateIn
-
-data class DashboardKpi(val key: String, val value: Int)
-
-data class DashboardUiState(
-    val date: LocalDate = LocalDate.now(),
-    val counts: Map<String, Int> = emptyMap(),
-    val total: Int = 0,
-    val kpis: List<DashboardKpi> = emptyList(),
-    val next: List<AppointmentEntity> = emptyList(),
-    val pending: Int = 0,
-    val canView: Boolean = false,
-    val canAdd: Boolean = false,
-    val canChange: Boolean = false,
-)
-
-@OptIn(ExperimentalCoroutinesApi::class)
-@HiltViewModel
-class DashboardViewModel @Inject constructor(
-    private val repository: AppointmentRepository,
-    private val savedStateHandle: SavedStateHandle,
-) : ViewModel() {
-    private val dateEpochDay = savedStateHandle.getStateFlow(KEY_DATE, LocalDate.now().toEpochDay())
-    private val permissions = MutableStateFlow(Triple(false, false, false))
-
-    val uiState: StateFlow<DashboardUiState> = combine(
-        dateEpochDay.flatMapLatest { epochDay ->
-            val date = LocalDate.ofEpochDay(epochDay)
-            val start = date.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
-            val end = date.plusDays(1).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
-            combine(
-                repository.observeRange(start, end),
-                repository.observeNext(System.currentTimeMillis(), 8),
-                repository.observePendingCount(),
-            ) { appointments, next, pending ->
-                Triple(appointments, next, pending)
-            }
-        },
-        permissions,
-    ) { data, granted -> buildState(data.first, data.second, data.third, granted) }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, DashboardUiState())
-
-    fun applyPermissions(canView: Boolean, canAdd: Boolean, canChange: Boolean) {
-        permissions.value = Triple(canView, canAdd, canChange)
-    }
-
-    fun setDate(date: LocalDate) {
-        savedStateHandle[KEY_DATE] = date.toEpochDay()
-    }
-
-    fun shiftDate(days: Long) {
-        setDate(uiState.value.date.plusDays(days))
-    }
-
-    private fun buildState(
-        appointments: List<AppointmentEntity>,
-        next: List<AppointmentEntity>,
-        pending: Int,
-        granted: Triple<Boolean, Boolean, Boolean>,
-    ): DashboardUiState {
-        val date = LocalDate.ofEpochDay(dateEpochDay.value)
-        val counts = AppointmentStatus.ALL.associateWith { status ->
-            appointments.count { it.status == status }
-        }
-        val total = counts.values.sum()
-        val kpis = buildList {
-            if (granted.first) add(DashboardKpi("total", total))
-            if (granted.third) {
-                add(DashboardKpi(AppointmentStatus.PENDING, counts.getValue(AppointmentStatus.PENDING)))
-                add(DashboardKpi(AppointmentStatus.CONFIRMED, counts.getValue(AppointmentStatus.CONFIRMED)))
-                add(
-                    DashboardKpi(
-                        AppointmentStatus.IN_CONSULTATION,
-                        counts.getValue(AppointmentStatus.IN_CONSULTATION),
-                    ),
-                )
-                add(DashboardKpi(AppointmentStatus.ATTENDED, counts.getValue(AppointmentStatus.ATTENDED)))
-            }
-        }
-        return DashboardUiState(
-            date = date,
-            counts = counts,
-            total = total,
-            kpis = kpis,
-            next = next.take(8),
-            pending = pending,
-            canView = granted.first,
-            canAdd = granted.second,
-            canChange = granted.third,
-        )
-    }
-
-    companion object {
-        const val KEY_DATE = "dashboard_date"
-    }
-}
 
 @Composable
 fun DashboardScreen(
     user: UserAccount,
     onOpenAgenda: () -> Unit,
     onNewAppointment: () -> Unit,
+    onOpenAppointment: (String) -> Unit = {},
     viewModel: DashboardViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
-    LaunchedEffect(user) {
-        viewModel.applyPermissions(
-            canView = user.hasPermission(Permissions.APPOINTMENT_VIEW),
-            canAdd = user.hasPermission(Permissions.APPOINTMENT_ADD),
-            canChange = user.hasPermission(Permissions.APPOINTMENT_CHANGE),
-        )
-    }
+    LaunchedEffect(user) { viewModel.applyUser(user) }
+    LaunchedEffect(Unit) { viewModel.refresh() }
 
     Column(
         modifier = Modifier
@@ -196,12 +80,34 @@ fun DashboardScreen(
         }
         if (state.canView) {
             Text(stringResource(R.string.dashboard_next), style = MaterialTheme.typography.titleMedium)
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (state.next.isEmpty()) {
+                Text(stringResource(R.string.dashboard_no_next), style = MaterialTheme.typography.bodyMedium)
+            }
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 items(state.next, key = { it.localId }) { appointment ->
-                    Card(modifier = Modifier.fillMaxWidth()) {
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onOpenAppointment(appointment.localId) },
+                    ) {
                         Column(modifier = Modifier.padding(12.dp)) {
-                            Text(appointmentTimeLabel(appointment.startAt))
-                            Text(appointment.consultationTypeName, style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                appointment.animalName.ifBlank {
+                                    stringResource(R.string.field_animal)
+                                },
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                            Text(
+                                appointmentTimeLabel(appointment.startAt),
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                            Text(
+                                appointment.consultationTypeName,
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
                             Text(
                                 stringResource(appointmentStatusLabel(appointment.status)),
                                 style = MaterialTheme.typography.labelSmall,
@@ -225,7 +131,7 @@ fun DashboardScreen(
 }
 
 @Composable
-private fun kpiLabel(key: String): String = if (key == "total") {
+private fun kpiLabel(key: String): String = if (key == DashboardUiState.TOTAL_KEY) {
     stringResource(R.string.dashboard_total)
 } else {
     stringResource(appointmentStatusLabel(key))

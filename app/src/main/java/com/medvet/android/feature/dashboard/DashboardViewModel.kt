@@ -1,0 +1,181 @@
+package com.medvet.android.feature.dashboard
+
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.medvet.android.data.local.AnimalEntity
+import com.medvet.android.data.local.AppointmentEntity
+import com.medvet.android.data.repository.AnimalRepository
+import com.medvet.android.data.repository.AppointmentRepository
+import com.medvet.android.domain.model.AppointmentStatus
+import com.medvet.android.domain.model.Permissions
+import com.medvet.android.domain.model.UserAccount
+import com.medvet.android.domain.model.UserRole
+import dagger.hilt.android.lifecycle.HiltViewModel
+import java.time.LocalDate
+import java.time.ZoneId
+import javax.inject.Inject
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.stateIn
+
+data class DashboardKpi(val key: String, val value: Int)
+
+data class DashboardNextItem(
+    val localId: String,
+    val animalName: String,
+    val startAt: Long,
+    val consultationTypeName: String,
+    val status: String,
+)
+
+data class DashboardUiState(
+    val date: LocalDate = LocalDate.now(),
+    val counts: Map<String, Int> = emptyMap(),
+    val total: Int = 0,
+    val kpis: List<DashboardKpi> = emptyList(),
+    val next: List<DashboardNextItem> = emptyList(),
+    val pending: Int = 0,
+    val canView: Boolean = false,
+    val canAdd: Boolean = false,
+    val canChange: Boolean = false,
+) {
+    companion object {
+        const val TOTAL_KEY = "total"
+    }
+}
+
+private data class Viewer(
+    val canView: Boolean = false,
+    val canAdd: Boolean = false,
+    val canChange: Boolean = false,
+    val professionalId: Int? = null,
+)
+
+private data class DayQuery(val date: LocalDate, val nowMillis: Long, val viewer: Viewer)
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@HiltViewModel
+class DashboardViewModel @Inject constructor(
+    private val repository: AppointmentRepository,
+    private val animals: AnimalRepository,
+    private val savedStateHandle: SavedStateHandle,
+) : ViewModel() {
+    private val dateEpochDay = savedStateHandle.getStateFlow(KEY_DATE, LocalDate.now().toEpochDay())
+    private val nowMillis = MutableStateFlow(System.currentTimeMillis())
+    private val viewer = MutableStateFlow(Viewer())
+
+    val uiState: StateFlow<DashboardUiState> = combine(
+        dateEpochDay,
+        nowMillis,
+        viewer,
+    ) { epochDay, now, granted -> DayQuery(LocalDate.ofEpochDay(epochDay), now, granted) }
+        .flatMapLatest { query ->
+            val (start, end) = dayRange(query.date)
+            combine(
+                repository.observeRange(start, end),
+                repository.observeNext(query.nowMillis, nextWindow(query.viewer)),
+                repository.observePendingCount(),
+                animals.observe(""),
+            ) { appointments, next, pending, animalRows ->
+                buildState(query, appointments, next, pending, animalRows)
+            }
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, DashboardUiState())
+
+    fun applyUser(user: UserAccount) {
+        viewer.value = Viewer(
+            canView = user.hasPermission(Permissions.APPOINTMENT_VIEW),
+            canAdd = user.hasPermission(Permissions.APPOINTMENT_ADD),
+            canChange = user.hasPermission(Permissions.APPOINTMENT_CHANGE),
+            professionalId = user.id.takeIf { user.role == UserRole.VETERINARIO },
+        )
+    }
+
+    fun refresh() {
+        nowMillis.value = System.currentTimeMillis()
+    }
+
+    fun setDate(date: LocalDate) {
+        savedStateHandle[KEY_DATE] = date.toEpochDay()
+        refresh()
+    }
+
+    fun shiftDate(days: Long) {
+        setDate(currentDate().plusDays(days))
+    }
+
+    private fun currentDate(): LocalDate =
+        savedStateHandle.get<Long>(KEY_DATE)?.let(LocalDate::ofEpochDay) ?: LocalDate.now()
+
+    private fun dayRange(date: LocalDate): Pair<Long, Long> {
+        val start = date.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val end = date.plusDays(1).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        return start to end
+    }
+
+    private fun buildState(
+        query: DayQuery,
+        appointments: List<AppointmentEntity>,
+        next: List<AppointmentEntity>,
+        pending: Int,
+        animalRows: List<AnimalEntity>,
+    ): DashboardUiState {
+        val professionalId = query.viewer.professionalId
+        val inScope = { appointment: AppointmentEntity ->
+            professionalId == null || appointment.professionalId == professionalId
+        }
+        val scoped = appointments.filter(inScope)
+        val counts = AppointmentStatus.ALL.associateWith { status ->
+            scoped.count { it.status == status }
+        }
+        val kpis = buildList {
+            if (query.viewer.canView) add(DashboardKpi(DashboardUiState.TOTAL_KEY, scoped.size))
+            if (query.viewer.canChange) {
+                add(DashboardKpi(AppointmentStatus.PENDING, counts.getValue(AppointmentStatus.PENDING)))
+                add(DashboardKpi(AppointmentStatus.CONFIRMED, counts.getValue(AppointmentStatus.CONFIRMED)))
+                add(
+                    DashboardKpi(
+                        AppointmentStatus.IN_CONSULTATION,
+                        counts.getValue(AppointmentStatus.IN_CONSULTATION),
+                    ),
+                )
+                add(DashboardKpi(AppointmentStatus.ATTENDED, counts.getValue(AppointmentStatus.ATTENDED)))
+            }
+        }
+        val animalNames = animalRows.associate { it.localId to it.name }
+        return DashboardUiState(
+            date = query.date,
+            counts = counts,
+            total = scoped.size,
+            kpis = kpis,
+            next = next.filter(inScope).take(NEXT_LIMIT).map { appointment ->
+                DashboardNextItem(
+                    localId = appointment.localId,
+                    animalName = animalNames[appointment.animalLocalId].orEmpty(),
+                    startAt = appointment.startAt,
+                    consultationTypeName = appointment.consultationTypeName,
+                    status = appointment.status,
+                )
+            },
+            pending = pending,
+            canView = query.viewer.canView,
+            canAdd = query.viewer.canAdd,
+            canChange = query.viewer.canChange,
+        )
+    }
+
+    // why: el recorte por profesional ocurre despues del LIMIT del DAO, asi que la ventana se pide mas ancha — #42
+    private fun nextWindow(viewer: Viewer): Int =
+        if (viewer.professionalId == null) NEXT_LIMIT else NEXT_LIMIT * NEXT_POOL_FACTOR
+
+    companion object {
+        const val KEY_DATE = "dashboard_date"
+
+        private const val NEXT_LIMIT = 8
+        private const val NEXT_POOL_FACTOR = 3
+    }
+}

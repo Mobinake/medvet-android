@@ -28,7 +28,6 @@
     <string name="nav_profile">Perfil</string>
 
     <string name="home_title">Pulso do dia</string>
-    <string name="home_placeholder">Os indicadores da agenda chegam no próximo bloco.</string>
 
     <string name="profile_title">Perfil</string>
     <string name="profile_role">Perfil</string>
@@ -108,6 +107,7 @@
     <string name="nav_agenda">Agenda</string>
     <string name="dashboard_total">Total de consultas</string>
     <string name="dashboard_next">Próximas consultas</string>
+    <string name="dashboard_no_next">Não há próximas consultas.</string>
     <string name="dashboard_previous_day">Dia anterior</string>
     <string name="dashboard_next_day">Próximo dia</string>
     <string name="agenda_day">Dia</string>
@@ -133,9 +133,10 @@
     <string name="field_professional">ID do profissional (opcional)</string>
     <string name="appointment_confirm">Confirmar</string>
     <string name="appointment_start_consultation">Iniciar consulta</string>
-    <string name="appointment_attend">Atender</string>
     <string name="appointment_cancel">Cancelar consulta</string>
     <string name="appointment_no_show">Não compareceu</string>
+    <string name="appointment_closed_notice">A consulta está fechada: não admite mudanças de estado. Para reagendar, crie uma consulta nova.</string>
+    <string name="appointment_transition_confirm">Aplicar o estado «%1$s» a esta consulta?</string>
     <string name="appointment_overlap">Horário ocupado</string>
     <string name="appointment_invalid_time">A hora de fim deve ser posterior à de início.</string>
     <string name="appointment_saved">Consulta salva.</string>

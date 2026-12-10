@@ -28,7 +28,6 @@
     <string name="nav_profile">Perfil</string>
 
     <string name="home_title">Pulso del día</string>
-    <string name="home_placeholder">Los indicadores de agenda llegan en el próximo bloque.</string>
 
     <string name="profile_title">Perfil</string>
     <string name="profile_role">Rol</string>
@@ -108,6 +107,7 @@
     <string name="nav_agenda">Agenda</string>
     <string name="dashboard_total">Total de citas</string>
     <string name="dashboard_next">Próximas citas</string>
+    <string name="dashboard_no_next">No hay próximas citas.</string>
     <string name="dashboard_previous_day">Día anterior</string>
     <string name="dashboard_next_day">Día siguiente</string>
     <string name="agenda_day">Día</string>
@@ -133,9 +133,10 @@
     <string name="field_professional">ID profesional (opcional)</string>
     <string name="appointment_confirm">Confirmar</string>
     <string name="appointment_start_consultation">Iniciar consulta</string>
-    <string name="appointment_attend">Atender</string>
     <string name="appointment_cancel">Cancelar cita</string>
     <string name="appointment_no_show">No show</string>
+    <string name="appointment_closed_notice">La cita está cerrada: no admite cambios de estado. Para reagendar, creá una cita nueva.</string>
+    <string name="appointment_transition_confirm">¿Aplicar el estado «%1$s» a esta cita?</string>
     <string name="appointment_overlap">Horario ocupado</string>
     <string name="appointment_invalid_time">La hora de fin debe ser posterior a la de inicio.</string>
     <string name="appointment_saved">Cita guardada.</string>

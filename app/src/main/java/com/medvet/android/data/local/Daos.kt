@@ -148,7 +148,7 @@ interface AppointmentDao {
     fun observeRange(startAt: Long, endAt: Long): Flow<List<AppointmentEntity>>
 
     @Query(
-        "SELECT * FROM appointments WHERE startAt >= :fromAt AND status IN ('pending', 'confirmed', 'in_consultation') " +
+        "SELECT * FROM appointments WHERE startAt >= :fromAt AND status IN ('pending', 'confirmed') " +
             "ORDER BY startAt LIMIT :limit",
     )
     fun observeNext(fromAt: Long, limit: Int): Flow<List<AppointmentEntity>>

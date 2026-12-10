@@ -1,6 +1,8 @@
 package com.medvet.android.feature.agenda
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,6 +18,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExposedDropdownMenuAnchorType
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.MaterialTheme
@@ -38,14 +44,19 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.medvet.android.R
 import com.medvet.android.core.datastore.AgendaPreferencesStorage
+import com.medvet.android.core.network.ApiFailure
+import com.medvet.android.core.network.toApiFailure
 import com.medvet.android.data.local.AnimalEntity
 import com.medvet.android.data.local.AppointmentEntity
 import com.medvet.android.data.repository.AnimalRepository
 import com.medvet.android.data.repository.AppointmentDraft
 import com.medvet.android.data.repository.AppointmentRepository
 import com.medvet.android.domain.model.AppointmentStatus
+import com.medvet.android.feature.clients.syncLabel
 import com.medvet.android.ui.appointmentStatusLabel
 import com.medvet.android.ui.appointmentTimeLabel
+import com.medvet.android.ui.messageRes
+import com.medvet.android.ui.messageText
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -74,6 +85,18 @@ enum class AgendaView(val wire: String) {
     }
 }
 
+private val TERMINAL_STATUSES = setOf(
+    AppointmentStatus.ATTENDED,
+    AppointmentStatus.CANCELLED,
+    AppointmentStatus.NO_SHOW,
+)
+
+@StringRes
+private fun failureTitle(failure: ApiFailure): Int = when (failure) {
+    is ApiFailure.Conflict -> R.string.appointment_overlap
+    else -> failure.messageRes()
+}
+
 internal fun agendaRange(date: LocalDate, view: AgendaView): Pair<Long, Long> {
     val start = if (view == AgendaView.WEEK) date.with(DayOfWeek.MONDAY) else date
     val end = start.plusDays(if (view == AgendaView.WEEK) 7L else 1L)
@@ -87,6 +110,7 @@ data class AgendaUiState(
     val statusFilter: String = "",
     val items: List<AppointmentEntity> = emptyList(),
     val counts: Map<String, Int> = emptyMap(),
+    val syncErrors: Map<String, String> = emptyMap(),
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -96,58 +120,78 @@ class AgendaViewModel @Inject constructor(
     private val preferences: AgendaPreferencesStorage,
     private val savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
-    private val hasSavedView = savedStateHandle.contains(KEY_VIEW)
-    private val hasSavedDate = savedStateHandle.contains(KEY_DATE)
+    private val defaultEpochDay = LocalDate.now().toEpochDay()
     private val viewWire = savedStateHandle.getStateFlow(KEY_VIEW, AgendaView.DAY.wire)
-    private val dateEpochDay = savedStateHandle.getStateFlow(KEY_DATE, LocalDate.now().toEpochDay())
+    private val dateEpochDay = savedStateHandle.getStateFlow(KEY_DATE, defaultEpochDay)
     private val statusFilter = savedStateHandle.getStateFlow(KEY_STATUS, "")
+    private var userSelected = false
 
     val uiState: StateFlow<AgendaUiState> = combine(viewWire, dateEpochDay, statusFilter) { view, date, status ->
         Triple(AgendaView.fromWire(view), LocalDate.ofEpochDay(date), status)
     }.flatMapLatest { (view, date, status) ->
         val (start, end) = agendaRange(date, view)
-        repository.observeRange(start, end).map { items ->
-            AgendaUiState(
-                date = date,
-                view = view,
-                statusFilter = status,
-                items = if (status.isBlank()) items else items.filter { it.status == status },
-                counts = AppointmentStatus.ALL.associateWith { state ->
-                    items.count { it.status == state }
-                },
-            )
-        }
+        combine(
+            repository.observeRange(start, end),
+            repository.observeFailedOps(),
+        ) { items, failed -> items to failed }
+            .map { (items, failed) ->
+                AgendaUiState(
+                    date = date,
+                    view = view,
+                    statusFilter = status,
+                    items = if (status.isBlank()) items else items.filter { it.status == status },
+                    counts = AppointmentStatus.ALL.associateWith { state ->
+                        items.count { it.status == state }
+                    },
+                    syncErrors = failed.mapNotNull { op ->
+                        op.lastError?.let { message -> op.entityLocalId to message }
+                    }.toMap(),
+                )
+            }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, AgendaUiState())
 
     init {
         viewModelScope.launch {
             val stored = preferences.read()
-            if (!hasSavedView && stored.view != AgendaView.DAY.wire) {
+            // why: la lectura de DataStore no debe pisar una seleccion ya hecha por el usuario — #42
+            if (userSelected) return@launch
+            if (viewWire.value == AgendaView.DAY.wire && stored.view != AgendaView.DAY.wire) {
                 savedStateHandle[KEY_VIEW] = AgendaView.fromWire(stored.view).wire
             }
-            if (!hasSavedDate && stored.dateEpochDay != 0L) {
+            if (dateEpochDay.value == defaultEpochDay && stored.dateEpochDay != 0L) {
                 savedStateHandle[KEY_DATE] = stored.dateEpochDay
             }
         }
     }
 
     fun setView(view: AgendaView) {
+        userSelected = true
         savedStateHandle[KEY_VIEW] = view.wire
         persistPreferences()
     }
 
     fun setDate(date: LocalDate) {
+        userSelected = true
         savedStateHandle[KEY_DATE] = date.toEpochDay()
         persistPreferences()
     }
 
     fun shift(days: Long) {
-        val step = if (uiState.value.view == AgendaView.WEEK) 7L else 1L
-        setDate(uiState.value.date.plusDays(days * step))
+        val view = AgendaView.fromWire(
+            savedStateHandle.get<String>(KEY_VIEW) ?: AgendaView.DAY.wire,
+        )
+        val date = savedStateHandle.get<Long>(KEY_DATE)?.let(LocalDate::ofEpochDay)
+            ?: LocalDate.now()
+        val step = if (view == AgendaView.WEEK) 7L else 1L
+        setDate(date.plusDays(days * step))
     }
 
     fun setStatusFilter(status: String) {
         savedStateHandle[KEY_STATUS] = status.ifBlank { "" }
+    }
+
+    fun retry(localId: String) {
+        viewModelScope.launch { repository.retry(localId) }
     }
 
     private fun persistPreferences() {
@@ -209,7 +253,12 @@ fun AgendaScreen(
                     Text(stringResource(R.string.agenda_next))
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 FilterChip(
                     selected = state.statusFilter.isBlank(),
                     onClick = { viewModel.setStatusFilter("") },
@@ -231,22 +280,18 @@ fun AgendaScreen(
             if (state.items.isEmpty()) {
                 Text(stringResource(R.string.agenda_empty))
             }
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 items(state.items, key = { it.localId }) { appointment ->
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onOpen(appointment.localId) },
-                    ) {
-                        Column(modifier = Modifier.padding(12.dp)) {
-                            Text(appointmentTimeLabel(appointment.startAt))
-                            Text(appointment.consultationTypeName, style = MaterialTheme.typography.bodyMedium)
-                            Text(
-                                stringResource(appointmentStatusLabel(appointment.status)),
-                                style = MaterialTheme.typography.labelSmall,
-                            )
-                        }
-                    }
+                    AgendaCard(
+                        appointment = appointment,
+                        syncError = state.syncErrors[appointment.localId],
+                        canRetry = canChange,
+                        onOpen = { onOpen(appointment.localId) },
+                        onRetry = { viewModel.retry(appointment.localId) },
+                    )
                 }
             }
         }
@@ -261,7 +306,53 @@ fun AgendaScreen(
     }
 }
 
-data class AppointmentDetailUiState(val appointment: AppointmentEntity? = null)
+@Composable
+private fun AgendaCard(
+    appointment: AppointmentEntity,
+    syncError: String?,
+    canRetry: Boolean,
+    onOpen: () -> Unit,
+    onRetry: () -> Unit,
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onOpen),
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Text(appointmentTimeLabel(appointment.startAt))
+            Text(appointment.consultationTypeName, style = MaterialTheme.typography.bodyMedium)
+            Text(
+                stringResource(appointmentStatusLabel(appointment.status)),
+                style = MaterialTheme.typography.labelSmall,
+            )
+            syncLabel(appointment.syncStatus)?.let { label ->
+                Text(
+                    stringResource(label),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.tertiary,
+                )
+            }
+            if (syncError != null) {
+                Text(
+                    syncError,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+                if (canRetry) {
+                    TextButton(onClick = onRetry) {
+                        Text(stringResource(R.string.retry))
+                    }
+                }
+            }
+        }
+    }
+}
+
+data class AppointmentDetailUiState(
+    val appointment: AppointmentEntity? = null,
+    val syncError: String? = null,
+)
 
 @HiltViewModel
 class AppointmentDetailViewModel @Inject constructor(
@@ -269,17 +360,27 @@ class AppointmentDetailViewModel @Inject constructor(
     private val savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
     private val localId: String = savedStateHandle.get<String>(KEY_LOCAL_ID).orEmpty()
-    private val _error = MutableStateFlow<String?>(null)
-    val error: StateFlow<String?> = _error
+    private val _error = MutableStateFlow<ApiFailure?>(null)
+    val error: StateFlow<ApiFailure?> = _error
 
-    val uiState: StateFlow<AppointmentDetailUiState> = repository.observeOne(localId)
-        .map { AppointmentDetailUiState(it) }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, AppointmentDetailUiState())
+    val uiState: StateFlow<AppointmentDetailUiState> = combine(
+        repository.observeOne(localId),
+        repository.observeFailedOps(),
+    ) { appointment, failed ->
+        AppointmentDetailUiState(
+            appointment = appointment,
+            syncError = failed.firstOrNull { it.entityLocalId == localId }?.lastError,
+        )
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, AppointmentDetailUiState())
 
     fun transition(status: String) {
         viewModelScope.launch {
-            repository.transition(localId, status).onFailure { _error.value = it.message }
+            repository.transition(localId, status).onFailure { _error.value = it.toApiFailure() }
         }
+    }
+
+    fun retry() {
+        viewModelScope.launch { repository.retry(localId) }
     }
 
     fun delete(onDeleted: () -> Unit) {
@@ -310,6 +411,7 @@ fun AppointmentDetailScreen(
     val error by viewModel.error.collectAsStateWithLifecycle()
     var pendingTransition by rememberSaveable { mutableStateOf<String?>(null) }
     val appointment = state.appointment
+    val closed = appointment != null && appointment.status in TERMINAL_STATUSES
 
     Column(
         modifier = Modifier
@@ -330,16 +432,39 @@ fun AppointmentDetailScreen(
             if (appointment.notes.isNotBlank()) {
                 Text(appointment.notes, style = MaterialTheme.typography.bodySmall)
             }
-            if (canEdit) {
+            syncLabel(appointment.syncStatus)?.let { label ->
+                Text(
+                    stringResource(label),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.tertiary,
+                )
+            }
+            state.syncError?.let { detail ->
+                Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                TextButton(onClick = viewModel::retry) {
+                    Text(stringResource(R.string.retry))
+                }
+            }
+            if (closed) {
+                Text(stringResource(R.string.appointment_closed_notice), style = MaterialTheme.typography.bodySmall)
+            }
+            if (canEdit && !closed) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = { onEdit(appointment.localId) }) {
                         Text(stringResource(R.string.appointment_edit))
                     }
-                    Button(onClick = { pendingTransition = AppointmentStatus.CONFIRMED }) {
-                        Text(stringResource(R.string.appointment_confirm))
-                    }
-                    Button(onClick = { pendingTransition = AppointmentStatus.IN_CONSULTATION }) {
-                        Text(stringResource(R.string.appointment_start_consultation))
+                    when (appointment.status) {
+                        AppointmentStatus.PENDING -> Button(
+                            onClick = { pendingTransition = AppointmentStatus.CONFIRMED },
+                        ) {
+                            Text(stringResource(R.string.appointment_confirm))
+                        }
+
+                        AppointmentStatus.CONFIRMED -> Button(
+                            onClick = { pendingTransition = AppointmentStatus.IN_CONSULTATION },
+                        ) {
+                            Text(stringResource(R.string.appointment_start_consultation))
+                        }
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -348,9 +473,6 @@ fun AppointmentDetailScreen(
                     }
                     Button(onClick = { pendingTransition = AppointmentStatus.NO_SHOW }) {
                         Text(stringResource(R.string.appointment_no_show))
-                    }
-                    Button(onClick = {}, enabled = false) {
-                        Text(stringResource(R.string.appointment_attend))
                     }
                 }
             }
@@ -365,8 +487,15 @@ fun AppointmentDetailScreen(
     if (transition != null) {
         AlertDialog(
             onDismissRequest = { pendingTransition = null },
-            title = { Text(stringResource(R.string.appointment_detail)) },
-            text = { Text(stringResource(appointmentStatusLabel(transition))) },
+            title = { Text(stringResource(appointmentStatusLabel(transition))) },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.appointment_transition_confirm,
+                        stringResource(appointmentStatusLabel(transition)),
+                    ),
+                )
+            },
             confirmButton = {
                 Button(
                     onClick = {
@@ -384,11 +513,11 @@ fun AppointmentDetailScreen(
             },
         )
     }
-    error?.let { message ->
+    error?.let { failure ->
         AlertDialog(
             onDismissRequest = viewModel::dismissError,
-            title = { Text(stringResource(R.string.appointment_overlap)) },
-            text = { Text(message) },
+            title = { Text(stringResource(failureTitle(failure))) },
+            text = { Text(failure.messageText()) },
             confirmButton = {
                 TextButton(onClick = viewModel::dismissError) {
                     Text(stringResource(R.string.cancel))
@@ -408,7 +537,7 @@ data class AppointmentFormState(
     val professionalId: String = "",
     val notes: String = "",
     val saving: Boolean = false,
-    val errorDetail: String? = null,
+    val error: ApiFailure? = null,
     val invalidTime: Boolean = false,
 )
 
@@ -460,7 +589,7 @@ class AppointmentFormViewModel @Inject constructor(
     }
 
     fun dismissError() {
-        _uiState.value = _uiState.value.copy(errorDetail = null, invalidTime = false)
+        _uiState.value = _uiState.value.copy(error = null, invalidTime = false)
     }
 
     fun save(onSaved: () -> Unit) {
@@ -492,7 +621,7 @@ class AppointmentFormViewModel @Inject constructor(
                 clearDraft()
                 onSaved()
             }.onFailure { error ->
-                _uiState.value = _uiState.value.copy(saving = false, errorDetail = error.message)
+                _uiState.value = _uiState.value.copy(saving = false, error = error.toApiFailure())
             }
         }
     }
@@ -583,14 +712,11 @@ fun AppointmentFormScreen(
         if (animals.isEmpty()) {
             Text(stringResource(R.string.agenda_empty))
         }
-        animals.forEach { animal ->
-            FilterChip(
-                selected = state.animalLocalId == animal.localId,
-                onClick = { viewModel.update { it.copy(animalLocalId = animal.localId) } },
-                label = { Text(animal.name) },
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
+        AnimalSelector(
+            animals = animals,
+            selectedLocalId = state.animalLocalId,
+            onSelect = { localId -> viewModel.update { it.copy(animalLocalId = localId) } },
+        )
         OutlinedTextField(
             value = state.consultationTypeName,
             onValueChange = { value -> viewModel.update { it.copy(consultationTypeName = value) } },
@@ -646,17 +772,22 @@ fun AppointmentFormScreen(
             Text(stringResource(R.string.cancel))
         }
     }
-    val detail = state.errorDetail
-    if (state.invalidTime || detail != null) {
+    val failure = state.error
+    val titleRes = when {
+        state.invalidTime -> R.string.error_validation
+        failure != null -> failureTitle(failure)
+        else -> null
+    }
+    if (titleRes != null) {
         AlertDialog(
             onDismissRequest = viewModel::dismissError,
-            title = { Text(stringResource(R.string.appointment_overlap)) },
+            title = { Text(stringResource(titleRes)) },
             text = {
                 Text(
                     if (state.invalidTime) {
                         stringResource(R.string.appointment_invalid_time)
                     } else {
-                        detail.orEmpty()
+                        failure?.messageText().orEmpty()
                     },
                 )
             },
@@ -666,5 +797,58 @@ fun AppointmentFormScreen(
                 }
             },
         )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AnimalSelector(
+    animals: List<AnimalEntity>,
+    selectedLocalId: String,
+    onSelect: (String) -> Unit,
+) {
+    var query by rememberSaveable { mutableStateOf("") }
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val selectedName = animals.firstOrNull { it.localId == selectedLocalId }?.name.orEmpty()
+    val matches = animals.filter { query.isBlank() || it.name.contains(query, ignoreCase = true) }
+
+    ExposedDropdownMenuBox(
+        expanded = expanded,
+        onExpandedChange = { open -> expanded = open },
+    ) {
+        OutlinedTextField(
+            value = if (expanded) query else selectedName,
+            onValueChange = { value ->
+                query = value
+                expanded = true
+            },
+            label = { Text(stringResource(R.string.field_animal)) },
+            singleLine = true,
+            modifier = Modifier
+                .fillMaxWidth()
+                .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryEditable),
+        )
+        ExposedDropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+        ) {
+            if (matches.isEmpty()) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.empty_list)) },
+                    onClick = { expanded = false },
+                    enabled = false,
+                )
+            }
+            matches.forEach { animal ->
+                DropdownMenuItem(
+                    text = { Text(animal.name) },
+                    onClick = {
+                        onSelect(animal.localId)
+                        query = ""
+                        expanded = false
+                    },
+                )
+            }
+        }
     }
 }

@@ -1,7 +1,10 @@
 package com.medvet.android.feature.agenda
 
 import androidx.lifecycle.SavedStateHandle
+import com.medvet.android.core.datastore.AgendaPreference
+import com.medvet.android.core.sync.SyncEngine
 import com.medvet.android.data.local.AppointmentEntity
+import com.medvet.android.data.local.PendingSyncOpEntity
 import com.medvet.android.data.local.SyncStatus
 import com.medvet.android.data.repository.AppointmentRepository
 import com.medvet.android.domain.model.AppointmentStatus
@@ -30,9 +33,10 @@ class AgendaViewModelTest {
     private val dispatcher = StandardTestDispatcher()
     private val dao = FakeAppointmentDao()
     private val preferences = FakeAgendaPreferencesStorage()
+    private val pendingOps = FakePendingOpDao()
     private val repository = AppointmentRepository(
         dao,
-        FakePendingOpDao(),
+        pendingOps,
         FakeSyncTrigger(),
         FakeMedVetApi(),
     )
@@ -119,7 +123,7 @@ class AgendaViewModelTest {
 
     @Test
     fun `restaura vista y fecha desde datastore`() = runTest(dispatcher) {
-        preferences.stored = com.medvet.android.core.datastore.AgendaPreference(
+        preferences.stored = AgendaPreference(
             view = AgendaView.WEEK.wire,
             dateEpochDay = monday.toEpochDay(),
         )
@@ -129,6 +133,22 @@ class AgendaViewModelTest {
 
         assertEquals(AgendaView.WEEK, viewModel.uiState.value.view)
         assertEquals(monday, viewModel.uiState.value.date)
+    }
+
+    @Test
+    fun `la lectura de preferencias no pisa la seleccion hecha por el usuario`() = runTest(dispatcher) {
+        preferences.stored = AgendaPreference(
+            view = AgendaView.WEEK.wire,
+            dateEpochDay = monday.toEpochDay(),
+        )
+
+        val viewModel = viewModel()
+        viewModel.setView(AgendaView.DAY)
+        viewModel.setDate(monday.plusDays(1))
+        advanceUntilIdle()
+
+        assertEquals(AgendaView.DAY, viewModel.uiState.value.view)
+        assertEquals(monday.plusDays(1), viewModel.uiState.value.date)
     }
 
     @Test
@@ -143,5 +163,31 @@ class AgendaViewModelTest {
 
         assertEquals(monday.plusWeeks(1), viewModel.uiState.value.date)
         assertTrue(viewModel.uiState.value.items.isEmpty())
+    }
+
+    @Test
+    fun `los errores de sincronizacion por cita llegan al estado`() = runTest(dispatcher) {
+        dao.upsert(row("lunes", monday))
+        pendingOps.insert(
+            PendingSyncOpEntity(
+                id = "op-1",
+                entityType = SyncEngine.ENTITY_APPOINTMENT,
+                entityLocalId = "lunes",
+                operation = SyncEngine.OP_CREATE,
+                idempotencyKey = "clave-1",
+                createdAt = 1L,
+                attempts = 1,
+                lastError = "El animal indicado no existe.",
+            ),
+        )
+
+        val viewModel = viewModel()
+        viewModel.setDate(monday)
+        advanceUntilIdle()
+
+        assertEquals(
+            "El animal indicado no existe.",
+            viewModel.uiState.value.syncErrors["lunes"],
+        )
     }
 }
