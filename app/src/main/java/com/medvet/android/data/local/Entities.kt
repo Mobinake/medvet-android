@@ -98,7 +98,14 @@ data class ClientContactEntity(
 
 @Entity(
     tableName = "animals",
-    indices = [Index("ownerLocalId"), Index("serverId"), Index("name")],
+    indices = [
+        Index("ownerLocalId"),
+        Index("serverId"),
+        Index("name"),
+        Index("specieId"),
+        Index("breedId"),
+        Index("colorId"),
+    ],
     foreignKeys = [
         ForeignKey(
             entity = ClientEntity::class,
@@ -148,7 +155,15 @@ data class AnimalEntity(
 
 @Entity(
     tableName = "appointments",
-    indices = [Index("serverId"), Index("startAt"), Index("status")],
+    indices = [Index("serverId"), Index("startAt"), Index("status"), Index("animalLocalId")],
+    foreignKeys = [
+        ForeignKey(
+            entity = AnimalEntity::class,
+            parentColumns = ["localId"],
+            childColumns = ["animalLocalId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
 )
 data class AppointmentEntity(
     @PrimaryKey val localId: String,

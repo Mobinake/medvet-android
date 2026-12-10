@@ -581,6 +581,7 @@ private class FakeApi : MedVetApi {
         view: String,
         status: String?,
         professionalId: Int?,
+        updatedSince: String?,
         limit: Int,
         offset: Int,
     ): AppointmentPageDto = AppointmentPageDto(emptyList(), 0, limit, offset)
@@ -617,7 +618,7 @@ private class FakeApi : MedVetApi {
         body: AppointmentTransitionDto,
     ): AppointmentDto = throw UnsupportedOperationException("no usado")
 
-    override suspend fun deleteAppointment(id: Int): AppointmentDeleteResultDto =
+    override suspend fun deleteAppointment(id: Int): retrofit2.Response<AppointmentDeleteResultDto> =
         throw UnsupportedOperationException("no usado")
 }
 

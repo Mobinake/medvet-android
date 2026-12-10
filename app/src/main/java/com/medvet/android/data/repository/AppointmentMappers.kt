@@ -20,10 +20,11 @@ internal fun Long.toServerDateTime(): String = Instant.ofEpochMilli(this).toStri
 internal fun AppointmentDto.toEntity(
     localId: String,
     previous: AppointmentEntity? = null,
+    animalLocalId: String? = null,
 ): AppointmentEntity = AppointmentEntity(
     localId = localId,
     serverId = id,
-    animalLocalId = previous?.animalLocalId ?: "server-$animalId",
+    animalLocalId = animalLocalId ?: previous?.animalLocalId ?: "server-$animalId",
     animalServerId = animalId,
     professionalId = professionalId,
     consultationTypeName = consultationTypeName,

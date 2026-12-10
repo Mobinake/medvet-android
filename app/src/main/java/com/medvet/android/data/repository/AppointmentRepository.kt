@@ -28,7 +28,7 @@ data class AppointmentDraft(
     val startAt: Long,
     val endAt: Long,
     val notes: String = "",
-    val status: String = AppointmentStatus.PENDING,
+    val status: String? = null,
 )
 
 @Singleton
@@ -58,11 +58,7 @@ class AppointmentRepository @Inject constructor(
     suspend fun save(draft: AppointmentDraft): Result<String> {
         val existing = draft.localId?.let { dao.get(it) }
         val localId = existing?.localId ?: UUID.randomUUID().toString()
-        val status = when {
-            existing == null -> SyncStatus.PENDING_CREATE
-            existing.syncStatus == SyncStatus.PENDING_CREATE -> SyncStatus.PENDING_CREATE
-            else -> SyncStatus.PENDING_UPDATE
-        }
+        val pendingCreate = existing == null || existing.serverId == null
         val entity = AppointmentEntity(
             localId = localId,
             serverId = existing?.serverId,
@@ -72,54 +68,69 @@ class AppointmentRepository @Inject constructor(
             consultationTypeName = draft.consultationTypeName.trim().ifBlank { "Consulta general" },
             startAt = draft.startAt,
             endAt = draft.endAt,
-            status = draft.status,
+            status = draft.status ?: existing?.status ?: AppointmentStatus.PENDING,
             notes = draft.notes,
             consultationId = existing?.consultationId,
-            syncStatus = status,
+            syncStatus = if (pendingCreate) SyncStatus.PENDING_CREATE else SyncStatus.PENDING_UPDATE,
             updatedAt = System.currentTimeMillis(),
         )
         dao.upsert(entity)
-        enqueueSingleOp(
+        val operation = enqueueSingleOp(
             localId,
-            if (status == SyncStatus.PENDING_CREATE) SyncEngine.OP_CREATE else SyncEngine.OP_UPDATE,
+            if (pendingCreate) SyncEngine.OP_CREATE else SyncEngine.OP_UPDATE,
         )
-        scheduler.requestSync()
-        val operation = pendingOpDao.forEntity(localId).firstOrNull() ?: return Result.success(localId)
-        if (entity.animalServerId == null) return Result.success(localId)
-        return tryPush(entity, operation)
+        return dispatch(entity, operation)
     }
 
     suspend fun transition(localId: String, status: String): Result<Unit> {
         val existing = dao.get(localId) ?: return Result.failure(ApiFailure.NotFound())
-        dao.upsert(existing.copy(status = status, syncStatus = SyncStatus.PENDING_UPDATE))
-        enqueueSingleOp(localId, SyncEngine.OP_TRANSITION)
-        scheduler.requestSync()
-        val serverId = existing.serverId ?: return Result.success(Unit)
-        val operation = pendingOpDao.forEntity(localId).firstOrNull() ?: return Result.success(Unit)
+        val serverId = existing.serverId
+        if (serverId == null) {
+            dao.upsert(
+                existing.copy(
+                    status = status,
+                    syncStatus = SyncStatus.PENDING_CREATE,
+                    updatedAt = System.currentTimeMillis(),
+                ),
+            )
+            ensureQueued(
+                existing.localId,
+                SyncStatus.PENDING_CREATE,
+                SyncEngine.OP_CREATE,
+            )
+            scheduler.requestSync()
+            return Result.success(Unit)
+        }
+        dao.upsert(
+            existing.copy(
+                status = status,
+                syncStatus = SyncStatus.PENDING_UPDATE,
+                updatedAt = System.currentTimeMillis(),
+            ),
+        )
+        val operation = enqueueSingleOp(localId, SyncEngine.OP_TRANSITION)
         return try {
             api.transitionAppointment(serverId, AppointmentTransitionDto(status))
             dao.markSynced(localId, serverId)
             pendingOpDao.deleteForEntity(localId)
             Result.success(Unit)
         } catch (error: IOException) {
+            scheduler.requestSync()
             Result.success(Unit)
         } catch (error: HttpException) {
-            val failure = error.toApiFailure()
-            pendingOpDao.markAttempt(operation.id, failure.message)
-            if (failure is ApiFailure.Conflict) {
-                dao.upsert(existing.copy(syncStatus = SyncStatus.FAILED_CONFLICT))
-            }
-            Result.failure(failure)
+            failTransition(existing, operation, error.toApiFailure())
         } catch (failure: ApiFailure) {
-            pendingOpDao.markAttempt(operation.id, failure.message)
-            if (failure is ApiFailure.Conflict) {
-                dao.upsert(existing.copy(syncStatus = SyncStatus.FAILED_CONFLICT))
-            }
-            Result.failure(failure)
+            failTransition(existing, operation, failure)
         }
     }
 
     suspend fun delete(localId: String) {
+        val existing = dao.get(localId) ?: return
+        if (existing.serverId == null) {
+            pendingOpDao.deleteForEntity(localId)
+            dao.delete(localId)
+            return
+        }
         enqueueSingleOp(localId, SyncEngine.OP_DELETE)
         dao.markStatus(localId, SyncStatus.PENDING_UPDATE)
         scheduler.requestSync()
@@ -127,23 +138,47 @@ class AppointmentRepository @Inject constructor(
 
     suspend fun retry(localId: String) {
         val entity = dao.get(localId) ?: return
-        dao.markStatus(localId, SyncStatus.PENDING_UPDATE)
-        enqueueSingleOp(
+        val pendingCreate = entity.serverId == null
+        dao.markStatus(
             localId,
-            if (entity.serverId == null) SyncEngine.OP_CREATE else SyncEngine.OP_UPDATE,
+            if (pendingCreate) SyncStatus.PENDING_CREATE else SyncStatus.PENDING_UPDATE,
         )
+        val current = pendingOpDao.forEntity(localId).firstOrNull()
+        val operation = when {
+            current?.operation == SyncEngine.OP_DELETE -> SyncEngine.OP_DELETE
+            pendingCreate -> SyncEngine.OP_CREATE
+            else -> SyncEngine.OP_UPDATE
+        }
+        enqueueSingleOp(localId, operation, reuse = current?.takeIf { it.operation == operation })
         scheduler.requestSync()
+    }
+
+    private suspend fun dispatch(
+        entity: AppointmentEntity,
+        operation: PendingSyncOpEntity,
+    ): Result<String> {
+        if (entity.animalServerId == null) {
+            scheduler.requestSync()
+            return Result.success(entity.localId)
+        }
+        return when (val outcome = tryPush(entity, operation)) {
+            PushOutcome.Synced -> Result.success(entity.localId)
+            PushOutcome.Deferred -> {
+                scheduler.requestSync()
+                Result.success(entity.localId)
+            }
+            is PushOutcome.Rejected -> Result.failure(outcome.failure)
+        }
     }
 
     private suspend fun tryPush(
         entity: AppointmentEntity,
         operation: PendingSyncOpEntity,
-    ): Result<String> {
-        if (operation.operation !in setOf(SyncEngine.OP_CREATE, SyncEngine.OP_UPDATE)) {
-            return Result.success(entity.localId)
-        }
-        if (operation.operation == SyncEngine.OP_UPDATE && entity.serverId == null) {
-            return Result.success(entity.localId)
+    ): PushOutcome {
+        if (operation.operation !in PUSHABLE_OPS) return PushOutcome.Deferred
+        val serverId = entity.serverId
+        if (serverId == null && operation.operation == SyncEngine.OP_UPDATE) {
+            return PushOutcome.Deferred
         }
         return try {
             when (operation.operation) {
@@ -152,18 +187,15 @@ class AppointmentRepository @Inject constructor(
                     dao.markSynced(entity.localId, created.id)
                 }
                 else -> {
-                    api.updateAppointment(
-                        requireNotNull(entity.serverId),
-                        operation.idempotencyKey,
-                        entity.toUpdateDto(),
-                    )
+                    if (serverId == null) return PushOutcome.Deferred
+                    api.updateAppointment(serverId, operation.idempotencyKey, entity.toUpdateDto())
                     dao.markStatus(entity.localId, SyncStatus.SYNCED)
                 }
             }
             pendingOpDao.deleteForEntity(entity.localId)
-            Result.success(entity.localId)
+            PushOutcome.Synced
         } catch (error: IOException) {
-            Result.success(entity.localId)
+            PushOutcome.Deferred
         } catch (error: HttpException) {
             failPush(entity, operation, error.toApiFailure())
         } catch (failure: ApiFailure) {
@@ -175,26 +207,81 @@ class AppointmentRepository @Inject constructor(
         entity: AppointmentEntity,
         operation: PendingSyncOpEntity,
         failure: ApiFailure,
-    ): Result<String> {
+    ): PushOutcome {
         pendingOpDao.markAttempt(operation.id, failure.message)
-        if (failure is ApiFailure.Conflict) {
+        if (!failure.isServerRejection()) return PushOutcome.Deferred
+        if (failure is ApiFailure.Conflict || failure is ApiFailure.Validation) {
             dao.markStatus(entity.localId, SyncStatus.FAILED_CONFLICT)
-            return Result.failure(ApiFailure.Conflict(failure.detail))
         }
-        return Result.success(entity.localId)
+        return PushOutcome.Rejected(failure)
     }
 
-    private suspend fun enqueueSingleOp(localId: String, operation: String) {
-        pendingOpDao.deleteForEntity(localId)
-        pendingOpDao.insert(
-            PendingSyncOpEntity(
-                id = UUID.randomUUID().toString(),
-                entityType = SyncEngine.ENTITY_APPOINTMENT,
-                entityLocalId = localId,
-                operation = operation,
-                idempotencyKey = UUID.randomUUID().toString(),
-                createdAt = System.currentTimeMillis(),
-            ),
+    private suspend fun failTransition(
+        existing: AppointmentEntity,
+        operation: PendingSyncOpEntity,
+        failure: ApiFailure,
+    ): Result<Unit> {
+        pendingOpDao.markAttempt(operation.id, failure.message)
+        if (!failure.isServerRejection()) {
+            scheduler.requestSync()
+            return Result.success(Unit)
+        }
+        if (failure is ApiFailure.Conflict || failure is ApiFailure.Validation) {
+            dao.get(existing.localId)?.let { current ->
+                dao.upsert(current.copy(syncStatus = SyncStatus.FAILED_CONFLICT))
+            }
+        }
+        return Result.failure(failure)
+    }
+
+    private suspend fun ensureQueued(localId: String, syncStatus: SyncStatus, operation: String) {
+        dao.markStatus(localId, syncStatus)
+        val current = pendingOpDao.forEntity(localId).firstOrNull()
+        if (current?.operation == operation) return
+        enqueueSingleOp(localId, operation)
+    }
+
+    private suspend fun enqueueSingleOp(
+        localId: String,
+        operation: String,
+        reuse: PendingSyncOpEntity? = null,
+    ): PendingSyncOpEntity {
+        val previous = reuse?.takeIf { it.operation == operation }
+        val op = PendingSyncOpEntity(
+            id = previous?.id ?: UUID.randomUUID().toString(),
+            entityType = SyncEngine.ENTITY_APPOINTMENT,
+            entityLocalId = localId,
+            operation = operation,
+            idempotencyKey = previous?.idempotencyKey ?: UUID.randomUUID().toString(),
+            createdAt = previous?.createdAt ?: System.currentTimeMillis(),
+            attempts = previous?.attempts ?: 0,
+            lastError = previous?.lastError,
         )
+        pendingOpDao.deleteForEntity(localId)
+        pendingOpDao.insert(op)
+        return op
+    }
+
+    private fun ApiFailure.isServerRejection(): Boolean = when (this) {
+        is ApiFailure.BadRequest,
+        is ApiFailure.Forbidden,
+        is ApiFailure.NotFound,
+        is ApiFailure.Unauthorized,
+        is ApiFailure.Validation,
+        is ApiFailure.Conflict,
+        -> true
+        else -> false
+    }
+
+    private sealed interface PushOutcome {
+        data object Synced : PushOutcome
+
+        data object Deferred : PushOutcome
+
+        data class Rejected(val failure: ApiFailure) : PushOutcome
+    }
+
+    private companion object {
+        val PUSHABLE_OPS = setOf(SyncEngine.OP_CREATE, SyncEngine.OP_UPDATE)
     }
 }

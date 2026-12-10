@@ -418,13 +418,13 @@ class AppointmentFormViewModel @Inject constructor(
     animals: AnimalRepository,
     private val savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
-    private val localId: String? = savedStateHandle[KEY_LOCAL_ID]
+    private val routeLocalId: String? = savedStateHandle[KEY_ROUTE_LOCAL_ID]
     private val initialDate: String = savedStateHandle.get<String>("date").orEmpty()
         .ifBlank { savedStateHandle.get<String>(KEY_DATE).orEmpty() }
         .ifBlank { LocalDate.now().toString() }
     private val restored = restoreDraft()
     private val _uiState = MutableStateFlow(
-        restored ?: AppointmentFormState(localId = localId, date = initialDate),
+        restored ?: AppointmentFormState(localId = routeLocalId, date = initialDate),
     )
     val uiState: StateFlow<AppointmentFormState> = _uiState
 
@@ -432,9 +432,9 @@ class AppointmentFormViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     init {
-        if (restored == null && localId != null) {
+        if (restored == null && routeLocalId != null) {
             viewModelScope.launch {
-                repository.observeOne(localId).first()?.let { stored ->
+                repository.observeOne(routeLocalId).first()?.let { stored ->
                     val loaded = AppointmentFormState(
                         localId = stored.localId,
                         animalLocalId = stored.animalLocalId,
@@ -498,7 +498,7 @@ class AppointmentFormViewModel @Inject constructor(
     }
 
     private fun restoreDraft(): AppointmentFormState? {
-        val local = savedStateHandle.get<String>(KEY_LOCAL_ID)
+        val local = savedStateHandle.get<String>(KEY_LOCAL_ID) ?: routeLocalId
         val animal = savedStateHandle.get<String>(KEY_ANIMAL) ?: return null
         return AppointmentFormState(
             localId = local,
@@ -546,6 +546,7 @@ class AppointmentFormViewModel @Inject constructor(
 
     companion object {
         private const val MILLIS_PER_DAY = 24L * 60L * 60L * 1000L
+        private const val KEY_ROUTE_LOCAL_ID = "localId"
         private const val KEY_LOCAL_ID = "draft_appointment_local_id"
         private const val KEY_ANIMAL = "draft_appointment_animal"
         private const val KEY_TYPE = "draft_appointment_type"
@@ -573,7 +574,12 @@ fun AppointmentFormScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(stringResource(R.string.appointment_new), style = MaterialTheme.typography.titleLarge)
+        Text(
+            stringResource(
+                if (state.localId == null) R.string.appointment_new else R.string.appointment_edit,
+            ),
+            style = MaterialTheme.typography.titleLarge,
+        )
         if (animals.isEmpty()) {
             Text(stringResource(R.string.agenda_empty))
         }

@@ -292,6 +292,7 @@ class FakeMedVetApi : MedVetApi {
         view: String,
         status: String?,
         professionalId: Int?,
+        updatedSince: String?,
         limit: Int,
         offset: Int,
     ): AppointmentPageDto {
@@ -331,8 +332,8 @@ class FakeMedVetApi : MedVetApi {
         return transitionedAppointment.copy(id = id, status = body.status)
     }
 
-    override suspend fun deleteAppointment(id: Int): AppointmentDeleteResultDto =
-        AppointmentDeleteResultDto("deleted")
+    override suspend fun deleteAppointment(id: Int): retrofit2.Response<AppointmentDeleteResultDto> =
+        retrofit2.Response.success(AppointmentDeleteResultDto("deleted"))
 
     override suspend fun refresh(body: RefreshRequestDto): TokenResponseDto = TODO("no usado")
 
@@ -683,6 +684,20 @@ class FakeAppointmentDao : AppointmentDao {
 
     override suspend fun markStatus(localId: String, status: SyncStatus) {
         rows[localId] = rows.getValue(localId).copy(syncStatus = status)
+        publish()
+    }
+
+    override suspend fun markSyncedStatus(localId: String, status: String) {
+        rows[localId] = rows.getValue(localId).copy(status = status, syncStatus = SyncStatus.SYNCED)
+        publish()
+    }
+
+    override suspend fun deleteSyncedNotIn(startAt: Long, endAt: Long, keepServerIds: List<Int>) {
+        rows.entries.removeAll { (_, row) ->
+            row.startAt in startAt until endAt &&
+                row.syncStatus == SyncStatus.SYNCED &&
+                row.serverId !in keepServerIds
+        }
         publish()
     }
 }

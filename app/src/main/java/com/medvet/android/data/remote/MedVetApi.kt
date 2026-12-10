@@ -29,6 +29,7 @@ import com.medvet.android.data.remote.dto.UserCreateDto
 import com.medvet.android.data.remote.dto.UserDto
 import com.medvet.android.data.remote.dto.UserPageDto
 import com.medvet.android.data.remote.dto.UserUpdateDto
+import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.DELETE
 import retrofit2.http.GET
@@ -153,6 +154,7 @@ interface MedVetApi {
         @Query("view") view: String = "day",
         @Query("status") status: String? = null,
         @Query("professional_id") professionalId: Int? = null,
+        @Query("updated_since") updatedSince: String? = null,
         @Query("limit") limit: Int = 100,
         @Query("offset") offset: Int = 0,
     ): AppointmentPageDto
@@ -183,5 +185,5 @@ interface MedVetApi {
     ): AppointmentDto
 
     @DELETE("api/v1/appointments/{id}")
-    suspend fun deleteAppointment(@Path("id") id: Int): AppointmentDeleteResultDto
+    suspend fun deleteAppointment(@Path("id") id: Int): Response<AppointmentDeleteResultDto>
 }
