@@ -152,9 +152,32 @@ class MemoryServerUrlStorage : ServerUrlStorage {
 
 class FakeSyncTrigger : SyncTrigger {
     var requests = 0
+    var periodicRequests = 0
+    var periodicCancels = 0
+    var syncNowCalls = 0
 
     override fun requestSync() {
         requests += 1
+    }
+
+    override fun requestPeriodicSync() {
+        periodicRequests += 1
+    }
+
+    override fun cancelPeriodicSync() {
+        periodicCancels += 1
+    }
+
+    override suspend fun syncNow() {
+        syncNowCalls += 1
+    }
+}
+
+class FakeSessionDataWiper : com.medvet.android.core.sync.SessionDataWiper {
+    var wipeCalls = 0
+
+    override suspend fun wipe() {
+        wipeCalls += 1
     }
 }
 
@@ -369,6 +392,35 @@ class FakeMedVetApi : MedVetApi {
         appointmentTransitions += id to body
         appointmentTransitionError?.let { throw it }
         return transitionedAppointment.copy(id = id, status = body.status)
+    }
+
+    var attendCalls = 0
+    val attendBodies = mutableListOf<com.medvet.android.data.remote.dto.ConsultationWriteDto>()
+    var attendError: Throwable? = null
+    var attendConsultationId = 800
+
+    override suspend fun attendAppointment(
+        id: Int,
+        idempotencyKey: String,
+        body: com.medvet.android.data.remote.dto.ConsultationWriteDto,
+    ): com.medvet.android.data.remote.dto.AppointmentAttendDto {
+        attendCalls += 1
+        attendBodies += body
+        attendError?.let { throw it }
+        return com.medvet.android.data.remote.dto.AppointmentAttendDto(
+            appointment = defaultAppointment().copy(
+                id = id,
+                status = "attended",
+                consultationId = attendConsultationId,
+            ),
+            consultation = com.medvet.android.data.remote.dto.ConsultationDto(
+                id = attendConsultationId,
+                animalId = 3,
+                date = body.date,
+                consultationTypeId = body.consultationTypeId,
+                appointmentId = id,
+            ),
+        )
     }
 
     var deleteAppointmentCalls = 0
@@ -771,6 +823,18 @@ class FakePendingOpDao : PendingOpDao {
         }
     }
 
+    override suspend fun markTerminal(id: String, error: String?) {
+        val index = rows.indexOfFirst { it.id == id }
+        if (index >= 0) {
+            rows[index] = rows[index].copy(
+                attempts = rows[index].attempts + 1,
+                lastError = error,
+                terminal = true,
+            )
+            publish()
+        }
+    }
+
     override fun observePendingCount(): Flow<Int> = count
 
     override fun observeFailedOps(entityType: String): Flow<List<PendingSyncOpEntity>> = failed.map { ops ->
@@ -1076,9 +1140,15 @@ class FakeTimelineDao : TimelineDao {
 
 class FakeAttachmentStore : AttachmentStore {
     val files = mutableMapOf<String, ByteArray>()
+    var clearCalls = 0
 
     override fun read(path: String): ByteArray? = files[path]
 
     override fun fileName(path: String): String = path.substringAfterLast('/').ifBlank { "adjunto" }
+
+    override fun clear() {
+        clearCalls += 1
+        files.clear()
+    }
 }
 

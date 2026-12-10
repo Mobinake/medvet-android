@@ -207,6 +207,11 @@ interface PendingOpDao {
     @Query("UPDATE pending_sync_ops SET attempts = attempts + 1, lastError = :error WHERE id = :id")
     suspend fun markAttempt(id: String, error: String?)
 
+    @Query(
+        "UPDATE pending_sync_ops SET attempts = attempts + 1, lastError = :error, terminal = 1 WHERE id = :id",
+    )
+    suspend fun markTerminal(id: String, error: String?)
+
     @Query("SELECT COUNT(*) FROM pending_sync_ops")
     fun observePendingCount(): Flow<Int>
 

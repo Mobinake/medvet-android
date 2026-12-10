@@ -27,11 +27,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.medvet.android.R
 import com.medvet.android.data.local.ConsultationTypeEntity
-import com.medvet.android.data.repository.AppointmentRepository
 import com.medvet.android.data.repository.ClinicalCatalogRepository
 import com.medvet.android.data.repository.ClinicalRepository
 import com.medvet.android.data.repository.ConsultationDraft
-import com.medvet.android.domain.model.AppointmentStatus
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.LocalDate
 import javax.inject.Inject
@@ -69,7 +67,6 @@ data class ConsultationFormState(
 class ConsultationFormViewModel @Inject constructor(
     private val repository: ClinicalRepository,
     catalog: ClinicalCatalogRepository,
-    private val appointments: AppointmentRepository,
     private val savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
     private val appointmentLocalId: String? = savedStateHandle[KEY_APPOINTMENT]
@@ -140,10 +137,9 @@ class ConsultationFormViewModel @Inject constructor(
                 _state.value = state.copy(error = failure.message)
                 return@launch
             }
-            // why: atender la cita es parte del mismo acto medico; la transicion se encola despues del servicio — #12
-            state.appointmentLocalId?.let { id ->
-                appointments.transition(id, AppointmentStatus.ATTENDED)
-            }
+            // why: la consulta se crea con appointment_id y el servidor enlaza la cita y la marca
+            // attended en la misma transaccion; transicionar antes provocaba el 409
+            // APPOINTMENT_REQUIRES_CONSULTATION — #48
             _state.value = _state.value.copy(saved = true)
             clearDraft()
             onSaved()

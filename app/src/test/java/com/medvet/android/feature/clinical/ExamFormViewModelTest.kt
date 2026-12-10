@@ -4,11 +4,14 @@ import androidx.lifecycle.SavedStateHandle
 import com.medvet.android.data.local.ExamCategoryEntity
 import com.medvet.android.data.local.ExamNameEntity
 import com.medvet.android.data.local.SyncStatus
+import com.medvet.android.data.repository.AppointmentRepository
 import com.medvet.android.data.repository.ClinicalCatalogRepository
 import com.medvet.android.data.repository.ClinicalRepository
 import com.medvet.android.data.repository.EXAM_TYPE_REQUEST
+import com.medvet.android.testing.FakeAppointmentDao
 import com.medvet.android.testing.FakeClinicalCatalogDao
 import com.medvet.android.testing.FakeConsultationDao
+import com.medvet.android.testing.FakeMedVetApi
 import com.medvet.android.testing.FakeExamDao
 import com.medvet.android.testing.FakePendingOpDao
 import com.medvet.android.testing.FakeSyncTrigger
@@ -46,6 +49,12 @@ class ExamFormViewModelTest {
         catalogDao = catalog,
         pendingOpDao = pending,
         scheduler = scheduler,
+        appointments = AppointmentRepository(
+            FakeAppointmentDao(),
+            pending,
+            scheduler,
+            FakeMedVetApi(),
+        ),
     )
     private val clinicalCatalog = ClinicalCatalogRepository(catalog, pending, scheduler)
 

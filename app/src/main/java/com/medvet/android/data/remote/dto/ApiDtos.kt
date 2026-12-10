@@ -113,6 +113,13 @@ data class AppointmentPageDto(
     val offset: Int,
 )
 
+/** Respuesta de `POST /appointments/{id}/attend`: la cita y la consulta creadas en una transaccion. */
+@Serializable
+data class AppointmentAttendDto(
+    val appointment: AppointmentDto,
+    val consultation: ConsultationDto,
+)
+
 @Serializable
 data class AppointmentCreateDto(
     @SerialName("animal_id") val animalId: Int,

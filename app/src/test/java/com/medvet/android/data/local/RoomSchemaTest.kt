@@ -149,6 +149,21 @@ class RoomSchemaTest {
         assertEquals(listOf("examLocalId", "examNameLocalId"), primaryKey)
     }
 
+    @Test
+    fun `la migracion 5 a 6 existe con el salto correcto`() {
+        assertEquals(5, MIGRATION_5_6.startVersion)
+        assertEquals(6, MIGRATION_5_6.endVersion)
+    }
+
+    @Test
+    fun `el esquema 6 agrega la marca terminal a pending_sync_ops`() {
+        val previous = columns(schema(5), "pending_sync_ops")
+        val current = columns(schema(6), "pending_sync_ops")
+
+        assertTrue("faltan columnas del esquema 5", current.containsAll(previous))
+        assertTrue("falta la columna terminal", "terminal" in current)
+    }
+
     private fun columns(schema: JsonObject, table: String): Set<String> =
         entity(schema, table)["fields"]?.jsonArray.orEmpty()
             .map { it.jsonObject["columnName"]?.jsonPrimitive?.content.orEmpty() }

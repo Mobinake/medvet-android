@@ -68,6 +68,7 @@ class SyncEngineClinicalTest {
         vaccineDao = vaccines,
         examDao = exams,
         attachmentStore = attachments,
+        window = SyncWindow(),
     )
 
     @Test
@@ -295,6 +296,108 @@ class SyncEngineClinicalTest {
         assertEquals(0, api.pullCalls)
     }
 
+    @Test
+    fun `los permisos en singular del server viejo tambien habilitan el pull clinico`() = runBlocking {
+        val legacy = ClinicalAuth(
+            setOf("client.view_client", "animal.view_animal", "service.view_consultation"),
+        )
+
+        engine(auth = legacy).pull()
+
+        assertEquals(1, api.pullCalls)
+    }
+
+    @Test
+    fun `una consulta aplicada marca la cita como atendida`() = runBlocking {
+        animals.rows["animal-1"] = animal(serverId = 5)
+        appointments.rows["cita-1"] = com.medvet.android.data.local.AppointmentEntity(
+            localId = "cita-1",
+            serverId = 10,
+            animalLocalId = "animal-1",
+            animalServerId = 5,
+            consultationTypeName = "Control",
+            startAt = 1_800_000_000_000L,
+            endAt = 1_800_000_400_000L,
+            status = com.medvet.android.domain.model.AppointmentStatus.CONFIRMED,
+            syncStatus = SyncStatus.SYNCED,
+        )
+        consultations.rows["consulta-1"] = consultation("consulta-1").copy(appointmentLocalId = "cita-1")
+        pending.rows += op(SyncEngine.ENTITY_CONSULTATION, "consulta-1")
+
+        engine().push()
+
+        // why: el servidor enlaza y atiende en la misma transaccion; el reflejo local es inmediato — #48
+        assertEquals(
+            com.medvet.android.domain.model.AppointmentStatus.ATTENDED,
+            appointments.rows["cita-1"]?.status,
+        )
+        assertEquals(SyncStatus.SYNCED, appointments.rows["cita-1"]?.syncStatus)
+    }
+
+    @Test
+    fun `la vacuna viaja con el id de la consulta en la que se aplico`() = runBlocking {
+        animals.rows["animal-1"] = animal(serverId = 5)
+        vaccines.rows["vacuna-1"] = vaccine("vacuna-1").copy(vaccineInConsultationId = 77)
+        pending.rows += op(SyncEngine.ENTITY_VACCINE, "vacuna-1")
+
+        engine().push()
+
+        val payload = api.pushOperations.single().payload
+        assertEquals(77, payload["vaccine_in_consultation_id"]?.jsonPrimitive?.content?.toInt())
+    }
+
+    @Test
+    fun `el examen viaja con el id de la consulta en la que se pidio`() = runBlocking {
+        animals.rows["animal-1"] = animal(serverId = 5)
+        catalog.examNames["nombre-local"] = ExamNameEntity("nombre-local", 500, "Hemograma", "50.00", 1)
+        exams.rows["examen-1"] = exam("examen-1").copy(examInConsultationId = 88)
+        exams.refs["examen-1"] = mutableListOf(ExamNameRefEntity("examen-1", "nombre-local", "50.00"))
+        pending.rows += op(SyncEngine.ENTITY_EXAM, "examen-1")
+
+        engine().push()
+
+        val payload = api.pushOperations.single().payload
+        assertEquals(88, payload["exam_in_consultation_id"]?.jsonPrimitive?.content?.toInt())
+    }
+
+    @Test
+    fun `un adjunto rechazado con 413 queda en conflicto con el detail y no se reintenta`() = runBlocking {
+        animals.rows["animal-1"] = animal(serverId = 5)
+        exams.rows["examen-1"] = exam("examen-1").copy(
+            serverId = 10,
+            syncStatus = SyncStatus.SYNCED,
+            attachmentLocalPath = "/privado/adjunto.pdf",
+            attachmentName = "adjunto.pdf",
+        )
+        attachments.files["/privado/adjunto.pdf"] = byteArrayOf(1, 2, 3)
+        pending.rows += op(SyncEngine.ENTITY_EXAM_ATTACHMENT, "examen-1")
+        api.uploadError = httpError(413, """{"detail":"El adjunto supera los 5 MB"}""")
+
+        engine().push()
+        engine().push()
+
+        val op = pending.rows.single()
+        assertEquals("El adjunto supera los 5 MB", op.lastError)
+        assertTrue(op.terminal)
+        assertEquals(SyncStatus.FAILED_CONFLICT, exams.rows["examen-1"]?.syncStatus)
+        assertEquals(1, api.uploadedExamIds.size)
+    }
+
+    @Test
+    fun `un nombre de examen rechazado con 403 no se reintenta solo`() = runBlocking {
+        catalog.examNames["nombre-local"] = ExamNameEntity("nombre-local", null, "Hemograma", "50.00", 1)
+        pending.rows += op(SyncEngine.ENTITY_EXAM_NAME, "nombre-local")
+        api.createExamNameError = httpError(403, """{"detail":"Permiso insuficiente"}""")
+
+        engine().push()
+        engine().push()
+
+        val op = pending.rows.single()
+        assertEquals("Permiso insuficiente", op.lastError)
+        assertTrue(op.terminal)
+        assertEquals(1, api.createExamNameCalls)
+    }
+
     private fun op(
         type: String,
         localId: String,
@@ -363,9 +466,9 @@ private class ClinicalAuth(
     permissions: Set<String> = setOf(
         "client.view_client",
         "animal.view_animal",
-        "service.view_consultation",
-        "service.view_vaccine",
-        "service.view_exam",
+        "services.view_consultation",
+        "services.view_vaccine",
+        "services.view_exam",
     ),
 ) : AuthGateway {
     private val _state: MutableStateFlow<SessionState> = MutableStateFlow(

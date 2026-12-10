@@ -52,10 +52,15 @@ import com.medvet.android.data.remote.dto.payloadOf
 import com.medvet.android.data.repository.toCreateDto
 import com.medvet.android.data.repository.toEntity
 import com.medvet.android.data.repository.toUpdateDto
+import com.medvet.android.data.repository.toWriteDto
 import com.medvet.android.domain.model.AppointmentStatus
+import com.medvet.android.domain.model.Permissions
+import com.medvet.android.domain.model.UserAccount
 import java.io.IOException
 import java.time.DayOfWeek
+import java.time.Instant
 import java.time.LocalDate
+import java.time.OffsetDateTime
 import java.time.ZoneId
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -80,6 +85,7 @@ class SyncEngine @Inject constructor(
     private val vaccineDao: VaccineDao,
     private val examDao: ExamDao,
     private val attachmentStore: AttachmentStore,
+    private val window: SyncWindow,
 ) {
     suspend fun sync() {
         push()
@@ -91,6 +97,10 @@ class SyncEngine @Inject constructor(
         pendingOpDao.all()
             .sortedWith(compareBy({ pushPriority(it) }, { it.createdAt }))
             .forEach { op ->
+                // why: una operacion rechazada (409/422/403) no se reenvia sola; espera el reintento
+                // explicito del usuario para no pisar su dato ni gastar red — #48
+                if (op.terminal) return@forEach
+                if (isEntityInConflict(op)) return@forEach
                 when (op.entityType) {
                     ENTITY_CLIENT -> pushClient(op)
                     ENTITY_ANIMAL -> pushAnimal(op)
@@ -109,15 +119,17 @@ class SyncEngine @Inject constructor(
         catalogDao.upsertSpecies(api.species().map { SpecieEntity(it.id, it.name) })
         catalogDao.upsertBreeds(api.breeds().map { BreedEntity(it.id, it.name, it.specieId) })
         catalogDao.upsertColors(api.colors().map { ColorEntity(it.id, it.name, it.specieId) })
-        if (currentPermissions().contains(PERMISSION_CLIENT_VIEW)) {
+        if (can(Permissions.CLIENT_VIEW)) {
             pullClients()
         }
         pullAnimals()
-        // why: los servicios clinicos referencian animales; primero tienen que existir localmente — #12
-        pullClinical()
-        if (currentPermissions().contains(PERMISSION_APPOINTMENT_VIEW)) {
+        // why: la consulta enlaza la cita por appointmentLocalId; las citas tienen que existir antes
+        // o el servicio queda sin enlace (appointmentLocalId = null) — #48
+        if (can(Permissions.APPOINTMENT_VIEW)) {
             pullAppointments()
         }
+        // why: los servicios clinicos referencian animales y citas; van despues de ambos — #12/#48
+        pullClinical()
     }
 
     private fun pushPriority(op: PendingSyncOpEntity): Int = when (op.entityType) {
@@ -131,7 +143,7 @@ class SyncEngine @Inject constructor(
     }
 
     private suspend fun pullClinical() {
-        if (currentPermissions().none { it in CLINICAL_VIEW_PERMISSIONS }) return
+        if (Permissions.CLINICAL_VIEW.none { can(it) }) return
         pullClinicalCatalogs()
         val response = api.pullClinical(SyncPullRequestDto(since = stateStore.lastClinicalSync()))
         var complete = true
@@ -276,39 +288,62 @@ class SyncEngine @Inject constructor(
     }
 
     private suspend fun pullAppointments() {
-        val monday = LocalDate.now().with(DayOfWeek.MONDAY)
-        val weekStart = monday.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
-        val weekEnd = monday.plusDays(WEEK_DAYS)
-            .atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        // why: la agenda puede estar mirando otra semana; se sincroniza la semana visible mas un
+        // margen (parametrizable por la UI) y no solo la de `LocalDate.now()` — #48
+        val firstMonday = (window.visibleDate ?: LocalDate.now())
+            .with(DayOfWeek.MONDAY)
+            .minusDays(window.marginDays)
+        val rangeStart = firstMonday.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val lastMonday = (window.visibleDate ?: LocalDate.now())
+            .with(DayOfWeek.MONDAY)
+            .plusDays(WEEK_DAYS + window.marginDays)
+        val rangeEnd = lastMonday.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
         val kept = mutableSetOf<Int>()
-        var offset = 0
-        while (true) {
-            // why: AppointmentOut no expone updated_at, el pull de la semana es completo — #41
-            val page = api.appointments(
-                date = monday.toString(),
-                view = "week",
-                updatedSince = null,
-                limit = PAGE_SIZE,
-                offset = offset,
-            )
-            page.items.forEach { dto ->
-                kept += dto.id
-                val existing = appointmentDao.findByServerId(dto.id)
-                if (existing != null && existing.syncStatus != SyncStatus.SYNCED) return@forEach
-                val animalLocalId = animalDao.findByServerId(dto.animalId)?.localId
-                if (animalLocalId == null && existing == null) return@forEach
-                appointmentDao.upsert(
-                    dto.toEntity(existing?.localId ?: "server-${dto.id}", existing, animalLocalId),
+        var monday = firstMonday
+        while (monday.isBefore(lastMonday)) {
+            var offset = 0
+            while (true) {
+                // why: AppointmentOut no expone updated_at, el pull de cada semana es completo — #41
+                val page = api.appointments(
+                    date = monday.toString(),
+                    view = "week",
+                    updatedSince = null,
+                    limit = PAGE_SIZE,
+                    offset = offset,
                 )
+                page.items.forEach { dto ->
+                    kept += dto.id
+                    val existing = appointmentDao.findByServerId(dto.id)
+                    if (existing != null && existing.syncStatus != SyncStatus.SYNCED) return@forEach
+                    val animalLocalId = animalDao.findByServerId(dto.animalId)?.localId
+                    if (animalLocalId == null && existing == null) return@forEach
+                    appointmentDao.upsert(
+                        dto.toEntity(existing?.localId ?: "server-${dto.id}", existing, animalLocalId),
+                    )
+                }
+                offset += page.items.size
+                if (page.items.isEmpty() || offset >= page.total) break
             }
-            offset += page.items.size
-            if (page.items.isEmpty() || offset >= page.total) break
+            monday = monday.plusDays(WEEK_DAYS)
         }
-        appointmentDao.deleteSyncedNotIn(weekStart, weekEnd, kept.ifEmpty { setOf(NO_SERVER_ID) }.toList())
+        appointmentDao.deleteSyncedNotIn(rangeStart, rangeEnd, kept.ifEmpty { setOf(NO_SERVER_ID) }.toList())
     }
 
-    private fun currentPermissions(): Set<String> =
-        (auth.state.value as? SessionState.LoggedIn)?.user?.permissions ?: emptySet()
+    /** La fila ya esta en conflicto: reenviarla sin cambios solo repite el rechazo. */
+    private suspend fun isEntityInConflict(op: PendingSyncOpEntity): Boolean = when (op.entityType) {
+        ENTITY_CLIENT -> clientDao.get(op.entityLocalId)?.client?.syncStatus == SyncStatus.FAILED_CONFLICT
+        ENTITY_ANIMAL -> animalDao.get(op.entityLocalId)?.syncStatus == SyncStatus.FAILED_CONFLICT
+        ENTITY_APPOINTMENT -> appointmentDao.get(op.entityLocalId)?.syncStatus == SyncStatus.FAILED_CONFLICT
+        ENTITY_CONSULTATION -> consultationDao.get(op.entityLocalId)?.syncStatus == SyncStatus.FAILED_CONFLICT
+        ENTITY_VACCINE -> vaccineDao.get(op.entityLocalId)?.syncStatus == SyncStatus.FAILED_CONFLICT
+        ENTITY_EXAM -> examDao.get(op.entityLocalId)?.syncStatus == SyncStatus.FAILED_CONFLICT
+        else -> false
+    }
+
+    private fun currentUser(): UserAccount? = (auth.state.value as? SessionState.LoggedIn)?.user
+
+    /** Chequeo de permisos con alias `services.*`/`service.*` y bypass de admin — #48. */
+    private fun can(permission: String): Boolean = currentUser()?.hasPermission(permission) == true
 
     private suspend fun pullClients() {
         var offset = 0
@@ -386,8 +421,17 @@ class SyncEngine @Inject constructor(
     private fun later(current: String?, candidate: String): String? {
         if (candidate.isBlank()) return current
         if (current.isNullOrBlank()) return candidate
-        return maxOf(current, candidate)
+        // why: comparar ISO como string dejaba pasar "…00Z" por encima de "…00.500Z"; el cursor del
+        // servidor tiene que ser el instante mayor real — #48
+        val currentInstant = parseInstant(current)
+        val candidateInstant = parseInstant(candidate)
+        if (currentInstant == null || candidateInstant == null) return maxOf(current, candidate)
+        return if (candidateInstant.isAfter(currentInstant)) candidate else current
     }
+
+    private fun parseInstant(value: String): Instant? =
+        runCatching { OffsetDateTime.parse(value).toInstant() }
+            .getOrElse { runCatching { Instant.parse(value) }.getOrNull() }
 
     private suspend fun pushClient(op: PendingSyncOpEntity) {
         val stored = clientDao.get(op.entityLocalId)
@@ -536,10 +580,9 @@ class SyncEngine @Inject constructor(
             clinicalCatalogDao.markExamNameSynced(name.localId, created.id)
             pendingOpDao.delete(op.id)
         } catch (error: HttpException) {
-            pendingOpDao.markAttempt(op.id, conflictMessage(error))
-            if (error.code() >= 500 || error.code() in RETRYABLE_CODES) {
-                throw IOException("Error ${error.code()} al crear el nombre de examen", error)
-            }
+            // why: un rechazo (403/404/422) no se reintenta en cada sync; queda visible con el
+            // detalle del servidor hasta que el usuario corrija el nombre — #48
+            stopOrRetry(op, error, "Error ${error.code()} al crear el nombre de examen")
         }
     }
 
@@ -556,25 +599,7 @@ class SyncEngine @Inject constructor(
         val appointmentServerId = row.appointmentLocalId?.let { appointmentDao.get(it)?.serverId }
         val payload = payloadOf(
             ConsultationWriteDto.serializer(),
-            ConsultationWriteDto(
-                consultationTypeId = row.consultationTypeId,
-                appointmentId = appointmentServerId,
-                date = row.date,
-                title = row.title,
-                temperature = row.temperature,
-                bodyweight = row.bodyweight,
-                bodyCondition = row.bodyCondition,
-                hydration = row.hydration,
-                mucousMembrane = row.mucousMembrane,
-                palpableThyroid = row.palpableThyroid,
-                palpableThyroidNote = row.palpableThyroidNote,
-                auscultation = row.auscultation,
-                auscultationNote = row.auscultationNote,
-                abdominalPalpation = row.abdominalPalpation,
-                abdominalPalpationNote = row.abdominalPalpationNote,
-                additionalFindings = row.additionalFindings,
-                indications = row.indications,
-            ),
+            row.toWriteDto(appointmentServerId),
         )
         pushService(op, row.toService(), animalServerId, payload)
     }
@@ -598,6 +623,8 @@ class SyncEngine @Inject constructor(
                 booster = row.booster,
                 boosterFrequency = row.boosterFrequency,
                 note = row.note,
+                // why: la vacuna aplicada dentro de una consulta viaja enlazada — #48
+                vaccineInConsultationId = row.vaccineInConsultationId,
             ),
         )
         pushService(op, row.toService(), animalServerId, payload)
@@ -630,6 +657,8 @@ class SyncEngine @Inject constructor(
                 examType = row.examType,
                 date = row.date,
                 note = row.note,
+                // why: el examen pedido dentro de una consulta viaja enlazado — #48
+                examInConsultationId = row.examInConsultationId,
             ),
         )
         pushService(op, row.toService(), animalServerId, payload)
@@ -678,10 +707,17 @@ class SyncEngine @Inject constructor(
                 }
                 markServiceSynced(service, serverId)
                 pendingOpDao.delete(op.id)
+                // why: crear la consulta con appointment_id enlaza y marca la cita attended en una
+                // sola transaccion; el reflejo local evita esperar al proximo pull — #48
+                if (service.serviceType == ENTITY_CONSULTATION) {
+                    consultationDao.get(service.localId)?.appointmentLocalId?.let { appointmentId ->
+                        appointmentDao.markSyncedStatus(appointmentId, AppointmentStatus.ATTENDED)
+                    }
+                }
             }
             STATUS_CONFLICT, STATUS_REJECTED -> {
                 val detail = result.detail ?: SYNC_REJECTED_DETAIL
-                pendingOpDao.markAttempt(op.id, detail)
+                pendingOpDao.markTerminal(op.id, detail)
                 markServiceStatus(service, SyncStatus.FAILED_CONFLICT)
             }
             else -> pendingOpDao.markAttempt(op.id, "Respuesta de sincronizacion vacia")
@@ -715,12 +751,12 @@ class SyncEngine @Inject constructor(
         op: PendingSyncOpEntity,
         error: HttpException,
     ) {
-        val failure = error.toApiFailure()
-        val message = (failure as? ApiFailure.Conflict)?.detail ?: "HTTP ${error.code()}"
-        pendingOpDao.markAttempt(op.id, message)
-        if (error.code() >= 500 || error.code() in RETRYABLE_CODES) {
+        val message = detailOf(error)
+        if (isRetryable(error)) {
+            pendingOpDao.markAttempt(op.id, message)
             throw IOException("Error ${error.code()} al sincronizar", error)
         }
+        pendingOpDao.markTerminal(op.id, message)
         if (error.code() in CONFLICT_CODES) {
             markServiceStatus(service, SyncStatus.FAILED_CONFLICT)
         }
@@ -757,10 +793,11 @@ class SyncEngine @Inject constructor(
             examDao.markAttachmentUploaded(exam.localId, uploaded.attachmentName, uploaded.attachmentUrl)
             pendingOpDao.delete(op.id)
         } catch (error: HttpException) {
-            val message = conflictMessage(error)
-            pendingOpDao.markAttempt(op.id, message)
-            if (error.code() >= 500 || error.code() in RETRYABLE_CODES) {
-                throw IOException("Error ${error.code()} al subir el adjunto", error)
+            // why: 413/422 (adjunto demasiado grande o formato invalido) no se arreglan reintentando;
+            // el examen queda en conflicto y el usuario decide — #48
+            stopOrRetry(op, error, "Error ${error.code()} al subir el adjunto")
+            if (error.code() in CONFLICT_CODES) {
+                examDao.markStatus(exam.localId, SyncStatus.FAILED_CONFLICT)
             }
         }
     }
@@ -772,8 +809,41 @@ class SyncEngine @Inject constructor(
         else -> "image/jpeg"
     }
 
-    private fun conflictMessage(error: HttpException): String =
-        (error.toApiFailure() as? ApiFailure.Conflict)?.detail ?: "HTTP ${error.code()}"
+    /**
+     * Corta el reintento automatico cuando el servidor rechazo la operacion; conserva el `detail`
+     * del error (400/403/404/413/422) en la cola para que la UI lo muestre — #48
+     */
+    private suspend fun stopOrRetry(op: PendingSyncOpEntity, error: HttpException, retryMessage: String) {
+        val message = detailOf(error)
+        if (error.code() == HTTP_UNAUTHORIZED) {
+            // why: un 401 transitorio se resuelve con el refresh; no se quema la operacion — #48
+            pendingOpDao.markAttempt(op.id, message)
+            return
+        }
+        if (isRetryable(error)) {
+            pendingOpDao.markAttempt(op.id, message)
+            throw IOException(retryMessage, error)
+        }
+        pendingOpDao.markTerminal(op.id, message)
+    }
+
+    /** Mensaje del servidor; cae a `HTTP nnn` solo cuando el cuerpo no trae `detail`. */
+    private fun detailOf(error: HttpException): String {
+        val failure = error.toApiFailure()
+        val detail = when (failure) {
+            is ApiFailure.Conflict -> failure.detail
+            is ApiFailure.Validation -> failure.detail
+            is ApiFailure.BadRequest -> failure.detail
+            is ApiFailure.Forbidden -> failure.detail
+            is ApiFailure.NotFound -> failure.detail
+            is ApiFailure.Server -> failure.detail
+            else -> null
+        }
+        return detail?.takeIf { it.isNotBlank() } ?: "HTTP ${error.code()}"
+    }
+
+    private fun isRetryable(error: HttpException): Boolean =
+        error.code() >= 500 || error.code() in RETRYABLE_CODES
 
     private suspend fun pushDelete(appointment: AppointmentEntity, serverId: Int?) {
         try {
@@ -802,11 +872,16 @@ class SyncEngine @Inject constructor(
         op: PendingSyncOpEntity,
         error: HttpException,
     ) {
-        val failure = error.toApiFailure()
-        val retryable = error.code() >= 500 || error.code() in RETRYABLE_CODES
-        val message = (failure as? ApiFailure.Conflict)?.detail ?: "HTTP ${error.code()}"
-        pendingOpDao.markAttempt(op.id, message)
-        if (retryable) throw IOException("Error ${error.code()} al sincronizar", error)
+        val message = detailOf(error)
+        if (error.code() == HTTP_UNAUTHORIZED) {
+            pendingOpDao.markAttempt(op.id, message)
+            return
+        }
+        if (isRetryable(error)) {
+            pendingOpDao.markAttempt(op.id, message)
+            throw IOException("Error ${error.code()} al sincronizar", error)
+        }
+        pendingOpDao.markTerminal(op.id, message)
         if (error.code() !in CONFLICT_CODES) return
         when (entityType) {
             ENTITY_CLIENT -> clientDao.markStatus(localId, SyncStatus.FAILED_CONFLICT)
@@ -917,15 +992,13 @@ class SyncEngine @Inject constructor(
         private const val WEEK_DAYS = 7L
         private const val DELETE_CANCELLED = "cancelled"
         private const val NO_SERVER_ID = -1
+        private const val HTTP_UNAUTHORIZED = 401
         private const val HTTP_NOT_FOUND = 404
-        private const val PERMISSION_CLIENT_VIEW = "client.view_client"
-        private const val PERMISSION_APPOINTMENT_VIEW = "appointment.view_appointment"
-        private val CLINICAL_VIEW_PERMISSIONS = setOf(
-            "service.view_consultation",
-            "service.view_vaccine",
-            "service.view_exam",
-        )
-        private val CONFLICT_CODES = setOf(400, 409, 422)
-        private val RETRYABLE_CODES = setOf(401, 408, 425, 429)
+
+        /** El servidor rechazo el dato: no se reintenta solo y la fila queda en conflicto. */
+        private val CONFLICT_CODES = setOf(400, 403, 404, 409, 413, 422)
+
+        /** Errores transitorios: se conserva la operacion y el worker reintenta con backoff. */
+        private val RETRYABLE_CODES = setOf(408, 425, 429)
     }
 }

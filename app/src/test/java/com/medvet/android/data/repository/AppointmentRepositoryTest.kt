@@ -76,7 +76,7 @@ class AppointmentRepositoryTest {
     }
 
     @Test
-    fun `conflicto 409 expone el detail y marca failed conflict`() = runBlocking {
+    fun `conflicto 409 expone el detail y no deja una cita fantasma`() = runBlocking {
         val detail = "El horario se superpone con otra cita de las 09:00 a las 10:00 (pending)."
         api.appointmentCreateError = httpError(
             409,
@@ -89,9 +89,9 @@ class AppointmentRepositoryTest {
         val failure = result.exceptionOrNull() as? ApiFailure.Conflict
         assertNotNull(failure)
         assertEquals(detail, failure?.detail)
-        val localId = dao.rows.keys.single()
-        assertEquals(SyncStatus.FAILED_CONFLICT, dao.rows.getValue(localId).syncStatus)
-        assertEquals(detail, pending.rows.single().lastError)
+        // why: la cita rechazada nunca existio en el servidor; no se persiste como conflicto — #48
+        assertTrue(dao.rows.isEmpty())
+        assertTrue(pending.rows.isEmpty())
     }
 
     @Test
@@ -239,6 +239,40 @@ class AppointmentRepositoryTest {
         assertEquals("Permiso insuficiente", failure?.detail)
         assertEquals(SyncStatus.PENDING_CREATE, dao.rows.values.single().syncStatus)
         assertEquals(1, pending.rows.size)
+    }
+
+    @Test
+    fun `atender usa el endpoint attend y enlaza la consulta en una sola llamada`() = runBlocking {
+        dao.upsert(stored(serverId = 10, status = AppointmentStatus.CONFIRMED))
+        val body = com.medvet.android.data.remote.dto.ConsultationWriteDto(
+            consultationTypeId = 2,
+            date = "2026-12-09",
+        )
+
+        val result = repository.attend("cita-1", body)
+
+        assertTrue(result.isSuccess)
+        assertEquals(1, api.attendCalls)
+        assertEquals(AppointmentStatus.ATTENDED, dao.rows.getValue("cita-1").status)
+        assertEquals(800, dao.rows.getValue("cita-1").consultationId)
+        assertEquals(SyncStatus.SYNCED, dao.rows.getValue("cita-1").syncStatus)
+        assertTrue(pending.rows.isEmpty())
+    }
+
+    @Test
+    fun `atender una cita que todavia no existe en el servidor no llama a la api`() = runBlocking {
+        dao.upsert(stored(serverId = null, syncStatus = SyncStatus.PENDING_CREATE))
+
+        val result = repository.attend(
+            "cita-1",
+            com.medvet.android.data.remote.dto.ConsultationWriteDto(
+                consultationTypeId = 2,
+                date = "2026-12-09",
+            ),
+        )
+
+        assertTrue(result.isFailure)
+        assertEquals(0, api.attendCalls)
     }
 
     private fun stored(

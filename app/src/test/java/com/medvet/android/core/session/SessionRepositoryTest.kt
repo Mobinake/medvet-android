@@ -4,6 +4,8 @@ import com.medvet.android.core.network.ApiEndpoint
 import com.medvet.android.core.network.ApiFailure
 import com.medvet.android.core.network.SessionTokens
 import com.medvet.android.testing.FakeMedVetApi
+import com.medvet.android.testing.FakeSessionDataWiper
+import com.medvet.android.testing.FakeSyncTrigger
 import com.medvet.android.testing.MemoryServerUrlStorage
 import com.medvet.android.testing.MemorySessionStorage
 import com.medvet.android.testing.httpError
@@ -33,6 +35,8 @@ class SessionRepositoryTest {
     private val tokens = SessionTokens()
     private val serverUrls = MemoryServerUrlStorage()
     private val bus = SessionBus()
+    private val wiper = FakeSessionDataWiper()
+    private val sync = FakeSyncTrigger()
 
     @Before
     fun setUp() {
@@ -53,6 +57,8 @@ class SessionRepositoryTest {
         serverUrlStore = serverUrls,
         json = json,
         sessionBus = bus,
+        wiper = wiper,
+        sync = dagger.Lazy { sync },
     )
 
     private fun seedSession() {
@@ -121,6 +127,7 @@ class SessionRepositoryTest {
         assertNull(tokens.accessToken)
         assertNull(tokens.refreshToken)
         assertEquals(1, store.clearCalls)
+        assertEquals(1, wiper.wipeCalls)
     }
 
     @Test
@@ -152,5 +159,50 @@ class SessionRepositoryTest {
         assertNull(tokens.refreshToken)
         assertNull(store.stored)
         assertTrue(repository.state.value is SessionState.LoggedOut)
+        // why: al cerrar sesion se borra Room, los cursores y los adjuntos del equipo — #48
+        assertEquals(1, wiper.wipeCalls)
+    }
+
+    @Test
+    fun `login dispara el sync inmediato y registra el periodico`() = runTest(dispatcher) {
+        val repository = repository()
+
+        val result = repository.login("admin", "clave")
+        advanceUntilIdle()
+
+        assertTrue(result.isSuccess)
+        assertEquals(1, sync.requests)
+        assertEquals(1, sync.periodicRequests)
+        assertEquals(0, wiper.wipeCalls)
+    }
+
+    @Test
+    fun `login con otro usuario borra los datos locales`() = runTest(dispatcher) {
+        seedSession()
+        val wiperSession = repository()
+        wiperSession.bootstrap()
+        advanceUntilIdle()
+        api.me = FakeMedVetApi.defaultMe().copy(id = 99, username = "otro")
+
+        val result = wiperSession.login("otro", "clave")
+        advanceUntilIdle()
+
+        assertTrue(result.isSuccess)
+        assertEquals(1, wiper.wipeCalls)
+        val state = wiperSession.state.value as SessionState.LoggedIn
+        assertEquals("otro", state.user.username)
+    }
+
+    @Test
+    fun `bootstrap con me correcto dispara sync y periodico`() = runTest(dispatcher) {
+        seedSession()
+        val repository = repository()
+
+        repository.bootstrap()
+        advanceUntilIdle()
+
+        assertEquals(1, sync.requests)
+        assertEquals(1, sync.periodicRequests)
+        assertEquals(0, wiper.wipeCalls)
     }
 }

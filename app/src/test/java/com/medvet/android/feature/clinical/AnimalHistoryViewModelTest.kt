@@ -7,8 +7,10 @@ import com.medvet.android.data.local.ExamEntity
 import com.medvet.android.data.local.ExamNameEntity
 import com.medvet.android.data.local.ExamNameRefEntity
 import com.medvet.android.data.local.VaccineEntity
+import com.medvet.android.data.repository.AppointmentRepository
 import com.medvet.android.data.repository.ClinicalRepository
 import com.medvet.android.data.repository.ExamAttachmentRepository
+import com.medvet.android.testing.FakeAppointmentDao
 import com.medvet.android.testing.FakeClinicalCatalogDao
 import com.medvet.android.testing.FakeConsultationDao
 import com.medvet.android.testing.FakeExamDao
@@ -53,6 +55,12 @@ class AnimalHistoryViewModelTest {
         catalogDao = catalog,
         pendingOpDao = FakePendingOpDao(),
         scheduler = FakeSyncTrigger(),
+        appointments = AppointmentRepository(
+            FakeAppointmentDao(),
+            FakePendingOpDao(),
+            FakeSyncTrigger(),
+            api,
+        ),
     )
 
     @Before

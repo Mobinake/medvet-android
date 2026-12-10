@@ -198,4 +198,61 @@ class AnimalRepositoryTest {
         assertEquals("clave-original", pending.rows.single().idempotencyKey)
         assertEquals(SyncStatus.PENDING_CREATE, animals.rows["animal-1"]?.syncStatus)
     }
+
+    @Test
+    fun `borrar un animal creado offline lo elimina localmente y limpia la cola`() = runBlocking {
+        animals.rows["animal-1"] = AnimalEntity(
+            localId = "animal-1",
+            ownerLocalId = "dueño-1",
+            specieId = 1,
+            breedId = 2,
+            name = "Michi",
+            syncStatus = SyncStatus.PENDING_CREATE,
+        )
+        pending.insert(
+            PendingSyncOpEntity(
+                id = "op-create",
+                entityType = SyncEngine.ENTITY_ANIMAL,
+                entityLocalId = "animal-1",
+                operation = SyncEngine.OP_CREATE,
+                idempotencyKey = "clave",
+                createdAt = 1L,
+            ),
+        )
+
+        repository.delete("animal-1")
+
+        // why: sin id del servidor no hay nada que borrar alla y la fila no puede quedar visible — #48
+        assertNull(animals.rows["animal-1"])
+        assertTrue(pending.rows.isEmpty())
+    }
+
+    @Test
+    fun `retry despues de un delete fallido vuelve a encolar el delete`() = runBlocking {
+        animals.rows["animal-1"] = AnimalEntity(
+            localId = "animal-1",
+            serverId = 9,
+            ownerLocalId = "dueño-1",
+            specieId = 1,
+            breedId = 2,
+            name = "Michi",
+            syncStatus = SyncStatus.PENDING_UPDATE,
+        )
+        pending.insert(
+            PendingSyncOpEntity(
+                id = "op-delete",
+                entityType = SyncEngine.ENTITY_ANIMAL,
+                entityLocalId = "animal-1",
+                operation = SyncEngine.OP_DELETE,
+                idempotencyKey = "clave-delete",
+                createdAt = 1L,
+            ),
+        )
+
+        repository.retry("animal-1")
+
+        // why: reintentar no puede resucitar el animal como update — #48
+        assertEquals(SyncEngine.OP_DELETE, pending.rows.single().operation)
+        assertEquals("clave-delete", pending.rows.single().idempotencyKey)
+    }
 }

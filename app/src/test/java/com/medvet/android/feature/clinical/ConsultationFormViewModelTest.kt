@@ -43,6 +43,7 @@ class ConsultationFormViewModelTest {
     private val appointments = FakeAppointmentDao()
     private val api = FakeMedVetApi()
 
+    private val appointmentRepository = AppointmentRepository(appointments, pending, scheduler, api)
     private val clinical = ClinicalRepository(
         consultationDao = consultations,
         vaccineDao = FakeVaccineDao(),
@@ -51,9 +52,9 @@ class ConsultationFormViewModelTest {
         catalogDao = catalog,
         pendingOpDao = pending,
         scheduler = scheduler,
+        appointments = appointmentRepository,
     )
     private val clinicalCatalog = ClinicalCatalogRepository(catalog, pending, scheduler)
-    private val appointmentRepository = AppointmentRepository(appointments, pending, scheduler, api)
 
     @Before
     fun setUp() {
@@ -78,7 +79,6 @@ class ConsultationFormViewModelTest {
     private fun viewModel(handle: SavedStateHandle) = ConsultationFormViewModel(
         repository = clinical,
         catalog = clinicalCatalog,
-        appointments = appointmentRepository,
         savedStateHandle = handle,
     )
 
@@ -184,6 +184,35 @@ class ConsultationFormViewModelTest {
         assertEquals("cita-1", consultations.rows.values.single().appointmentLocalId)
         assertEquals(AppointmentStatus.ATTENDED, appointments.rows["cita-1"]?.status)
         assertEquals(SyncStatus.SYNCED, appointments.rows["cita-1"]?.syncStatus)
+    }
+
+    @Test
+    fun `sin red la cita no se transiciona y la consulta queda encolada`() = runTest(dispatcher) {
+        appointments.rows["cita-1"] = AppointmentEntity(
+            localId = "cita-1",
+            serverId = 10,
+            animalLocalId = "animal-1",
+            animalServerId = 5,
+            consultationTypeName = "Control",
+            startAt = 1_800_000_000_000L,
+            endAt = 1_800_000_400_000L,
+            status = AppointmentStatus.CONFIRMED,
+            syncStatus = SyncStatus.SYNCED,
+        )
+        api.attendError = java.io.IOException("sin red")
+        val viewModel = viewModel("cita-1")
+        viewModel.update { it.copy(consultationTypeId = 2) }
+
+        viewModel.save { }
+        advanceUntilIdle()
+
+        // why: transicionar antes de que exista la consulta devolvia 409
+        // APPOINTMENT_REQUIRES_CONSULTATION; ahora el push enlaza — #48
+        assertEquals(AppointmentStatus.CONFIRMED, appointments.rows["cita-1"]?.status)
+        assertEquals("cita-1", consultations.rows.values.single().appointmentLocalId)
+        assertEquals(1, pending.rows.size)
+        assertEquals("consultation", pending.rows.single().entityType)
+        assertTrue(appointments.rows.containsKey("cita-1"))
     }
 
     @Test

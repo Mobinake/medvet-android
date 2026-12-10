@@ -5,9 +5,11 @@ import com.medvet.android.data.local.AnimalEntity
 import com.medvet.android.data.local.SyncStatus
 import com.medvet.android.data.local.VaccineTypeEntity
 import com.medvet.android.data.repository.AnimalRepository
+import com.medvet.android.data.repository.AppointmentRepository
 import com.medvet.android.data.repository.ClinicalCatalogRepository
 import com.medvet.android.data.repository.ClinicalRepository
 import com.medvet.android.testing.FakeAnimalDao
+import com.medvet.android.testing.FakeAppointmentDao
 import com.medvet.android.testing.FakeClinicalCatalogDao
 import com.medvet.android.testing.FakeConsultationDao
 import com.medvet.android.testing.FakeExamDao
@@ -50,6 +52,7 @@ class VaccineFormViewModelTest {
         catalogDao = catalog,
         pendingOpDao = pending,
         scheduler = scheduler,
+        appointments = AppointmentRepository(FakeAppointmentDao(), pending, scheduler, api),
     )
     private val clinicalCatalog = ClinicalCatalogRepository(catalog, pending, scheduler)
     private val animalRepository = AnimalRepository(animals, pending, scheduler, api)
