@@ -26,6 +26,7 @@ class Settings(BaseSettings):
 
     timezone: str = "America/Asuncion"
     currency_symbol: str = "₲"
+    phone_country_code: str = "595"
     cors_origins: str = "*"
 
     medvet_admin_user: str | None = None
@@ -39,6 +40,14 @@ class Settings(BaseSettings):
         clean = value.strip()
         if not clean:
             raise ValueError("currency_symbol no puede ser vacío.")
+        return clean
+
+    @field_validator("phone_country_code")
+    @classmethod
+    def _phone_country_code(cls, value: str) -> str:
+        clean = (value or "").strip().lstrip("+")
+        if not clean or not clean.isdigit():
+            raise ValueError("phone_country_code debe contener solo dígitos.")
         return clean
 
     @model_validator(mode="after")
