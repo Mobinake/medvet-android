@@ -163,6 +163,8 @@ data class VaccineWriteDto(
     val booster: String? = null,
     @SerialName("booster_frequency") val boosterFrequency: String = "custom",
     val note: String = "",
+    // why: el contrato del servidor acepta la vacuna aplicada durante una consulta — #49
+    @SerialName("vaccine_in_consultation_id") val vaccineInConsultationId: Int? = null,
 )
 
 @Serializable
@@ -171,6 +173,8 @@ data class ExamWriteDto(
     @SerialName("exam_type") val examType: String,
     val date: String,
     val note: String = "",
+    // why: el contrato del servidor acepta el examen pedido durante una consulta — #49
+    @SerialName("exam_in_consultation_id") val examInConsultationId: Int? = null,
 )
 
 @Serializable
