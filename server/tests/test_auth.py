@@ -32,10 +32,12 @@ def test_login_refresh_and_protected_endpoints(
     assert me.status_code == 200
     assert me.json()["username"] == "dr.lopez"
 
-    # Endpoints de dominio autenticados: el veterinario no administra clientes
-    assert client.get("/api/v1/clients", headers=headers).status_code == 403
+    # Endpoints de dominio autenticados: el veterinario ve clientes (matriz §2)
+    assert client.get("/api/v1/clients", headers=headers).status_code == 200
     assert client.get("/api/v1/animals", headers=headers).json()["items"] == []
     assert client.get("/api/v1/appointments", headers=headers).json()["items"] == []
+    # Pero no administra usuarios.
+    assert client.get("/api/v1/users", headers=headers).status_code == 403
 
     # Refresh token válido
     refreshed = client.post(

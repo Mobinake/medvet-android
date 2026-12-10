@@ -59,9 +59,18 @@ def _detalle_choque(conflict: Appointment) -> str:
     )
 
 
-def _get_appointment(db: Session, appointment_id: int) -> Appointment:
+def _visible_para(user: User, appointment: Appointment) -> bool:
+    """El veterinario solo opera sus citas; igual que `list_appointments` y `pulse`."""
+    return (
+        user.role != UserRole.VETERINARIO.value
+        or appointment.professional_id == user.id
+    )
+
+
+def _get_appointment(db: Session, appointment_id: int, user: User) -> Appointment:
     appointment = db.get(Appointment, appointment_id)
-    if appointment is None:
+    # why: 404 y no 403 para no filtrar la existencia de citas de otro profesional.
+    if appointment is None or not _visible_para(user, appointment):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Cita inexistente.")
     return appointment
 
@@ -281,9 +290,9 @@ def create_appointment(
 def get_appointment(
     appointment_id: int,
     db: Annotated[Session, Depends(get_db)],
-    _: Annotated[User, Depends(require_permission(READ))],
+    user: Annotated[User, Depends(require_permission(READ))],
 ) -> Appointment:
-    return _get_appointment(db, appointment_id)
+    return _get_appointment(db, appointment_id, user)
 
 
 @router.patch("/{appointment_id}", response_model=AppointmentOut)
@@ -308,7 +317,7 @@ def update_appointment(
         if cached is not None:
             return JSONResponse(status_code=cached.status_code, content=cached.body)
 
-    appointment = _get_appointment(db, appointment_id)
+    appointment = _get_appointment(db, appointment_id, user)
     if appointment.status == AppointmentStatus.ATTENDED.value:
         raise DomainError(
             "No se puede modificar una cita atendida.",
@@ -371,10 +380,25 @@ def update_appointment(
 def transition_appointment(
     appointment_id: int,
     payload: TransitionIn,
+    request: Request,
     db: Annotated[Session, Depends(get_db)],
-    _: Annotated[User, Depends(require_permission(CHANGE))],
-) -> Appointment:
-    appointment = _get_appointment(db, appointment_id)
+    user: Annotated[User, Depends(require_permission(CHANGE))],
+) -> Response | Appointment:
+    key = request.headers.get("Idempotency-Key")
+    request_hash = idempotency.fingerprint(payload.model_dump(mode="json"))
+    if key:
+        cached = idempotency.replay(
+            db,
+            key=key,
+            user_id=user.id,
+            method=request.method,
+            path=request.url.path,
+            request_hash=request_hash,
+        )
+        if cached is not None:
+            return JSONResponse(status_code=cached.status_code, content=cached.body)
+
+    appointment = _get_appointment(db, appointment_id, user)
     nuevo = payload.status
     previo = appointment.status
 
@@ -407,14 +431,27 @@ def transition_appointment(
     appointment.status = nuevo
     db.commit()
     db.refresh(appointment)
-    return appointment
+
+    body = AppointmentOut.model_validate(appointment).model_dump(mode="json")
+    if key:
+        idempotency.remember(
+            db,
+            key=key,
+            user_id=user.id,
+            method=request.method,
+            path=request.url.path,
+            request_hash=request_hash,
+            status_code=status.HTTP_200_OK,
+            body=body,
+        )
+    return JSONResponse(status_code=status.HTTP_200_OK, content=body)
 
 
 @router.delete("/{appointment_id}", response_model=DeleteResultOut)
 def delete_appointment(
     appointment_id: int,
     db: Annotated[Session, Depends(get_db)],
-    _: Annotated[User, Depends(require_permission(DELETE))],
+    user: Annotated[User, Depends(require_permission(DELETE))],
 ) -> DeleteResultOut:
     """Borra la cita; si tiene consulta enlazada la conserva y la marca `cancelled`.
 
@@ -422,7 +459,7 @@ def delete_appointment(
     no puede parsear un 204 sin cuerpo, así que la respuesta es siempre 200 con
     `result` (`deleted` o `cancelled`) — #40
     """
-    appointment = _get_appointment(db, appointment_id)
+    appointment = _get_appointment(db, appointment_id, user)
     if appointment.consultation_id is not None:
         appointment.status = AppointmentStatus.CANCELLED.value
         db.commit()
@@ -441,14 +478,29 @@ def delete_appointment(
 def attend_appointment(
     appointment_id: int,
     payload: ConsultationIn,
+    request: Request,
     db: Annotated[Session, Depends(get_db)],
-    _: Annotated[User, Depends(require_permission(ADD_CONSULTATION))],
-) -> AttendOut:
+    user: Annotated[User, Depends(require_permission(ADD_CONSULTATION))],
+) -> Response | AttendOut:
+    key = request.headers.get("Idempotency-Key")
+    request_hash = idempotency.fingerprint(payload.model_dump(mode="json"))
+    if key:
+        cached = idempotency.replay(
+            db,
+            key=key,
+            user_id=user.id,
+            method=request.method,
+            path=request.url.path,
+            request_hash=request_hash,
+        )
+        if cached is not None:
+            return JSONResponse(status_code=cached.status_code, content=cached.body)
+
     stmt = select(Appointment).where(Appointment.id == appointment_id)
     if db.get_bind().dialect.name == "postgresql":
         stmt = stmt.with_for_update()
     appointment = db.scalar(stmt)
-    if appointment is None:
+    if appointment is None or not _visible_para(user, appointment):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Cita inexistente.")
     if appointment.status == AppointmentStatus.ATTENDED.value:
         raise HTTPException(status.HTTP_409_CONFLICT, "La cita ya fue atendida.")
@@ -488,7 +540,19 @@ def attend_appointment(
 
     db.refresh(appointment)
     db.refresh(consultation)
-    return AttendOut(
+    body = AttendOut(
         appointment=AppointmentOut.model_validate(appointment),
         consultation=ConsultationOut.model_validate(consultation),
-    )
+    ).model_dump(mode="json")
+    if key:
+        idempotency.remember(
+            db,
+            key=key,
+            user_id=user.id,
+            method=request.method,
+            path=request.url.path,
+            request_hash=request_hash,
+            status_code=status.HTTP_200_OK,
+            body=body,
+        )
+    return JSONResponse(status_code=status.HTTP_200_OK, content=body)

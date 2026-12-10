@@ -4,7 +4,7 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -347,3 +347,182 @@ def test_pulso_y_dashboard(
     assert resumen.status_code == 200
     assert resumen.json()["total"] >= 1
     assert resumen.json()["blocking"] >= 1
+
+
+def _tipo_consulta(db_session: Session) -> int:
+    tipo = db_session.scalar(select(ConsultationType))
+    if tipo is None:
+        tipo = ConsultationType(name="Consulta general", price=Decimal("100.00"))
+        db_session.add(tipo)
+        db_session.commit()
+        db_session.refresh(tipo)
+    return tipo.id
+
+
+def test_patch_rechaza_null_en_columnas_not_null(
+    client: TestClient,
+    catalog_refs: dict[str, int],
+    sample_client: dict[str, int],
+    admin_user: User,
+    admin_password: str,
+    auth_headers: Callable[[str, str], dict[str, str]],
+) -> None:
+    headers = auth_headers(admin_user.username, admin_password)
+    animal_id = _animal(client, headers, catalog_refs, sample_client["id"])
+    start, end = _slot(300)
+    cita_id = client.post(API, json=_payload(animal_id, start, end), headers=headers).json()["id"]
+
+    for campo in ("notes", "consultation_type_name", "start_at", "end_at", "animal_id"):
+        respuesta = client.patch(f"{API}/{cita_id}", json={campo: None}, headers=headers)
+        assert respuesta.status_code == 422, (campo, respuesta.text)
+        assert campo in respuesta.text
+
+    # `professional_id` sí es nullable: desasignar el profesional es válido.
+    sin_profesional = client.patch(
+        f"{API}/{cita_id}", json={"professional_id": None}, headers=headers
+    )
+    assert sin_profesional.status_code == 200, sin_profesional.text
+    assert sin_profesional.json()["professional_id"] is None
+    assert sin_profesional.json()["notes"] == ""
+
+
+def test_attend_replay_con_idempotency_key(
+    client: TestClient,
+    db_session: Session,
+    catalog_refs: dict[str, int],
+    sample_client: dict[str, int],
+    admin_user: User,
+    admin_password: str,
+    auth_headers: Callable[[str, str], dict[str, str]],
+) -> None:
+    headers = auth_headers(admin_user.username, admin_password)
+    animal_id = _animal(client, headers, catalog_refs, sample_client["id"])
+    start, end = _slot(324)
+    cita_id = client.post(API, json=_payload(animal_id, start, end), headers=headers).json()["id"]
+    payload = {"consultation_type_id": _tipo_consulta(db_session)}
+
+    primera = client.post(
+        f"{API}/{cita_id}/attend",
+        json=payload,
+        headers={**headers, "Idempotency-Key": "atender-cita-1"},
+    )
+    assert primera.status_code == 200, primera.text
+
+    # Reintento del cliente Android: misma respuesta, no un 409.
+    replay = client.post(
+        f"{API}/{cita_id}/attend",
+        json=payload,
+        headers={**headers, "Idempotency-Key": "atender-cita-1"},
+    )
+    assert replay.status_code == 200, replay.text
+    assert replay.json() == primera.json()
+
+    consultas = db_session.scalar(
+        select(func.count())
+        .select_from(Consultation)
+        .where(Consultation.appointment_id == cita_id)
+    )
+    assert consultas == 1
+
+    # La misma clave con otro cuerpo no puede devolver la respuesta vieja.
+    distinta = client.post(
+        f"{API}/{cita_id}/attend",
+        json={**payload, "title": "Otro título"},
+        headers={**headers, "Idempotency-Key": "atender-cita-1"},
+    )
+    assert distinta.status_code == 409
+
+
+def test_transition_replay_con_idempotency_key(
+    client: TestClient,
+    catalog_refs: dict[str, int],
+    sample_client: dict[str, int],
+    admin_user: User,
+    admin_password: str,
+    auth_headers: Callable[[str, str], dict[str, str]],
+) -> None:
+    headers = auth_headers(admin_user.username, admin_password)
+    animal_id = _animal(client, headers, catalog_refs, sample_client["id"])
+    start, end = _slot(348)
+    cita_id = client.post(API, json=_payload(animal_id, start, end), headers=headers).json()["id"]
+    clave = {**headers, "Idempotency-Key": "transicion-cita-1"}
+
+    primera = client.post(
+        f"{API}/{cita_id}/transition", json={"status": "confirmed"}, headers=clave
+    )
+    assert primera.status_code == 200, primera.text
+    assert primera.json()["status"] == "confirmed"
+
+    # El estado real cambia por fuera; el replay devuelve la respuesta guardada.
+    cancelada = client.post(
+        f"{API}/{cita_id}/transition", json={"status": "cancelled"}, headers=headers
+    )
+    assert cancelada.status_code == 200, cancelada.text
+
+    replay = client.post(
+        f"{API}/{cita_id}/transition", json={"status": "confirmed"}, headers=clave
+    )
+    assert replay.status_code == 200, replay.text
+    assert replay.json() == primera.json()
+
+
+def test_veterinario_solo_accede_a_sus_citas(
+    client: TestClient,
+    db_session: Session,
+    catalog_refs: dict[str, int],
+    sample_client: dict[str, int],
+    admin_user: User,
+    admin_password: str,
+    vet_user: User,
+    vet_password: str,
+    auth_headers: Callable[[str, str], dict[str, str]],
+) -> None:
+    admin_headers = auth_headers(admin_user.username, admin_password)
+    vet_headers = auth_headers(vet_user.username, vet_password)
+    animal_id = _animal(client, admin_headers, catalog_refs, sample_client["id"])
+    tipo_id = _tipo_consulta(db_session)
+
+    propia_start, propia_end = _slot(372)
+    propia_id = client.post(
+        API,
+        json=_payload(animal_id, propia_start, propia_end, professional_id=vet_user.id),
+        headers=admin_headers,
+    ).json()["id"]
+    ajena_start, ajena_end = _slot(396)
+    ajena_id = client.post(
+        API,
+        json=_payload(animal_id, ajena_start, ajena_end, professional_id=admin_user.id),
+        headers=admin_headers,
+    ).json()["id"]
+    atendible_start, atendible_end = _slot(420)
+    atendible_id = client.post(
+        API,
+        json=_payload(animal_id, atendible_start, atendible_end, professional_id=vet_user.id),
+        headers=admin_headers,
+    ).json()["id"]
+
+    assert client.get(f"{API}/{propia_id}", headers=vet_headers).status_code == 200
+    assert client.patch(
+        f"{API}/{propia_id}", json={"notes": "visto"}, headers=vet_headers
+    ).status_code == 200
+    assert client.get(f"{API}/{ajena_id}", headers=vet_headers).status_code == 404
+    assert client.patch(
+        f"{API}/{ajena_id}", json={"notes": "intruso"}, headers=vet_headers
+    ).status_code == 404
+    assert client.post(
+        f"{API}/{ajena_id}/transition", json={"status": "cancelled"}, headers=vet_headers
+    ).status_code == 404
+    assert client.post(
+        f"{API}/{ajena_id}/attend",
+        json={"consultation_type_id": tipo_id},
+        headers=vet_headers,
+    ).status_code == 404
+    assert client.delete(f"{API}/{ajena_id}", headers=vet_headers).status_code == 404
+
+    atendida = client.post(
+        f"{API}/{atendible_id}/attend",
+        json={"consultation_type_id": tipo_id},
+        headers=vet_headers,
+    )
+    assert atendida.status_code == 200, atendida.text
+    assert atendida.json()["appointment"]["status"] == "attended"
