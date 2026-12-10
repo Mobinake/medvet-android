@@ -26,6 +26,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -71,13 +72,15 @@ class ConsultationFormViewModelTest {
         } else {
             mapOf<String, Any>("animalLocalId" to "animal-1", "appointmentLocalId" to appointmentLocalId)
         }
-        return ConsultationFormViewModel(
-            repository = clinical,
-            catalog = clinicalCatalog,
-            appointments = appointmentRepository,
-            savedStateHandle = SavedStateHandle(args),
-        )
+        return viewModel(SavedStateHandle(args))
     }
+
+    private fun viewModel(handle: SavedStateHandle) = ConsultationFormViewModel(
+        repository = clinical,
+        catalog = clinicalCatalog,
+        appointments = appointmentRepository,
+        savedStateHandle = handle,
+    )
 
     @Test
     fun `guardar arma la consulta con todos los campos clinicos`() = runTest(dispatcher) {
@@ -181,5 +184,61 @@ class ConsultationFormViewModelTest {
         assertEquals("cita-1", consultations.rows.values.single().appointmentLocalId)
         assertEquals(AppointmentStatus.ATTENDED, appointments.rows["cita-1"]?.status)
         assertEquals(SyncStatus.SYNCED, appointments.rows["cita-1"]?.syncStatus)
+    }
+
+    @Test
+    fun `el borrador de la consulta se restaura al recrear el formulario`() {
+        val handle = SavedStateHandle(
+            mapOf(
+                "animalLocalId" to "animal-1",
+                "draft_consultation_type" to 2,
+                "draft_consultation_date" to "2026-12-01",
+                "draft_consultation_title" to "Control",
+                "draft_consultation_temperature" to "38,5",
+                "draft_consultation_weight" to "12,3",
+                "draft_consultation_body_condition" to "2",
+                "draft_consultation_hydration" to "Normal",
+                "draft_consultation_mucous" to "Rosadas",
+                "draft_consultation_thyroid" to "Sin alteraciones",
+                "draft_consultation_thyroid_note" to "Sin nódulos",
+                "draft_consultation_auscultation" to "Normal",
+                "draft_consultation_auscultation_note" to "Sin soplos",
+                "draft_consultation_abdominal" to "Indolora",
+                "draft_consultation_abdominal_note" to "Sin masas",
+                "draft_consultation_findings" to "Dermatitis",
+                "draft_consultation_indications" to "Control en 30 días",
+            ),
+        )
+
+        val viewModel = viewModel(handle)
+
+        val state = viewModel.uiState.value
+        assertEquals(2, state.consultationTypeId)
+        assertEquals("2026-12-01", state.date)
+        assertEquals("Control", state.title)
+        assertEquals("38,5", state.temperature)
+        assertEquals("12,3", state.bodyweight)
+        assertEquals("2", state.bodyCondition)
+        assertEquals("Normal", state.hydration)
+        assertEquals("Rosadas", state.mucousMembrane)
+        assertEquals("Sin nódulos", state.palpableThyroidNote)
+        assertEquals("Sin soplos", state.auscultationNote)
+        assertEquals("Sin masas", state.abdominalPalpationNote)
+        assertEquals("Dermatitis", state.additionalFindings)
+        assertEquals("Control en 30 días", state.indications)
+    }
+
+    @Test
+    fun `guardar la consulta limpia el borrador persistido`() = runTest(dispatcher) {
+        val handle = SavedStateHandle(mapOf<String, Any>("animalLocalId" to "animal-1"))
+        val viewModel = viewModel(handle)
+        viewModel.update { it.copy(consultationTypeId = 2, title = "Control") }
+        assertTrue(handle.contains("draft_consultation_date"))
+
+        viewModel.save { }
+        advanceUntilIdle()
+
+        assertFalse(handle.contains("draft_consultation_date"))
+        assertFalse(handle.contains("draft_consultation_title"))
     }
 }

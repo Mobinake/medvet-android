@@ -70,13 +70,14 @@ class ConsultationFormViewModel @Inject constructor(
     private val repository: ClinicalRepository,
     catalog: ClinicalCatalogRepository,
     private val appointments: AppointmentRepository,
-    savedStateHandle: SavedStateHandle,
+    private val savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
+    private val appointmentLocalId: String? = savedStateHandle[KEY_APPOINTMENT]
     private val _state = MutableStateFlow(
-        ConsultationFormState(
-            animalLocalId = savedStateHandle["animalLocalId"] ?: "",
-            appointmentLocalId = savedStateHandle["appointmentLocalId"],
-            fromAppointment = savedStateHandle.get<String>("appointmentLocalId") != null,
+        restoreDraft() ?: ConsultationFormState(
+            animalLocalId = savedStateHandle[KEY_ANIMAL] ?: "",
+            appointmentLocalId = appointmentLocalId,
+            fromAppointment = appointmentLocalId != null,
         ),
     )
     val uiState: StateFlow<ConsultationFormState> = _state
@@ -85,7 +86,9 @@ class ConsultationFormViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     fun update(transform: (ConsultationFormState) -> ConsultationFormState) {
-        _state.value = transform(_state.value).copy(error = null)
+        val next = transform(_state.value).copy(error = null)
+        _state.value = next
+        persist(next)
     }
 
     fun save(onSaved: () -> Unit) {
@@ -142,8 +145,62 @@ class ConsultationFormViewModel @Inject constructor(
                 appointments.transition(id, AppointmentStatus.ATTENDED)
             }
             _state.value = _state.value.copy(saved = true)
+            clearDraft()
             onSaved()
         }
+    }
+
+    /** why: el borrador debe sobrevivir la muerte del proceso — #49 */
+    private fun restoreDraft(): ConsultationFormState? {
+        if (!savedStateHandle.contains(KEY_DATE)) return null
+        return ConsultationFormState(
+            animalLocalId = savedStateHandle[KEY_ANIMAL] ?: "",
+            appointmentLocalId = appointmentLocalId,
+            fromAppointment = appointmentLocalId != null,
+            consultationTypeId = savedStateHandle.get<Int>(KEY_TYPE),
+            date = savedStateHandle.get<String>(KEY_DATE).orEmpty().ifBlank { LocalDate.now().toString() },
+            title = savedStateHandle.get<String>(KEY_TITLE).orEmpty(),
+            temperature = savedStateHandle.get<String>(KEY_TEMPERATURE).orEmpty(),
+            bodyweight = savedStateHandle.get<String>(KEY_WEIGHT).orEmpty(),
+            bodyCondition = savedStateHandle.get<String>(KEY_BODY_CONDITION) ?: "0",
+            hydration = savedStateHandle.get<String>(KEY_HYDRATION).orEmpty(),
+            mucousMembrane = savedStateHandle.get<String>(KEY_MUCOUS).orEmpty(),
+            palpableThyroid = savedStateHandle.get<String>(KEY_THYROID).orEmpty(),
+            palpableThyroidNote = savedStateHandle.get<String>(KEY_THYROID_NOTE).orEmpty(),
+            auscultation = savedStateHandle.get<String>(KEY_AUSCULTATION).orEmpty(),
+            auscultationNote = savedStateHandle.get<String>(KEY_AUSCULTATION_NOTE).orEmpty(),
+            abdominalPalpation = savedStateHandle.get<String>(KEY_ABDOMINAL).orEmpty(),
+            abdominalPalpationNote = savedStateHandle.get<String>(KEY_ABDOMINAL_NOTE).orEmpty(),
+            additionalFindings = savedStateHandle.get<String>(KEY_FINDINGS).orEmpty(),
+            indications = savedStateHandle.get<String>(KEY_INDICATIONS).orEmpty(),
+        )
+    }
+
+    private fun persist(state: ConsultationFormState) {
+        savedStateHandle[KEY_TYPE] = state.consultationTypeId
+        savedStateHandle[KEY_DATE] = state.date
+        savedStateHandle[KEY_TITLE] = state.title
+        savedStateHandle[KEY_TEMPERATURE] = state.temperature
+        savedStateHandle[KEY_WEIGHT] = state.bodyweight
+        savedStateHandle[KEY_BODY_CONDITION] = state.bodyCondition
+        savedStateHandle[KEY_HYDRATION] = state.hydration
+        savedStateHandle[KEY_MUCOUS] = state.mucousMembrane
+        savedStateHandle[KEY_THYROID] = state.palpableThyroid
+        savedStateHandle[KEY_THYROID_NOTE] = state.palpableThyroidNote
+        savedStateHandle[KEY_AUSCULTATION] = state.auscultation
+        savedStateHandle[KEY_AUSCULTATION_NOTE] = state.auscultationNote
+        savedStateHandle[KEY_ABDOMINAL] = state.abdominalPalpation
+        savedStateHandle[KEY_ABDOMINAL_NOTE] = state.abdominalPalpationNote
+        savedStateHandle[KEY_FINDINGS] = state.additionalFindings
+        savedStateHandle[KEY_INDICATIONS] = state.indications
+    }
+
+    private fun clearDraft() {
+        listOf(
+            KEY_TYPE, KEY_DATE, KEY_TITLE, KEY_TEMPERATURE, KEY_WEIGHT, KEY_BODY_CONDITION,
+            KEY_HYDRATION, KEY_MUCOUS, KEY_THYROID, KEY_THYROID_NOTE, KEY_AUSCULTATION,
+            KEY_AUSCULTATION_NOTE, KEY_ABDOMINAL, KEY_ABDOMINAL_NOTE, KEY_FINDINGS, KEY_INDICATIONS,
+        ).forEach { savedStateHandle.remove<Any>(it) }
     }
 
     private fun formatAmount(text: String): String {
@@ -152,6 +209,24 @@ class ConsultationFormViewModel @Inject constructor(
     }
 
     private companion object {
+        const val KEY_ANIMAL = "animalLocalId"
+        const val KEY_APPOINTMENT = "appointmentLocalId"
+        const val KEY_TYPE = "draft_consultation_type"
+        const val KEY_DATE = "draft_consultation_date"
+        const val KEY_TITLE = "draft_consultation_title"
+        const val KEY_TEMPERATURE = "draft_consultation_temperature"
+        const val KEY_WEIGHT = "draft_consultation_weight"
+        const val KEY_BODY_CONDITION = "draft_consultation_body_condition"
+        const val KEY_HYDRATION = "draft_consultation_hydration"
+        const val KEY_MUCOUS = "draft_consultation_mucous"
+        const val KEY_THYROID = "draft_consultation_thyroid"
+        const val KEY_THYROID_NOTE = "draft_consultation_thyroid_note"
+        const val KEY_AUSCULTATION = "draft_consultation_auscultation"
+        const val KEY_AUSCULTATION_NOTE = "draft_consultation_auscultation_note"
+        const val KEY_ABDOMINAL = "draft_consultation_abdominal"
+        const val KEY_ABDOMINAL_NOTE = "draft_consultation_abdominal_note"
+        const val KEY_FINDINGS = "draft_consultation_findings"
+        const val KEY_INDICATIONS = "draft_consultation_indications"
         const val ERROR_TYPE = "Elegí el tipo de consulta."
         const val ERROR_DATE = "Fecha inválida (AAAA-MM-DD)."
         const val ERROR_TEMPERATURE = "La temperatura debe estar entre 20 y 45 °C."

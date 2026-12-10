@@ -26,6 +26,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -73,11 +74,13 @@ class VaccineFormViewModelTest {
         Dispatchers.resetMain()
     }
 
-    private fun viewModel() = VaccineFormViewModel(
+    private fun viewModel(
+        handle: SavedStateHandle = SavedStateHandle(mapOf("animalLocalId" to "animal-1")),
+    ) = VaccineFormViewModel(
         repository = clinical,
         catalog = clinicalCatalog,
         animals = animalRepository,
-        savedStateHandle = SavedStateHandle(mapOf("animalLocalId" to "animal-1")),
+        savedStateHandle = handle,
     )
 
     @Test
@@ -138,5 +141,44 @@ class VaccineFormViewModelTest {
 
         assertTrue(vaccines.rows.isEmpty())
         assertNotNull(viewModel.uiState.value.error)
+    }
+
+    @Test
+    fun `el borrador de la vacuna se restaura al recrear el formulario`() {
+        val handle = SavedStateHandle(
+            mapOf(
+                "animalLocalId" to "animal-1",
+                "draft_vaccine_type" to 3,
+                "draft_vaccine_date" to "2026-12-01",
+                "draft_vaccine_lot" to "L-7",
+                "draft_vaccine_frequency" to "30d",
+                "draft_vaccine_booster" to "2027-01-01",
+                "draft_vaccine_note" to "nota",
+            ),
+        )
+
+        val viewModel = viewModel(handle)
+
+        val state = viewModel.uiState.value
+        assertEquals(3, state.vaccineTypeId)
+        assertEquals("2026-12-01", state.date)
+        assertEquals("L-7", state.lot)
+        assertEquals("30d", state.boosterFrequency)
+        assertEquals("2027-01-01", state.booster)
+        assertEquals("nota", state.note)
+    }
+
+    @Test
+    fun `guardar la vacuna limpia el borrador persistido`() = runTest(dispatcher) {
+        val handle = SavedStateHandle(mapOf<String, Any>("animalLocalId" to "animal-1"))
+        val viewModel = viewModel(handle)
+        viewModel.update { it.copy(vaccineTypeId = 3, date = "2026-12-09", lot = "L-1") }
+        assertTrue(handle.contains("draft_vaccine_date"))
+
+        viewModel.save { }
+        advanceUntilIdle()
+
+        assertFalse(handle.contains("draft_vaccine_date"))
+        assertFalse(handle.contains("draft_vaccine_lot"))
     }
 }
