@@ -117,7 +117,7 @@ def test_cliente_sin_telefono_no_genera_enlace(
     headers = auth_headers(admin_user.username, admin_password)
     owner = _crear_cliente(db_session, "Dueno Sin Telefono")
     animal = _crear_animal(db_session, owner.id, catalog_refs, "Mascota Sin Telefono")
-    _crear_cita(db_session, animal.id, _hoy(), 8, "Control general")
+    _crear_cita(db_session, animal.id, _hoy(), 8, "Vacuna antirrábica")
 
     respuesta = client.get(API, headers=headers)
 
@@ -152,7 +152,7 @@ def test_prioridad_del_telefono_y_enlace_wa(
         animal = _crear_animal(
             db_session, owner.id, catalog_refs, f"Mascota {indice}"
         )
-        _crear_cita(db_session, animal.id, _hoy(), 8 + indice, "Control general")
+        _crear_cita(db_session, animal.id, _hoy(), 8 + indice, "Vacuna antirrábica")
     db_session.commit()
 
     respuesta = client.get(API, headers=headers)
@@ -181,7 +181,7 @@ def test_agrupacion_y_orden_por_total_y_nombre(
         owner = _crear_cliente(db_session, nombre, cellphone="0981 111 111")
         animal = _crear_animal(db_session, owner.id, catalog_refs, f"Mascota {nombre}")
         for hora in lista_horas:
-            _crear_cita(db_session, animal.id, _hoy(), hora, "Control general")
+            _crear_cita(db_session, animal.id, _hoy(), hora, "Vacuna antirrábica")
 
     respuesta = client.get(API, headers=headers)
 
@@ -221,13 +221,14 @@ def test_mensaje_menciona_refuerzos_e_impagos(
     assert cuerpo["with_phone"] == 1
     assert cuerpo["without_phone"] == 0
     item = cuerpo["items"][0]
-    assert item["total"] == 3
+    assert item["total"] == 2
     assert item["boosters"] == 1
     assert item["unpaid"] == 1
     assert "1 refuerzo" in item["message"]
     assert "1 servicio impago" in item["message"]
     assert any("Refuerzo de Vacuna antirrábica de Bidu" in linea for linea in item["lines"])
     assert any("sigue impago" in linea for linea in item["lines"])
+    assert all("Control general" not in linea for linea in item["lines"])
     assert item["link"].startswith("https://wa.me/595981111111?text=")
 
 
@@ -261,34 +262,18 @@ def test_ventanas_de_dias_afectan_los_contadores(
     assert con_ventana.json()["unpaid"] == 2
 
 
-def test_veterinario_no_filtra_clientes_ajenos(
+def test_veterinario_sin_permiso_de_clientes_no_ve_recordatorios(
     client: TestClient,
-    db_session: Session,
-    catalog_refs: dict[str, int],
     vet_user: User,
     vet_password: str,
-    admin_user: User,
     auth_headers: Callable[[str, str], dict[str, str]],
 ) -> None:
     headers = auth_headers(vet_user.username, vet_password)
-    candidates = (("Cliente Propio", vet_user.id), ("Cliente Ajeno", admin_user.id))
-    for indice, (nombre, profesional_id) in enumerate(candidates):
-        owner = _crear_cliente(db_session, nombre, cellphone="0981 111 111")
-        animal = _crear_animal(db_session, owner.id, catalog_refs, f"Mascota {indice}")
-        _crear_cita(
-            db_session,
-            animal.id,
-            _hoy(),
-            9 + indice,
-            "Control general",
-            professional_id=profesional_id,
-        )
 
     respuesta = client.get(API, headers=headers)
 
-    assert respuesta.status_code == 200, respuesta.text
-    nombres = {item["owner_name"] for item in respuesta.json()["items"]}
-    assert nombres == {"Cliente Propio", "Cliente Ajeno"}
+    assert respuesta.status_code == 403
+    assert "client.view_client" in respuesta.json()["detail"]
 
 
 def test_recordatorios_requieren_permiso(

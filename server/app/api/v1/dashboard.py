@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import require_permission
 from app.core.config import get_settings
 from app.core.database import get_db
-from app.core.datetimes import naive_utc
+from app.core.datetimes import naive_utc, query_date
 from app.models.appointment import (
     BLOCKING_STATUSES,
     CLOSED_STATUSES,
@@ -31,14 +31,14 @@ def dashboard_summary(
     day: Annotated[datetime | None, Query(alias="date")] = None,
 ) -> DashboardSummaryOut:
     tz: ZoneInfo = ZoneInfo(get_settings().timezone)
-    target = day.date() if day else datetime.now(tz).date()
+    target = query_date(day, tz) if day else datetime.now(tz).date()
     start_local = datetime.combine(target, time.min, tzinfo=tz)
     start = naive_utc(start_local)
     end = naive_utc(start_local + timedelta(days=1))
 
     stmt = select(Appointment.status, func.count()).where(
-        Appointment.start_at >= start,
         Appointment.start_at < end,
+        Appointment.end_at > start,
     )
     if user.role == UserRole.VETERINARIO.value:
         stmt = stmt.where(Appointment.professional_id == user.id)

@@ -3,14 +3,21 @@ from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.core.config import get_settings
+from app.core.datetimes import local_date
 from app.models.animal import Animal
-from app.models.appointment import CLOSED_STATUSES, Appointment, AppointmentStatus
-from app.models.client import Client, ClientContact
+from app.models.appointment import Appointment, AppointmentStatus
+from app.models.client import Client
 
 _BOOSTER_TERMS = ("refuerzo", "vacuna", "vacc")
+# why: una cita cancelada, no-show o ya atendida no genera avisos — #40
+_AVISO_STATUSES = (
+    AppointmentStatus.PENDING.value,
+    AppointmentStatus.CONFIRMED.value,
+    AppointmentStatus.IN_CONSULTATION.value,
+)
 
 
 def normalize_phone(raw: str | None) -> str:
@@ -32,21 +39,21 @@ def wa_link(phone: str, message: str) -> str:
     numero = normalize_phone(phone)
     if not numero:
         return ""
-    return f"https://wa.me/{numero}?text={quote(message.strip())}"
+    return f"https://wa.me/{numero}?text={quote(message.strip(), safe='')}"
 
 
-def owner_phone(db: Session, owner: Client) -> str:
-    contacto = db.scalar(
-        select(ClientContact)
-        .where(
-            ClientContact.client_id == owner.id,
-            ClientContact.cellphone != "",
-        )
-        .order_by(ClientContact.id)
-    )
-    if contacto is not None:
-        return contacto.cellphone
-    return owner.cellphone or owner.phone or ""
+def owner_phone(owner: Client) -> str:
+    """Mejor teléfono disponible: contactos, celular de la ficha, teléfono fijo.
+
+    Un teléfono con solo espacios no sirve como enlace, así que se saltea y se
+    sigue con el siguiente candidato.
+    """
+    candidatos = [contacto.cellphone for contacto in owner.contacts]
+    candidatos.extend((owner.cellphone, owner.phone))
+    for candidato in candidatos:
+        if candidato and candidato.strip():
+            return candidato
+    return ""
 
 
 def _saludo(owner: Client) -> str:
@@ -56,10 +63,6 @@ def _saludo(owner: Client) -> str:
 
 def _cantidad(valor: int, singular: str, plural: str) -> str:
     return f"{valor} {singular if valor == 1 else plural}"
-
-
-def _fecha(valor: datetime) -> date:
-    return valor.date() if isinstance(valor, datetime) else valor
 
 
 def build_reminders(
@@ -80,45 +83,44 @@ def build_reminders(
         select(Appointment, Animal, Client)
         .join(Animal, Appointment.animal_id == Animal.id)
         .join(Client, Animal.owner_id == Client.id)
+        .where(Appointment.status.in_(_AVISO_STATUSES))
+        .options(selectinload(Client.contacts))
         .order_by(Client.name, Appointment.start_at, Appointment.id)
     ).all()
 
     grupos: dict[int, dict] = {}
     totales = {"boosters": 0, "unpaid": 0, "con_telefono": 0, "sin_telefono": 0}
     for cita, animal, owner in filas:
-        dia = _fecha(cita.start_at)
+        dia = local_date(cita.start_at, zona)
         tipo = cita.consultation_type_name
-        es_refuerzo = include_boosters and dia <= fin_refuerzo and any(
-            termino in tipo.lower() for termino in _BOOSTER_TERMS
+        es_refuerzo = (
+            include_boosters
+            and dia <= fin_refuerzo
+            and any(termino in tipo.lower() for termino in _BOOSTER_TERMS)
         )
-        es_impago = (
-            include_unpaid
-            and dia <= fin_impago
-            and cita.status not in CLOSED_STATUSES
-            and cita.status != AppointmentStatus.ATTENDED.value
-        )
+        es_impago = include_unpaid and dia <= fin_impago
         if es_refuerzo:
             linea = f"Refuerzo de {tipo} de {animal.name} el {dia:%d/%m/%Y}."
-            totales["boosters"] += 1
+            clave = "boosters"
         elif es_impago:
             linea = f"El servicio de {animal.name} del {dia:%d/%m/%Y} sigue impago."
-            totales["unpaid"] += 1
+            clave = "unpaid"
         else:
-            linea = f"Consulta de {tipo} para {animal.name} el {dia:%d/%m/%Y}."
+            continue
 
         grupo = grupos.setdefault(
             owner.id,
             {"owner": owner, "lineas": [], "boosters": 0, "unpaid": 0},
         )
         grupo["lineas"].append(linea)
-        grupo["boosters"] += int(es_refuerzo)
-        grupo["unpaid"] += int(es_impago)
+        grupo[clave] += 1
+        totales[clave] += 1
 
     registros: list[dict] = []
     for grupo in grupos.values():
         owner: Client = grupo["owner"]
         lineas: list[str] = grupo["lineas"]
-        telefono = owner_phone(db, owner)
+        telefono = owner_phone(owner)
         numero = normalize_phone(telefono)
         mensaje = (
             f"{_saludo(owner)}. Tenés "

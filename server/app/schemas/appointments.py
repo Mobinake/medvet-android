@@ -15,6 +15,13 @@ def _validate_span(start_at: datetime, end_at: datetime) -> None:
         raise ValueError("Una cita no puede durar más de 24 horas.")
 
 
+def _clean_consultation_type_name(value: str) -> str:
+    clean = value.strip()
+    if not clean:
+        raise ValueError("consultation_type_name no puede ser vacío.")
+    return clean
+
+
 class AppointmentIn(BaseModel):
     animal_id: int = Field(ge=1)
     professional_id: int | None = Field(default=None, ge=1)
@@ -22,6 +29,11 @@ class AppointmentIn(BaseModel):
     start_at: datetime
     end_at: datetime
     notes: str = ""
+
+    @field_validator("consultation_type_name")
+    @classmethod
+    def _nombre_tipo(cls, value: str) -> str:
+        return _clean_consultation_type_name(value)
 
     @field_validator("end_at")
     @classmethod
@@ -39,6 +51,11 @@ class AppointmentUpdate(BaseModel):
     start_at: datetime | None = None
     end_at: datetime | None = None
     notes: str | None = None
+
+    @field_validator("consultation_type_name")
+    @classmethod
+    def _nombre_tipo(cls, value: str | None) -> str | None:
+        return None if value is None else _clean_consultation_type_name(value)
 
 
 class AppointmentOut(BaseModel):

@@ -1,4 +1,5 @@
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
+from zoneinfo import ZoneInfo
 
 
 def naive_utc(value: datetime) -> datetime:
@@ -6,3 +7,20 @@ def naive_utc(value: datetime) -> datetime:
     if value.tzinfo is None:
         return value
     return value.astimezone(UTC).replace(tzinfo=None)
+
+
+def as_local(value: datetime, tz: ZoneInfo) -> datetime:
+    """Timestamp de la base (UTC naive) a la hora de la clínica."""
+    return naive_utc(value).replace(tzinfo=UTC).astimezone(tz)
+
+
+def local_date(value: datetime, tz: ZoneInfo) -> date:
+    """Día de la clínica al que cae un timestamp guardado en UTC."""
+    return as_local(value, tz).date()
+
+
+def query_date(value: datetime, tz: ZoneInfo) -> date:
+    """Día local de un parámetro `date=`: un valor suelto ya es hora local."""
+    if value.tzinfo is None:
+        return value.date()
+    return as_local(value, tz).date()

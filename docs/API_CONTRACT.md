@@ -76,12 +76,12 @@ Estos endpoints **existen hoy y están probados** en `server/`:
 | `POST` | `/api/v1/animals` | Permiso `animal.add_animal` | Alta con FKs de catálogo (`422` si raza/color no pertenecen a la especie) e `Idempotency-Key`. |
 | `GET`/`PATCH`/`DELETE` | `/api/v1/animals/{id}` | `animal.view_animal` / `animal.change_animal` / `animal.delete_animal` | Detalle, edición y borrado; el rol `veterinario` recibe `403` al borrar. |
 | `GET` | `/api/v1/animals/{id}/delete-check` | Permiso `animal.view_animal` | Conteo de dependencias (`citas`, `total`). |
-| `GET` | `/api/v1/appointments` | Permiso `appointment.view_appointment` | Listado con `date`, `view=day\|week`, `status`, `professional_id`, `updated_since`, paginado. |
+| `GET` | `/api/v1/appointments` | Permiso `appointment.view_appointment` | Listado con `date`, `view=day\|week` (semana de lunes a domingo), `status`, `professional_id`, `updated_since`, paginado; devuelve las citas que solapan el rango y `veterinario` solo ve las suyas. |
 | `POST` | `/api/v1/appointments` | Permiso `appointment.add_appointment` | Alta; solapamiento con cita bloqueante (`pending`, `confirmed`, `in_consultation`, `attended`) devuelve `409` con `code: CONFLICT_APPOINTMENT_OVERLAP`. |
 | `GET`/`PATCH` | `/api/v1/appointments/{id}` | `appointment.view_appointment` / `appointment.change_appointment` | Detalle y edición; una cita `attended` no se puede modificar (`409 APPOINTMENT_ATTENDED_LOCKED`). |
 | `POST` | `/api/v1/appointments/{id}/transition` | Permiso `appointment.change_appointment` | Cambios de estado: `cancelled`/`no_show` no se reactivan (`APPOINTMENT_CLOSED`), `attended` exige consulta enlazada (`APPOINTMENT_REQUIRES_CONSULTATION`). |
-| `DELETE` | `/api/v1/appointments/{id}` | Permiso `appointment.delete_appointment` | `204` si no tiene consulta; con consulta devuelve `200` y la marca `cancelled`. |
-| `GET` | `/api/v1/appointments/pulse?date=` | Permiso `appointment.view_appointment` | Conteo por estado del día y próximas 8 citas bloqueantes no atendidas. |
+| `DELETE` | `/api/v1/appointments/{id}` | Permiso `appointment.delete_appointment` | Siempre `200` con `result`: `deleted` si no tiene consulta; con consulta la marca `cancelled` y devuelve la cita. |
+| `GET` | `/api/v1/appointments/pulse?date=` | Permiso `appointment.view_appointment` | Conteo por estado del día (citas que lo solapan) y próximas 8 citas bloqueantes no atendidas; `veterinario` solo ve las suyas. |
 | `GET` | `/api/v1/dashboard/summary?date=` | Permiso `appointment.view_appointment` | KPIs del día (conteos, total, bloqueantes, cerradas); `veterinario` solo ve sus citas. |
 
 ### Matriz RBAC
