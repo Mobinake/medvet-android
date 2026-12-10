@@ -221,6 +221,14 @@ class Exam(Service):
         return f"/api/v1/exams/{self.id}/attachment"
 
 
+# Una cita no puede tener dos consultas: el enlace cita→consulta es 1:1 (#46).
+Index(
+    "ux_consultations_appointment_id",
+    Consultation.appointment_id,
+    unique=True,
+)
+
+
 class ReminderLog(TimestampMixin, Base):
     __tablename__ = "reminder_logs"
     __table_args__ = (

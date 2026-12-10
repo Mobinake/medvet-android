@@ -1,5 +1,5 @@
 import mimetypes
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Annotated
@@ -34,7 +34,7 @@ from app.core.clinical import (
 )
 from app.core.database import get_db
 from app.models.animal import Animal
-from app.models.appointment import Appointment
+from app.models.appointment import CLOSED_STATUSES, Appointment, AppointmentStatus
 from app.models.service import (
     Consultation,
     ConsultationType,
@@ -62,10 +62,13 @@ exams_router = APIRouter(prefix="/exams", tags=["services"])
 
 READ_CONSULTATION = "service.view_consultation"
 ADD_CONSULTATION = "service.add_consultation"
+CHANGE_CONSULTATION = "service.change_consultation"
 READ_VACCINE = "service.view_vaccine"
 ADD_VACCINE = "service.add_vaccine"
+CHANGE_VACCINE = "service.change_vaccine"
 READ_EXAM = "service.view_exam"
 ADD_EXAM = "service.add_exam"
+CHANGE_EXAM = "service.change_exam"
 
 EXAM_LABELS = {
     "collect": "Examen realizado",
@@ -118,19 +121,36 @@ def _commit(db: Session) -> None:
         ) from exc
 
 
-def _assert_appointment_ref(db: Session, animal: Animal, appointment_id: int | None) -> None:
+def _assert_appointment_ref(
+    db: Session,
+    animal: Animal,
+    appointment_id: int | None,
+    *,
+    permitir_consultation_id: int | None = None,
+) -> Appointment | None:
+    """Valida la cita referenciada y la devuelve; `None` cuando no se envía cita."""
     if appointment_id is None:
-        return
+        return None
     appointment = db.get(Appointment, appointment_id)
     if appointment is None:
         raise _invalid("La cita indicada no existe.")
     if appointment.animal_id != animal.id:
         raise _invalid("La cita indicada pertenece a otro animal.")
-    if appointment.consultation_id is not None:
+    if appointment.status in CLOSED_STATUSES:
+        raise _invalid(
+            f"La cita está {appointment.status}: no se puede asociar una consulta.",
+        )
+    if appointment.status == AppointmentStatus.ATTENDED.value:
+        raise _invalid("La cita ya fue atendida.")
+    if (
+        appointment.consultation_id is not None
+        and appointment.consultation_id != permitir_consultation_id
+    ):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="La cita ya tiene una consulta asociada.",
         )
+    return appointment
 
 
 def _assert_consultation_ref(
@@ -145,6 +165,44 @@ def _assert_consultation_ref(
         raise _invalid("La consulta vinculada pertenece a otro animal.")
 
 
+def tipo_consulta(db: Session, consultation_type_id: int) -> ConsultationType:
+    """Tipo de consulta del catálogo o 422: el costo autoritativo sale de acá."""
+    consultation_type = db.get(ConsultationType, consultation_type_id)
+    if consultation_type is None:
+        raise _invalid("El tipo de consulta indicado no existe.")
+    return consultation_type
+
+
+def tipo_vacuna(db: Session, vaccine_type_id: int) -> VaccineType:
+    vaccine_type = db.get(VaccineType, vaccine_type_id)
+    if vaccine_type is None:
+        raise _invalid("El tipo de vacuna indicado no existe.")
+    return vaccine_type
+
+
+def assert_vacuna_para_especie(vaccine_type: VaccineType, animal: Animal) -> None:
+    """Una vacuna atada a especie (ej. antirrábica canina) no se aplica a otra."""
+    if vaccine_type.vaccine_for_id is not None and vaccine_type.vaccine_for_id != animal.specie_id:
+        raise _invalid(
+            f"La vacuna «{vaccine_type.name}» no corresponde a la especie del animal.",
+        )
+
+
+def calcular_refuerzo(fecha: date, frequency: str, custom: date | None) -> date | None:
+    """Refuerzo autoritativo del servidor: nunca anterior a la aplicación."""
+    booster = next_booster_date(fecha, frequency, custom)
+    if booster is not None and booster < fecha:
+        raise _invalid("La fecha de refuerzo no puede ser anterior a la aplicación.")
+    return booster
+
+
+def costo_examen(exam_names: list[ExamName], exam_type: str) -> Decimal:
+    """Costo autoritativo: catálogo para `collect`, cero para solicitud/adjunto."""
+    if exam_type in FREE_EXAM_TYPES:
+        return Decimal("0.00")
+    return sum((row.price for row in exam_names), Decimal("0.00"))
+
+
 def _load_exam_names(db: Session, exam_name_ids: list[int]) -> list[ExamName]:
     rows = list(db.scalars(select(ExamName).where(ExamName.id.in_(exam_name_ids))).all())
     faltantes = sorted(set(exam_name_ids) - {row.id for row in rows})
@@ -156,11 +214,13 @@ def _load_exam_names(db: Session, exam_name_ids: list[int]) -> list[ExamName]:
 
 
 def build_consultation(db: Session, animal: Animal, payload: ConsultationIn) -> Consultation:
-    """Crea la consulta sin commitear; el costo queda congelado desde el catálogo."""
-    consultation_type = db.get(ConsultationType, payload.consultation_type_id)
-    if consultation_type is None:
-        raise _invalid("El tipo de consulta indicado no existe.")
-    _assert_appointment_ref(db, animal, payload.appointment_id)
+    """Crea la consulta sin commitear; el costo queda congelado desde el catálogo.
+
+    Si viene `appointment_id`, enlaza la cita en la misma transacción y la marca
+    `attended`: la consulta y la cita no pueden quedar desincronizadas (#46).
+    """
+    consultation_type = tipo_consulta(db, payload.consultation_type_id)
+    appointment = _assert_appointment_ref(db, animal, payload.appointment_id)
 
     data = payload.model_dump(
         exclude={"date", "appointment_id", "consultation_type_id"},
@@ -175,18 +235,21 @@ def build_consultation(db: Session, animal: Animal, payload: ConsultationIn) -> 
     )
     db.add(consultation)
     db.flush()
+    if appointment is not None:
+        appointment.consultation_id = consultation.id
+        appointment.status = AppointmentStatus.ATTENDED.value
+        db.flush()
     return consultation
 
 
 def build_vaccine(db: Session, animal: Animal, payload: VaccineIn) -> Vaccine:
-    vaccine_type = db.get(VaccineType, payload.vaccine_type_id)
-    if vaccine_type is None:
-        raise _invalid("El tipo de vacuna indicado no existe.")
+    vaccine_type = tipo_vacuna(db, payload.vaccine_type_id)
+    assert_vacuna_para_especie(vaccine_type, animal)
     _assert_consultation_ref(db, animal, payload.vaccine_in_consultation_id)
 
     fecha = payload.date or today_local()
     frequency = payload.booster_frequency or vaccine_type.booster_frequency
-    booster = next_booster_date(fecha, frequency, payload.booster)
+    booster = calcular_refuerzo(fecha, frequency, payload.booster)
     vaccine = Vaccine(
         animal_id=animal.id,
         date=fecha,
@@ -205,15 +268,12 @@ def build_vaccine(db: Session, animal: Animal, payload: VaccineIn) -> Vaccine:
 
 def build_exam(db: Session, animal: Animal, payload: ExamIn) -> Exam:
     exam_names = _load_exam_names(db, payload.exam_name_ids)
-    costo = sum((row.price for row in exam_names), Decimal("0.00"))
-    if payload.exam_type in FREE_EXAM_TYPES:
-        costo = Decimal("0.00")
     _assert_consultation_ref(db, animal, payload.exam_in_consultation_id)
 
     exam = Exam(
         animal_id=animal.id,
         date=payload.date or today_local(),
-        service_cost=costo,
+        service_cost=costo_examen(exam_names, payload.exam_type),
         exam_type=payload.exam_type,
         exam_in_consultation_id=payload.exam_in_consultation_id,
         note=payload.note,

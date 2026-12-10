@@ -14,6 +14,7 @@ from app.core.config import get_settings
 from app.core.datetimes import naive_utc
 from app.models.animal import Animal
 from app.models.appointment import Appointment
+from app.models.catalog import Specie
 from app.models.client import Client
 from app.models.service import (
     Consultation,
@@ -71,8 +72,14 @@ def _tipo_vacuna(
     db: Session,
     precio: str = "50.00",
     frecuencia: str = "1y",
+    vaccine_for_id: int | None = None,
 ) -> VaccineType:
-    tipo = VaccineType(name="Antirrabica", price=Decimal(precio), booster_frequency=frecuencia)
+    tipo = VaccineType(
+        name="Antirrabica",
+        price=Decimal(precio),
+        booster_frequency=frecuencia,
+        vaccine_for_id=vaccine_for_id,
+    )
     db.add(tipo)
     db.commit()
     db.refresh(tipo)
@@ -877,3 +884,66 @@ def test_sync_create_conserva_la_version_del_cliente(
         headers={**headers, "Idempotency-Key": "version-cliente-2"},
     )
     assert actualizada.json()["results"][0]["status"] == "applied"
+
+
+def _otra_especie(db: Session, catalog_refs: dict[str, int]) -> Specie:
+    specie = db.scalar(select(Specie).where(Specie.id != catalog_refs["specie_id"]))
+    if specie is not None:
+        return specie
+    specie = Specie(name="Equino")
+    db.add(specie)
+    db.commit()
+    db.refresh(specie)
+    return specie
+
+
+def test_build_vaccine_valida_especie_y_refuerzo(
+    client: TestClient,
+    db_session: Session,
+    catalog_refs: dict[str, int],
+    headers: dict[str, str],
+) -> None:
+    datos = _entorno(db_session, catalog_refs)
+    animal = datos.animal
+    felino = _otra_especie(db_session, catalog_refs)
+    vacuna_felina = _tipo_vacuna(db_session, "60.00", "1y", vaccine_for_id=felino.id)
+    respuesta = client.post(
+        f"{API}/animals/{animal.id}/vaccines",
+        json={"vaccine_type_id": vacuna_felina.id},
+        headers=headers,
+    )
+    assert respuesta.status_code == 422, respuesta.text
+    assert "especie" in respuesta.json()["detail"]
+
+    propia = _tipo_vacuna(db_session, "60.00", "1y", vaccine_for_id=catalog_refs["specie_id"])
+    aceptada = client.post(
+        f"{API}/animals/{animal.id}/vaccines",
+        json={"vaccine_type_id": propia.id},
+        headers=headers,
+    )
+    assert aceptada.status_code == 201, aceptada.text
+
+    personalizada = _tipo_vacuna(db_session, "30.00", "custom")
+    atrasada = client.post(
+        f"{API}/animals/{animal.id}/vaccines",
+        json={
+            "vaccine_type_id": personalizada.id,
+            "date": "2026-03-10",
+            "booster": "2026-03-09",
+        },
+        headers=headers,
+    )
+    assert atrasada.status_code == 422, atrasada.text
+    assert "refuerzo" in atrasada.json()["detail"]
+
+    valida = client.post(
+        f"{API}/animals/{animal.id}/vaccines",
+        json={
+            "vaccine_type_id": personalizada.id,
+            "date": "2026-03-10",
+            "booster": "2026-09-10",
+        },
+        headers=headers,
+    )
+    assert valida.status_code == 201, valida.text
+    assert valida.json()["booster"] == "2026-09-10"
