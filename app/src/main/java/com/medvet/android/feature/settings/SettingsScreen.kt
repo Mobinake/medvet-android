@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -19,7 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -33,7 +34,7 @@ import com.medvet.android.R
 import com.medvet.android.core.platform.LanguageStore
 import com.medvet.android.domain.model.Permissions
 import com.medvet.android.domain.model.UserAccount
-import com.medvet.android.ui.messageRes
+import com.medvet.android.ui.messageText
 
 @Composable
 fun SettingsScreen(
@@ -54,6 +55,7 @@ fun SettingsScreen(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
+            .imePadding()
             .padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
@@ -70,8 +72,9 @@ fun SettingsScreen(
         }
 
         PasswordSection(
-            error = state.passwordError?.messageRes(),
+            error = state.passwordError,
             saved = state.passwordSaved,
+            saveEvent = state.passwordSaveEvent,
             onSave = viewModel::changePassword,
         )
 
@@ -88,7 +91,7 @@ fun SettingsScreen(
 @Composable
 private fun LanguageSection(activity: Activity?) {
     val context = LocalContext.current
-    var language by remember { mutableStateOf(LanguageStore.read(context)) }
+    var language by rememberSaveable { mutableStateOf(LanguageStore.read(context)) }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(text = stringResource(R.string.settings_language), style = MaterialTheme.typography.titleMedium)
@@ -112,7 +115,7 @@ private fun LanguageSection(activity: Activity?) {
 
 @Composable
 private fun ServerUrlSection(url: String, invalid: Boolean, onSave: (String) -> Unit) {
-    var value by remember(url) { mutableStateOf(url) }
+    var value by rememberSaveable(url) { mutableStateOf(url) }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(
@@ -130,9 +133,22 @@ private fun ServerUrlSection(url: String, invalid: Boolean, onSave: (String) -> 
 }
 
 @Composable
-private fun PasswordSection(error: Int?, saved: Boolean, onSave: (String, String) -> Unit) {
-    var current by remember { mutableStateOf("") }
-    var newPassword by remember { mutableStateOf("") }
+private fun PasswordSection(
+    error: com.medvet.android.core.network.ApiFailure?,
+    saved: Boolean,
+    saveEvent: Int,
+    onSave: (String, String) -> Unit,
+) {
+    var current by rememberSaveable { mutableStateOf("") }
+    var newPassword by rememberSaveable { mutableStateOf("") }
+
+    // Los campos se limpian solo después de que la API confirmó el cambio.
+    LaunchedEffect(saveEvent) {
+        if (saveEvent > 0) {
+            current = ""
+            newPassword = ""
+        }
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(text = stringResource(R.string.settings_password), style = MaterialTheme.typography.titleMedium)
@@ -153,17 +169,13 @@ private fun PasswordSection(error: Int?, saved: Boolean, onSave: (String, String
             modifier = Modifier.fillMaxWidth(),
         )
         if (error != null) {
-            Text(text = stringResource(error), color = MaterialTheme.colorScheme.error)
+            Text(text = error.messageText(), color = MaterialTheme.colorScheme.error)
         }
         if (saved) {
             Text(text = stringResource(R.string.settings_password_updated))
         }
         Button(
-            onClick = {
-                onSave(current, newPassword)
-                current = ""
-                newPassword = ""
-            },
+            onClick = { onSave(current, newPassword) },
             enabled = current.isNotBlank() && newPassword.length >= 8,
         ) {
             Text(stringResource(R.string.settings_save))
@@ -174,44 +186,42 @@ private fun PasswordSection(error: Int?, saved: Boolean, onSave: (String, String
 @Composable
 private fun ClinicSection(state: SettingsUiState, onSave: (String, String, String) -> Unit) {
     val config = state.clinic
-    var currency by remember(config) { mutableStateOf(config?.currencySymbol.orEmpty()) }
-    var pagination by remember(config) { mutableStateOf(config?.pagination?.toString().orEmpty()) }
-    var footer by remember(config) { mutableStateOf(config?.documentFooter.orEmpty()) }
+    if (config != null) {
+        var currency by rememberSaveable(config) { mutableStateOf(config.currencySymbol) }
+        var pagination by rememberSaveable(config) { mutableStateOf(config.pagination.toString()) }
+        var footer by rememberSaveable(config) { mutableStateOf(config.documentFooter) }
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(text = stringResource(R.string.settings_clinic), style = MaterialTheme.typography.titleMedium)
-        if (config == null) {
-            Text(text = stringResource(R.string.home_placeholder))
-        } else {
-            OutlinedTextField(
-                value = currency,
-                onValueChange = { currency = it },
-                label = { Text(stringResource(R.string.settings_currency)) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            OutlinedTextField(
-                value = pagination,
-                onValueChange = { pagination = it },
-                label = { Text(stringResource(R.string.settings_pagination)) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            OutlinedTextField(
-                value = footer,
-                onValueChange = { footer = it },
-                label = { Text(stringResource(R.string.settings_footer)) },
-                modifier = Modifier.fillMaxWidth(),
-            )
-            state.clinicError?.let {
-                Text(text = stringResource(it.messageRes()), color = MaterialTheme.colorScheme.error)
-            }
-            if (state.clinicSaved) {
-                Text(text = stringResource(R.string.settings_saved))
-            }
-            Button(onClick = { onSave(currency, pagination, footer) }) {
-                Text(stringResource(R.string.settings_save))
-            }
+        OutlinedTextField(
+            value = currency,
+            onValueChange = { currency = it },
+            label = { Text(stringResource(R.string.settings_currency)) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = pagination,
+            onValueChange = { pagination = it },
+            label = { Text(stringResource(R.string.settings_pagination)) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = footer,
+            onValueChange = { footer = it },
+            label = { Text(stringResource(R.string.settings_footer)) },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        state.clinicError?.let {
+            Text(text = it.messageText(), color = MaterialTheme.colorScheme.error)
+        }
+        if (state.clinicSaved) {
+            Text(text = stringResource(R.string.settings_saved))
+        }
+        Button(onClick = { onSave(currency, pagination, footer) }) {
+            Text(stringResource(R.string.settings_save))
+        }
         }
     }
 }

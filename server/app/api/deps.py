@@ -39,6 +39,11 @@ def get_current_user(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Usuario inactivo o inexistente.",
         )
+    if int(payload.get("ver", 0)) != user.token_version:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Sesión revocada: iniciá sesión de nuevo.",
+        )
     return user
 
 

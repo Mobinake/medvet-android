@@ -17,6 +17,11 @@ from app.models.user import User, UserRole
 from app.schemas.health import HealthOut
 
 
+def _normalized_email(value: str | None) -> str | None:
+    clean = (value or "").strip().lower()
+    return clean or None
+
+
 def _bootstrap_admin_if_configured() -> None:
     settings = get_settings()
     if not settings.medvet_admin_user or not settings.medvet_admin_password:
@@ -28,7 +33,7 @@ def _bootstrap_admin_if_configured() -> None:
             return
         admin = User(
             username=settings.medvet_admin_user,
-            email=settings.medvet_admin_email,
+            email=_normalized_email(settings.medvet_admin_email),
             full_name="Administrador MedVet",
             hashed_password=hash_password(settings.medvet_admin_password),
             role=UserRole.ADMIN.value,

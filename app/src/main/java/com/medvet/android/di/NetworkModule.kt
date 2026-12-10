@@ -26,7 +26,7 @@ object NetworkModule {
     @Singleton
     fun provideJson(): Json = Json {
         ignoreUnknownKeys = true
-        explicitNulls = false
+        explicitNulls = true
         encodeDefaults = true
     }
 

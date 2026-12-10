@@ -161,4 +161,9 @@ interface PendingOpDao {
 
     @Query("SELECT COUNT(*) FROM pending_sync_ops")
     fun observePendingCount(): Flow<Int>
+
+    @Query(
+        "SELECT * FROM pending_sync_ops WHERE entityType = :entityType AND lastError IS NOT NULL ORDER BY createdAt DESC",
+    )
+    fun observeFailedOps(entityType: String): Flow<List<PendingSyncOpEntity>>
 }

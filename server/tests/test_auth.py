@@ -1,6 +1,10 @@
+import secrets
+
 from fastapi.testclient import TestClient
 
 from app.models.user import User
+
+CLAVE_NUEVA = secrets.token_urlsafe(16)
 
 
 def test_login_refresh_and_protected_endpoints(
@@ -114,7 +118,7 @@ def test_change_password_valida_actual_y_revoca_sesiones(
 
     incorrecta = client.post(
         "/api/v1/auth/change-password",
-        json={"current_password": "no-es-la-clave", "new_password": "otra-clave-123"},
+        json={"current_password": secrets.token_urlsafe(16), "new_password": CLAVE_NUEVA},
         headers=headers,
     )
     assert incorrecta.status_code == 400
@@ -128,7 +132,7 @@ def test_change_password_valida_actual_y_revoca_sesiones(
 
     ok = client.post(
         "/api/v1/auth/change-password",
-        json={"current_password": vet_password, "new_password": "otra-clave-123"},
+        json={"current_password": vet_password, "new_password": CLAVE_NUEVA},
         headers=headers,
     )
     assert ok.status_code == 204
@@ -149,7 +153,7 @@ def test_change_password_valida_actual_y_revoca_sesiones(
     assert (
         client.post(
             "/api/v1/auth/login",
-            json={"username": vet_user.username, "password": "otra-clave-123"},
+            json={"username": vet_user.username, "password": CLAVE_NUEVA},
         ).status_code
         == 200
     )

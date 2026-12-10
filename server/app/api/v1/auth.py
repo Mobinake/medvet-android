@@ -5,6 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from jwt import InvalidTokenError
 from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
@@ -44,10 +45,14 @@ def _as_utc(value: datetime) -> datetime:
 
 
 def _client_ip(request: Request) -> str:
-    forwarded = request.headers.get("x-forwarded-for", "")
-    if forwarded:
-        return forwarded.split(",")[0].strip()[:64]
     host = request.client.host if request.client else "unknown"
+    trusted = get_settings().trusted_proxy_list
+    if trusted and host in trusted:
+        forwarded = request.headers.get("x-forwarded-for", "")
+        hops = [hop.strip() for hop in forwarded.split(",") if hop.strip()]
+        for hop in reversed(hops):
+            if hop not in trusted:
+                return hop[:64]
     return host[:64]
 
 
@@ -57,7 +62,7 @@ def _issue_tokens(db: Session, user: User) -> TokenResponse:
     db.add(RefreshToken(jti=refresh.jti, user_id=user.id, expires_at=refresh.expires_at))
     db.commit()
     return TokenResponse(
-        access_token=create_access_token(user.id, user.role),
+        access_token=create_access_token(user.id, user.role, user.token_version),
         refresh_token=refresh.token,
         expires_in=settings.access_token_expire_minutes * 60,
         user=UserOut.model_validate(user),
@@ -100,7 +105,17 @@ def _register_failure(
         attempt.window_started_at = now
     attempt.failures += 1
     attempt.last_failure_at = now
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        concurrent = _lockout_record(db, username, ip_address)
+        if concurrent is None:
+            raise
+        concurrent.failures += 1
+        concurrent.last_failure_at = now
+        db.commit()
+        return concurrent
     return attempt
 
 
@@ -204,7 +219,8 @@ def logout(
     stored = db.get(RefreshToken, jti)
     if stored is not None and stored.user_id == current_user.id:
         db.delete(stored)
-        db.commit()
+    current_user.token_version += 1
+    db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -226,6 +242,7 @@ def change_password(
         )
 
     current_user.hashed_password = hash_password(payload.new_password)
+    current_user.token_version += 1
     db.execute(delete(RefreshToken).where(RefreshToken.user_id == current_user.id))
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

@@ -1,5 +1,7 @@
 package com.medvet.android.core.network
 
+import com.medvet.android.core.session.SessionBus
+import com.medvet.android.core.session.SessionCleaner
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.runBlocking
@@ -18,10 +20,14 @@ interface TokenRefresher {
 class TokenAuthenticator @Inject constructor(
     private val tokens: SessionTokens,
     private val refresher: TokenRefresher,
+    private val store: SessionCleaner,
+    private val sessionBus: SessionBus,
 ) : Authenticator {
     private val refreshMutex = Mutex()
 
     override fun authenticate(route: Route?, response: Response): Request? {
+        if (response.priorResponse != null) return null
+
         val failedAuthorization = response.request.header("Authorization") ?: return null
         val failedToken = failedAuthorization.removePrefix("Bearer ").trim()
 
@@ -33,17 +39,23 @@ class TokenAuthenticator @Inject constructor(
                 }
                 val refresh = tokens.refreshToken
                 if (refresh.isNullOrBlank()) {
-                    tokens.clear()
+                    revokeSession()
                     return@withLock null
                 }
                 if (!refresher.refreshSync(refresh)) {
-                    tokens.clear()
+                    revokeSession()
                     return@withLock null
                 }
                 val renewed = tokens.accessToken ?: return@withLock null
                 response.request.withBearer(renewed)
             }
         }
+    }
+
+    private suspend fun revokeSession() {
+        tokens.clear()
+        store.clearStored()
+        sessionBus.notifyRevoked()
     }
 
     private fun Request.withBearer(token: String): Request =

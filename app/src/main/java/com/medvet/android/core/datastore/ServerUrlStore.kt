@@ -11,17 +11,23 @@ import kotlinx.coroutines.flow.first
 
 private val Context.settingsDataStore by preferencesDataStore(name = "medvet_settings")
 
+interface ServerUrlStorage {
+    suspend fun read(): String?
+
+    suspend fun write(url: String)
+}
+
 @Singleton
 class ServerUrlStore @Inject constructor(
     @param:ApplicationContext private val context: Context,
-) {
+) : ServerUrlStorage {
     private companion object {
         val SERVER_URL_KEY = stringPreferencesKey("server_url")
     }
 
-    suspend fun read(): String? = context.settingsDataStore.data.first()[SERVER_URL_KEY]
+    override suspend fun read(): String? = context.settingsDataStore.data.first()[SERVER_URL_KEY]
 
-    suspend fun write(url: String) {
+    override suspend fun write(url: String) {
         context.settingsDataStore.edit { it[SERVER_URL_KEY] = url }
     }
 

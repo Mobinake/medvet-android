@@ -5,9 +5,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response,
 from fastapi.responses import JSONResponse
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
-from app.api.deps import get_current_user, require_permission
+from app.api.deps import require_permission
 from app.core import idempotency
 from app.core.database import get_db
 from app.core.datetimes import naive_utc
@@ -26,6 +26,7 @@ from app.schemas.animals import (
 
 router = APIRouter(prefix="/animals", tags=["animals"])
 
+READ = "animal.view_animal"
 ADD = "animal.add_animal"
 CHANGE = "animal.change_animal"
 DELETE = "animal.delete_animal"
@@ -73,14 +74,18 @@ def _validate_refs(
 @router.get("", response_model=AnimalListOut)
 def list_animals(
     db: Annotated[Session, Depends(get_db)],
-    _: Annotated[User, Depends(get_current_user)],
+    _: Annotated[User, Depends(require_permission(READ))],
     q: str | None = None,
     owner_id: int | None = Query(default=None, ge=1),
     updated_since: datetime | None = None,
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
 ) -> AnimalListOut:
-    stmt = select(Animal)
+    stmt = select(Animal).options(
+        selectinload(Animal.specie),
+        selectinload(Animal.breed),
+        selectinload(Animal.color),
+    )
     if owner_id is not None:
         stmt = stmt.where(Animal.owner_id == owner_id)
     if q and q.strip():
@@ -107,10 +112,18 @@ def create_animal(
     user: Annotated[User, Depends(require_permission(ADD))],
 ) -> Response | Animal:
     key = request.headers.get("Idempotency-Key")
+    request_hash = idempotency.fingerprint(payload.model_dump(mode="json"))
     if key:
-        cached = idempotency.lookup(db, key, user.id)
+        cached = idempotency.replay(
+            db,
+            key=key,
+            user_id=user.id,
+            method=request.method,
+            path=request.url.path,
+            request_hash=request_hash,
+        )
         if cached is not None:
-            return JSONResponse(status_code=cached[0], content=cached[1])
+            return JSONResponse(status_code=cached.status_code, content=cached.body)
 
     _validate_refs(
         db,
@@ -139,6 +152,7 @@ def create_animal(
             user_id=user.id,
             method=request.method,
             path=request.url.path,
+            request_hash=request_hash,
             status_code=status.HTTP_201_CREATED,
             body=body,
         )
@@ -149,7 +163,7 @@ def create_animal(
 def get_animal(
     animal_id: int,
     db: Annotated[Session, Depends(get_db)],
-    _: Annotated[User, Depends(get_current_user)],
+    _: Annotated[User, Depends(require_permission(READ))],
 ) -> Animal:
     return _get_animal(db, animal_id)
 
@@ -163,10 +177,18 @@ def update_animal(
     user: Annotated[User, Depends(require_permission(CHANGE))],
 ) -> Response | Animal:
     key = request.headers.get("Idempotency-Key")
+    request_hash = idempotency.fingerprint(payload.model_dump(mode="json"))
     if key:
-        cached = idempotency.lookup(db, key, user.id)
+        cached = idempotency.replay(
+            db,
+            key=key,
+            user_id=user.id,
+            method=request.method,
+            path=request.url.path,
+            request_hash=request_hash,
+        )
         if cached is not None:
-            return JSONResponse(status_code=cached[0], content=cached[1])
+            return JSONResponse(status_code=cached.status_code, content=cached.body)
 
     animal = _get_animal(db, animal_id)
     data = payload.model_dump(exclude_unset=True)
@@ -198,6 +220,7 @@ def update_animal(
             user_id=user.id,
             method=request.method,
             path=request.url.path,
+            request_hash=request_hash,
             status_code=status.HTTP_200_OK,
             body=body,
         )
@@ -208,7 +231,7 @@ def update_animal(
 def animal_delete_check(
     animal_id: int,
     db: Annotated[Session, Depends(get_db)],
-    _: Annotated[User, Depends(get_current_user)],
+    _: Annotated[User, Depends(require_permission(READ))],
 ) -> DeleteDetailOut:
     animal = _get_animal(db, animal_id)
     citas = (

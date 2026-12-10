@@ -1,5 +1,6 @@
 package com.medvet.android.feature.users
 
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.medvet.android.core.network.ApiFailure
@@ -27,8 +28,14 @@ data class UsersUiState(
 @HiltViewModel
 class UsersViewModel @Inject constructor(
     private val repository: UsersRepository,
+    private val savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
-    private val _uiState = MutableStateFlow(UsersUiState())
+    private val query = savedStateHandle.getStateFlow("query", "")
+    private val includeInactive = savedStateHandle.getStateFlow("include_inactive", false)
+
+    private val _uiState = MutableStateFlow(
+        UsersUiState(query = query.value, includeInactive = includeInactive.value),
+    )
     val uiState: StateFlow<UsersUiState> = _uiState.asStateFlow()
 
     private var searchJob: Job? = null
@@ -40,8 +47,7 @@ class UsersViewModel @Inject constructor(
     fun refresh() {
         _uiState.update { it.copy(loading = true, error = null) }
         viewModelScope.launch {
-            val current = _uiState.value
-            repository.list(current.query, current.includeInactive)
+            repository.list(query.value, includeInactive.value)
                 .onSuccess { users -> _uiState.update { it.copy(items = users, loading = false) } }
                 .onFailure { error ->
                     _uiState.update { it.copy(loading = false, error = error as? ApiFailure) }
@@ -50,6 +56,7 @@ class UsersViewModel @Inject constructor(
     }
 
     fun onQueryChange(value: String) {
+        savedStateHandle["query"] = value
         _uiState.update { it.copy(query = value) }
         searchJob?.cancel()
         searchJob = viewModelScope.launch {
@@ -59,26 +66,50 @@ class UsersViewModel @Inject constructor(
     }
 
     fun onIncludeInactiveChange(value: Boolean) {
+        savedStateHandle["include_inactive"] = value
         _uiState.update { it.copy(includeInactive = value) }
         refresh()
     }
 
-    fun createUser(username: String, password: String, email: String?, fullName: String, role: String) {
+    fun createUser(
+        username: String,
+        password: String,
+        email: String?,
+        fullName: String,
+        role: String,
+        onResult: (Boolean) -> Unit,
+    ) {
         viewModelScope.launch {
             repository.create(username, password, email, fullName, role)
-                .onSuccess { _uiState.update { it.copy(saved = true, error = null) }; refresh() }
+                .onSuccess {
+                    _uiState.update { it.copy(saved = true, error = null) }
+                    refresh()
+                    onResult(true)
+                }
                 .onFailure { error ->
                     _uiState.update { it.copy(saved = false, error = error as? ApiFailure) }
+                    onResult(false)
                 }
         }
     }
 
-    fun updateUser(id: Int, email: String?, fullName: String, role: String) {
+    fun updateUser(
+        id: Int,
+        email: String?,
+        fullName: String,
+        role: String,
+        onResult: (Boolean) -> Unit,
+    ) {
         viewModelScope.launch {
             repository.update(id, email, fullName, role)
-                .onSuccess { _uiState.update { it.copy(saved = true, error = null) }; refresh() }
+                .onSuccess {
+                    _uiState.update { it.copy(saved = true, error = null) }
+                    refresh()
+                    onResult(true)
+                }
                 .onFailure { error ->
                     _uiState.update { it.copy(saved = false, error = error as? ApiFailure) }
+                    onResult(false)
                 }
         }
     }
@@ -103,12 +134,16 @@ class UsersViewModel @Inject constructor(
         }
     }
 
-    fun resetPassword(id: Int, newPassword: String) {
+    fun resetPassword(id: Int, newPassword: String, onResult: (Boolean) -> Unit) {
         viewModelScope.launch {
             repository.resetPassword(id, newPassword)
-                .onSuccess { _uiState.update { it.copy(saved = true, error = null) } }
+                .onSuccess {
+                    _uiState.update { it.copy(saved = true, error = null) }
+                    onResult(true)
+                }
                 .onFailure { error ->
                     _uiState.update { it.copy(saved = false, error = error as? ApiFailure) }
+                    onResult(false)
                 }
         }
     }

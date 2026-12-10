@@ -1,13 +1,13 @@
 import csv
 import io
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import JSONResponse, StreamingResponse
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.api.deps import require_permission
 from app.core import idempotency
@@ -66,6 +66,16 @@ def _duplicate_name(db: Session, client: Client) -> bool:
     return bool(db.scalar(stmt))
 
 
+_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _csv_cell(value: object) -> str:
+    text = "" if value is None else str(value)
+    if text.startswith(_FORMULA_PREFIXES):
+        return "'" + text
+    return text
+
+
 @router.get("/export.csv")
 def export_clients_csv(
     db: Annotated[Session, Depends(get_db)],
@@ -73,6 +83,7 @@ def export_clients_csv(
 ) -> StreamingResponse:
     rows = db.scalars(select(Client).order_by(Client.name)).all()
     buffer = io.StringIO()
+    buffer.write("\ufeff")
     writer = csv.writer(buffer)
     writer.writerow(
         ["id", "nombre", "cedula", "email", "telefono", "celular", "ciudad", "pais", "nota"],
@@ -80,15 +91,15 @@ def export_clients_csv(
     for client in rows:
         writer.writerow(
             [
-                client.id,
-                client.name,
-                client.cedula,
-                client.email or "",
-                client.phone,
-                client.cellphone,
-                client.city,
-                client.country,
-                client.note,
+                _csv_cell(client.id),
+                _csv_cell(client.name),
+                _csv_cell(client.cedula),
+                _csv_cell(client.email),
+                _csv_cell(client.phone),
+                _csv_cell(client.cellphone),
+                _csv_cell(client.city),
+                _csv_cell(client.country),
+                _csv_cell(client.note),
             ],
         )
     buffer.seek(0)
@@ -108,7 +119,7 @@ def list_clients(
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
 ) -> ClientListOut:
-    stmt = select(Client)
+    stmt = select(Client).options(selectinload(Client.contacts))
     if q and q.strip():
         term = f"%{q.strip()}%"
         stmt = stmt.where(
@@ -141,10 +152,18 @@ def create_client(
     user: Annotated[User, Depends(require_permission(ADD))],
 ) -> Response | Client:
     key = request.headers.get("Idempotency-Key")
+    request_hash = idempotency.fingerprint(payload.model_dump(mode="json"))
     if key:
-        cached = idempotency.lookup(db, key, user.id)
+        cached = idempotency.replay(
+            db,
+            key=key,
+            user_id=user.id,
+            method=request.method,
+            path=request.url.path,
+            request_hash=request_hash,
+        )
         if cached is not None:
-            return JSONResponse(status_code=cached[0], content=cached[1])
+            return JSONResponse(status_code=cached.status_code, content=cached.body)
 
     data = payload.model_dump(exclude={"contacts"})
     client = Client(**data)
@@ -173,6 +192,7 @@ def create_client(
             user_id=user.id,
             method=request.method,
             path=request.url.path,
+            request_hash=request_hash,
             status_code=status.HTTP_201_CREATED,
             body=body,
         )
@@ -197,10 +217,18 @@ def update_client(
     user: Annotated[User, Depends(require_permission(CHANGE))],
 ) -> Response | Client:
     key = request.headers.get("Idempotency-Key")
+    request_hash = idempotency.fingerprint(payload.model_dump(mode="json"))
     if key:
-        cached = idempotency.lookup(db, key, user.id)
+        cached = idempotency.replay(
+            db,
+            key=key,
+            user_id=user.id,
+            method=request.method,
+            path=request.url.path,
+            request_hash=request_hash,
+        )
         if cached is not None:
-            return JSONResponse(status_code=cached[0], content=cached[1])
+            return JSONResponse(status_code=cached.status_code, content=cached.body)
 
     client = _get_client(db, client_id)
     data = payload.model_dump(exclude_unset=True)
@@ -208,6 +236,7 @@ def update_client(
     _apply_fields(client, data)
     if contacts is not None:
         _replace_contacts(db, client, contacts)
+        client.updated_at = datetime.now(UTC)
     try:
         db.commit()
     except IntegrityError as exc:
@@ -230,6 +259,7 @@ def update_client(
             user_id=user.id,
             method=request.method,
             path=request.url.path,
+            request_hash=request_hash,
             status_code=status.HTTP_200_OK,
             body=body,
         )

@@ -1,3 +1,4 @@
+import secrets
 from collections.abc import Callable
 from typing import Any
 
@@ -7,11 +8,14 @@ from app.models.user import User
 
 API = "/api/v1/users"
 
+CLAVE_ALTA = secrets.token_urlsafe(16)
+CLAVE_RESET = secrets.token_urlsafe(16)
+
 
 def _payload(**overrides: Any) -> dict[str, Any]:
     base: dict[str, Any] = {
         "username": "nuevo.vet",
-        "password": "clave-segura-1",
+        "password": CLAVE_ALTA,
         "email": "Nuevo@MedVet.local",
         "full_name": "Nuevo Vet",
         "role": "veterinario",
@@ -147,7 +151,7 @@ def test_admin_cambia_clave_y_revoca_sesiones(
 
     reset = client.post(
         f"{API}/{vet_user.id}/password",
-        json={"new_password": "clave-nueva-123"},
+        json={"new_password": CLAVE_RESET},
         headers=headers,
     )
     assert reset.status_code == 204
@@ -160,7 +164,7 @@ def test_admin_cambia_clave_y_revoca_sesiones(
 
     nuevo = client.post(
         "/api/v1/auth/login",
-        json={"username": vet_user.username, "password": "clave-nueva-123"},
+        json={"username": vet_user.username, "password": CLAVE_RESET},
     )
     assert nuevo.status_code == 200
 

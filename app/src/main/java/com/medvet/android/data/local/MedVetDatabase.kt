@@ -14,7 +14,7 @@ import androidx.room.TypeConverters
         AnimalEntity::class,
         PendingSyncOpEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)

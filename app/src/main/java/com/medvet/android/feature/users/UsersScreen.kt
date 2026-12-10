@@ -1,32 +1,33 @@
 package com.medvet.android.feature.users
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,18 +41,18 @@ import com.medvet.android.domain.model.Permissions
 import com.medvet.android.domain.model.UserAccount
 import com.medvet.android.domain.model.UserRole
 import com.medvet.android.ui.label
-import com.medvet.android.ui.messageRes
+import com.medvet.android.ui.messageText
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun UsersScreen(
     user: UserAccount,
     viewModel: UsersViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    var editorTarget by remember { mutableStateOf<UserAccount?>(null) }
-    var editorOpen by remember { mutableStateOf(false) }
-    var passwordTarget by remember { mutableStateOf<UserAccount?>(null) }
+    var editorId by rememberSaveable { mutableStateOf<Int?>(null) }
+    var passwordId by rememberSaveable { mutableStateOf<Int?>(null) }
+    val editorTarget = state.items.firstOrNull { it.id == editorId }
+    val passwordTarget = state.items.firstOrNull { it.id == passwordId }
 
     val canChange = user.hasPermission(Permissions.USER_CHANGE)
     val canAdd = user.hasPermission(Permissions.USER_ADD)
@@ -60,20 +61,10 @@ fun UsersScreen(
         if (state.saved) viewModel.consumeSaved()
     }
 
-    Scaffold(
-        topBar = { TopAppBar(title = { Text(stringResource(R.string.users_title)) }) },
-        floatingActionButton = {
-            if (canAdd) {
-                FloatingActionButton(onClick = { editorTarget = null; editorOpen = true }) {
-                    Text("+")
-                }
-            }
-        },
-    ) { padding ->
+    Box(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -90,7 +81,7 @@ fun UsersScreen(
                 label = { Text(stringResource(R.string.users_include_inactive)) },
             )
             state.error?.let {
-                Text(text = stringResource(it.messageRes()), color = MaterialTheme.colorScheme.error)
+                Text(text = it.messageText(), color = MaterialTheme.colorScheme.error)
             }
 
             if (state.items.isEmpty() && !state.loading) {
@@ -102,39 +93,52 @@ fun UsersScreen(
                     UserCard(
                         user = item,
                         canChange = canChange,
-                        onEdit = { editorTarget = item; editorOpen = true },
+                        onEdit = { editorId = item.id },
                         onToggleActive = {
                             if (item.isActive) viewModel.deactivate(item.id) else viewModel.activate(item.id)
                         },
-                        onResetPassword = { passwordTarget = item },
+                        onResetPassword = { passwordId = item.id },
                     )
                 }
             }
         }
+        if (canAdd) {
+            FloatingActionButton(
+                onClick = { editorId = -1 },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(16.dp),
+            ) { Text("+") }
+        }
     }
 
-    if (editorOpen) {
+    if (editorId != null) {
         UserEditorDialog(
             existing = editorTarget,
-            onDismiss = { editorOpen = false },
+            isAdmin = user.role == UserRole.ADMIN,
+            onDismiss = { editorId = null },
             onSubmit = { username, password, email, fullName, role ->
+                val onResult: (Boolean) -> Unit = { accepted -> if (accepted) editorId = null }
                 val target = editorTarget
                 if (target == null) {
-                    viewModel.createUser(username, password, email, fullName, role)
+                    viewModel.createUser(username, password, email, fullName, role, onResult)
                 } else {
-                    viewModel.updateUser(target.id, email, fullName, role)
+                    viewModel.updateUser(target.id, email, fullName, role, onResult)
                 }
-                editorOpen = false
             },
         )
     }
 
-    passwordTarget?.let { target ->
+    if (passwordId != null) {
+        val targetId = passwordId
         PasswordDialog(
-            onDismiss = { passwordTarget = null },
+            onDismiss = { passwordId = null },
             onSubmit = { newPassword ->
-                viewModel.resetPassword(target.id, newPassword)
-                passwordTarget = null
+                if (targetId != null) {
+                    viewModel.resetPassword(targetId, newPassword) { accepted ->
+                        if (accepted) passwordId = null
+                    }
+                }
             },
         )
     }
@@ -148,7 +152,7 @@ private fun UserCard(
     onToggleActive: () -> Unit,
     onResetPassword: () -> Unit,
 ) {
-    var menuOpen by remember { mutableStateOf(false) }
+    var menuOpen by rememberSaveable { mutableStateOf(false) }
 
     Card(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -202,14 +206,22 @@ private fun UserCard(
 @Composable
 private fun UserEditorDialog(
     existing: UserAccount?,
+    isAdmin: Boolean,
     onDismiss: () -> Unit,
     onSubmit: (username: String, password: String, email: String?, fullName: String, role: String) -> Unit,
 ) {
-    var username by remember { mutableStateOf(existing?.username.orEmpty()) }
-    var password by remember { mutableStateOf("") }
-    var email by remember { mutableStateOf(existing?.email.orEmpty()) }
-    var fullName by remember { mutableStateOf(existing?.fullName.orEmpty()) }
-    var role by remember { mutableStateOf(existing?.role?.wire ?: UserRole.RECEPCION.wire) }
+    var username by rememberSaveable { mutableStateOf(existing?.username.orEmpty()) }
+    var password by rememberSaveable { mutableStateOf("") }
+    var email by rememberSaveable { mutableStateOf(existing?.email.orEmpty()) }
+    var fullName by rememberSaveable { mutableStateOf(existing?.fullName.orEmpty()) }
+    var role by rememberSaveable { mutableStateOf(existing?.role?.wire ?: UserRole.RECEPCION.wire) }
+
+    val roles = listOfNotNull(
+        if (isAdmin) UserRole.ADMIN else null,
+        UserRole.ADMINISTRACION,
+        UserRole.VETERINARIO,
+        UserRole.RECEPCION,
+    )
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -217,7 +229,12 @@ private fun UserEditorDialog(
             Text(stringResource(if (existing == null) R.string.users_new else R.string.users_edit))
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .imePadding(),
+            ) {
                 OutlinedTextField(
                     value = username,
                     onValueChange = { username = it },
@@ -247,7 +264,7 @@ private fun UserEditorDialog(
                     singleLine = true,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(UserRole.VETERINARIO, UserRole.RECEPCION, UserRole.ADMINISTRACION).forEach { option ->
+                    roles.forEach { option ->
                         FilterChip(
                             selected = role == option.wire,
                             onClick = { role = option.wire },
@@ -273,7 +290,7 @@ private fun UserEditorDialog(
 
 @Composable
 private fun PasswordDialog(onDismiss: () -> Unit, onSubmit: (String) -> Unit) {
-    var password by remember { mutableStateOf("") }
+    var password by rememberSaveable { mutableStateOf("") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -285,6 +302,10 @@ private fun PasswordDialog(onDismiss: () -> Unit, onSubmit: (String) -> Unit) {
                 label = { Text(stringResource(R.string.settings_new_password)) },
                 singleLine = true,
                 visualTransformation = PasswordVisualTransformation(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .imePadding(),
             )
         },
         confirmButton = {

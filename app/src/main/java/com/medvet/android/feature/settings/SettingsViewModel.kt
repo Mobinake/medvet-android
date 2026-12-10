@@ -3,7 +3,7 @@ package com.medvet.android.feature.settings
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.medvet.android.BuildConfig
-import com.medvet.android.core.datastore.ServerUrlStore
+import com.medvet.android.core.datastore.ServerUrlStorage
 import com.medvet.android.core.network.ApiFailure
 import com.medvet.android.core.session.AuthGateway
 import com.medvet.android.data.repository.ClinicConfigRepository
@@ -26,13 +26,14 @@ data class SettingsUiState(
     val clinicSaved: Boolean = false,
     val passwordError: ApiFailure? = null,
     val passwordSaved: Boolean = false,
+    val passwordSaveEvent: Int = 0,
 )
 
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
     private val auth: AuthGateway,
     private val clinicRepository: ClinicConfigRepository,
-    private val serverUrlStore: ServerUrlStore,
+    private val serverUrlStore: ServerUrlStorage,
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(SettingsUiState())
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
@@ -57,7 +58,7 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun saveClinic(currencySymbol: String, pagination: String, documentFooter: String) {
-        val parsedPagination = pagination.trim().toIntOrNull()?.coerceAtLeast(1) ?: 1
+        val parsedPagination = pagination.trim().toIntOrNull()?.coerceIn(1, 100) ?: 1
         viewModelScope.launch {
             clinicRepository.update(currencySymbol, parsedPagination, documentFooter)
                 .onSuccess { config ->
@@ -85,7 +86,15 @@ class SettingsViewModel @Inject constructor(
     fun changePassword(currentPassword: String, newPassword: String) {
         viewModelScope.launch {
             auth.changePassword(currentPassword, newPassword)
-                .onSuccess { _uiState.update { it.copy(passwordSaved = true, passwordError = null) } }
+                .onSuccess {
+                    _uiState.update {
+                        it.copy(
+                            passwordSaved = true,
+                            passwordError = null,
+                            passwordSaveEvent = it.passwordSaveEvent + 1,
+                        )
+                    }
+                }
                 .onFailure { error ->
                     _uiState.update { it.copy(passwordSaved = false, passwordError = error as? ApiFailure) }
                 }
@@ -99,6 +108,7 @@ class SettingsViewModel @Inject constructor(
                 serverUrlInvalid = false,
                 clinicSaved = false,
                 passwordSaved = false,
+                passwordSaveEvent = 0,
             )
         }
     }
