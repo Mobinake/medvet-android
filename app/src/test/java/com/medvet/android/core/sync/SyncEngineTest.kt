@@ -888,6 +888,9 @@ private class FakeApi : MedVetApi {
     ): com.medvet.android.data.remote.dto.AttachmentDto =
         throw UnsupportedOperationException("no usado")
 
+    override suspend fun downloadExamAttachment(id: Int): okhttp3.ResponseBody =
+        throw UnsupportedOperationException("no usado")
+
     override suspend fun whatsappReminders(
         boosterDays: Int,
         unpaidDays: Int,
