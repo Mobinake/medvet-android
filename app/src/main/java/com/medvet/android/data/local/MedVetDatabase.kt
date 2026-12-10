@@ -29,4 +29,6 @@ abstract class MedVetDatabase : RoomDatabase() {
     abstract fun appointmentDao(): AppointmentDao
 
     abstract fun pendingOpDao(): PendingOpDao
+
+    abstract fun searchDao(): SearchDao
 }

@@ -3,6 +3,7 @@ package com.medvet.android.feature.shell
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -45,6 +46,8 @@ import com.medvet.android.feature.clients.ClientFormScreen
 import com.medvet.android.feature.clients.ClientsScreen
 import com.medvet.android.feature.dashboard.DashboardScreen
 import com.medvet.android.feature.profile.ProfileScreen
+import com.medvet.android.feature.reminders.RemindersScreen
+import com.medvet.android.feature.search.SearchScreen
 import com.medvet.android.feature.settings.SettingsScreen
 import com.medvet.android.feature.users.UsersScreen
 import com.medvet.android.ui.SessionViewModel
@@ -97,6 +100,20 @@ fun MainShell(
                     navigationIcon = {
                         IconButton(onClick = { scope.launch { drawerState.open() } }) {
                             Icon(Icons.Filled.Menu, contentDescription = null)
+                        }
+                    },
+                    actions = {
+                        if (NavSection.SEARCH.isVisibleFor(user)) {
+                            IconButton(
+                                onClick = {
+                                    navController.navigate(SearchRoute) { launchSingleTop = true }
+                                },
+                            ) {
+                                Icon(
+                                    Icons.Filled.Search,
+                                    contentDescription = stringResource(R.string.nav_search),
+                                )
+                            }
                         }
                     },
                 )
@@ -227,6 +244,30 @@ fun MainShell(
                         ForbiddenScreen()
                     }
                 }
+                composable<SearchRoute> {
+                    if (NavSection.SEARCH.isVisibleFor(user)) {
+                        SearchScreen(
+                            onOpenClient = { localId ->
+                                navController.navigate(ClientDetailRoute(localId))
+                            },
+                            onOpenAnimal = { localId ->
+                                navController.navigate(AnimalDetailRoute(localId))
+                            },
+                            onOpenAppointment = { localId ->
+                                navController.navigate(AppointmentDetailRoute(localId))
+                            },
+                        )
+                    } else {
+                        ForbiddenScreen()
+                    }
+                }
+                composable<RemindersRoute> {
+                    if (NavSection.REMINDERS.isVisibleFor(user)) {
+                        RemindersScreen()
+                    } else {
+                        ForbiddenScreen()
+                    }
+                }
                 composable<UsersRoute> {
                     if (user.hasPermission(Permissions.USER_VIEW)) {
                         UsersScreen(user = user)
@@ -272,6 +313,8 @@ private fun NavBackStackEntry?.currentSection(): NavSection {
             entry.destination.hasRoute<AppointmentDetailRoute>() ||
             entry.destination.hasRoute<AppointmentFormRoute>() -> NavSection.AGENDA
         entry.destination.hasRoute<UsersRoute>() -> NavSection.USERS
+        entry.destination.hasRoute<SearchRoute>() -> NavSection.SEARCH
+        entry.destination.hasRoute<RemindersRoute>() -> NavSection.REMINDERS
         entry.destination.hasRoute<SettingsRoute>() -> NavSection.SETTINGS
         else -> NavSection.PROFILE
     }
@@ -282,6 +325,8 @@ private fun NavSection.route(): Any = when (this) {
     NavSection.CLIENTS -> ClientsRoute
     NavSection.ANIMALS -> AnimalsRoute
     NavSection.AGENDA -> AgendaRoute
+    NavSection.SEARCH -> SearchRoute
+    NavSection.REMINDERS -> RemindersRoute
     NavSection.USERS -> UsersRoute
     NavSection.SETTINGS -> SettingsRoute
     NavSection.PROFILE -> ProfileRoute

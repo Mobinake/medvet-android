@@ -620,6 +620,15 @@ private class FakeApi : MedVetApi {
 
     override suspend fun deleteAppointment(id: Int): retrofit2.Response<AppointmentDeleteResultDto> =
         throw UnsupportedOperationException("no usado")
+
+    override suspend fun search(query: String): com.medvet.android.data.remote.dto.SearchResultDto =
+        throw UnsupportedOperationException("no usado")
+
+    override suspend fun whatsappReminders(
+        boosterDays: Int,
+        unpaidDays: Int,
+    ): com.medvet.android.data.remote.dto.WhatsAppRemindersDto =
+        throw UnsupportedOperationException("no usado")
 }
 
 class FakeAuth(permissions: Set<String>) : AuthGateway {

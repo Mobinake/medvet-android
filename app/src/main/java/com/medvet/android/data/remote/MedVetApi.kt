@@ -24,7 +24,9 @@ import com.medvet.android.data.remote.dto.LoginRequestDto
 import com.medvet.android.data.remote.dto.MeDto
 import com.medvet.android.data.remote.dto.PulseDto
 import com.medvet.android.data.remote.dto.RefreshRequestDto
+import com.medvet.android.data.remote.dto.SearchResultDto
 import com.medvet.android.data.remote.dto.TokenResponseDto
+import com.medvet.android.data.remote.dto.WhatsAppRemindersDto
 import com.medvet.android.data.remote.dto.UserCreateDto
 import com.medvet.android.data.remote.dto.UserDto
 import com.medvet.android.data.remote.dto.UserPageDto
@@ -186,4 +188,13 @@ interface MedVetApi {
 
     @DELETE("api/v1/appointments/{id}")
     suspend fun deleteAppointment(@Path("id") id: Int): Response<AppointmentDeleteResultDto>
+
+    @GET("api/v1/search")
+    suspend fun search(@Query("q") query: String): SearchResultDto
+
+    @GET("api/v1/reminders/whatsapp")
+    suspend fun whatsappReminders(
+        @Query("booster_days") boosterDays: Int,
+        @Query("unpaid_days") unpaidDays: Int,
+    ): WhatsAppRemindersDto
 }

@@ -21,8 +21,10 @@
     <string name="error_required">Preencha este campo.</string>
 
     <string name="nav_home">Início</string>
+    <string name="nav_search">Buscar</string>
     <string name="nav_clients">Clientes</string>
     <string name="nav_animals">Animais</string>
+    <string name="nav_reminders">Lembretes</string>
     <string name="nav_users">Usuários</string>
     <string name="nav_settings">Configurações</string>
     <string name="nav_profile">Perfil</string>
@@ -140,4 +142,25 @@
     <string name="appointment_overlap">Horário ocupado</string>
     <string name="appointment_invalid_time">A hora de fim deve ser posterior à de início.</string>
     <string name="appointment_saved">Consulta salva.</string>
+
+    <string name="search_hint">Buscar cliente, animal ou consulta</string>
+    <string name="search_empty">Nenhuma coincidência.</string>
+    <string name="search_offline_notice">Sem conexão: são mostrados apenas os resultados salvos no dispositivo.</string>
+    <string name="search_result_unavailable">Esse resultado não está salvo no dispositivo.</string>
+    <string name="search_kind_client">Cliente</string>
+    <string name="search_kind_animal">Animal</string>
+    <string name="search_kind_appointment">Consulta</string>
+
+    <string name="reminders_booster_days">Dias reforço</string>
+    <string name="reminders_unpaid_days">Dias inadimplência</string>
+    <string name="reminders_apply">Atualizar</string>
+    <string name="reminders_invalid_days">Informe um número de dias entre 0 e 3650.</string>
+    <string name="reminders_summary">Reforços: %1$d · Inadimplências: %2$d · Clientes: %3$d</string>
+    <string name="reminders_phone_summary">Com telefone: %1$d · Sem telefone: %2$d</string>
+    <string name="reminders_empty">Não há lembretes para estes filtros.</string>
+    <string name="reminders_phone_available">Telefone: %1$s</string>
+    <string name="reminders_phone_missing">Sem telefone</string>
+    <string name="reminders_badges">%1$d reforços · %2$d inadimplências</string>
+    <string name="reminders_open_whatsapp">Abrir WhatsApp</string>
+    <string name="reminders_whatsapp_missing">Não há nenhum app para abrir o WhatsApp.</string>
 </resources>

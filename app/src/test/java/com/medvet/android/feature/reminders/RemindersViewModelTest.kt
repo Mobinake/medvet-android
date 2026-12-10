@@ -1,0 +1,150 @@
+package com.medvet.android.feature.reminders
+
+import com.medvet.android.data.remote.dto.WhatsAppReminderDto
+import com.medvet.android.data.remote.dto.WhatsAppRemindersDto
+import com.medvet.android.domain.model.Permissions
+import com.medvet.android.domain.model.UserAccount
+import com.medvet.android.domain.model.UserRole
+import com.medvet.android.domain.navigation.NavSection
+import com.medvet.android.domain.navigation.visibleSections
+import com.medvet.android.testing.FakeMedVetApi
+import java.io.IOException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class RemindersViewModelTest {
+    private val dispatcher = StandardTestDispatcher()
+    private val api = FakeMedVetApi()
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(dispatcher)
+    }
+
+    @After
+    fun tearDown() {
+        Dispatchers.resetMain()
+    }
+
+    @Test
+    fun `carga inicial usa los filtros por defecto del backend`() = runTest {
+        api.remindersResult = dto()
+        val viewModel = RemindersViewModel(api)
+        advanceUntilIdle()
+
+        assertEquals(listOf(0 to 30), api.reminderFilters)
+        assertEquals(1, viewModel.state.value.bundle.reminders.size)
+        assertTrue(viewModel.state.value.bundle.reminders.first().hasPhone)
+    }
+
+    @Test
+    fun `los filtros invalidos no llegan al backend`() = runTest {
+        api.remindersResult = dto()
+        val viewModel = RemindersViewModel(api)
+        advanceUntilIdle()
+        api.reminderFilters.clear()
+
+        viewModel.onBoosterDaysChange("")
+        viewModel.apply()
+        advanceUntilIdle()
+
+        assertTrue(viewModel.state.value.invalidDays)
+        assertTrue(api.reminderFilters.isEmpty())
+    }
+
+    @Test
+    fun `los dias fuera de rango se rechazan`() = runTest {
+        val viewModel = RemindersViewModel(api)
+        advanceUntilIdle()
+
+        viewModel.onUnpaidDaysChange("99999")
+        viewModel.apply()
+        advanceUntilIdle()
+
+        assertTrue(viewModel.state.value.invalidDays)
+    }
+
+    @Test
+    fun `sin telefono el recordatorio no arma enlace`() = runTest {
+        api.remindersResult = dto(link = "", phone = "")
+        val viewModel = RemindersViewModel(api)
+        advanceUntilIdle()
+
+        val reminder = viewModel.state.value.bundle.reminders.first()
+        assertFalse(reminder.hasPhone)
+        assertEquals(1, viewModel.state.value.bundle.withoutPhone)
+    }
+
+    @Test
+    fun `un fallo de red deja el mensaje visible`() = runTest {
+        api.remindersError = IOException("sin red")
+        val viewModel = RemindersViewModel(api)
+        advanceUntilIdle()
+
+        assertEquals(com.medvet.android.R.string.error_network, viewModel.state.value.errorRes)
+        assertFalse(viewModel.state.value.loading)
+    }
+
+    @Test
+    fun `el veterinario no ve la seccion de recordatorios`() {
+        val vet = user(UserRole.VETERINARIO, setOf(Permissions.CLIENT_VIEW, Permissions.ANIMAL_VIEW))
+        val recepcion = user(UserRole.RECEPCION, setOf(Permissions.CLIENT_VIEW))
+
+        assertFalse(NavSection.REMINDERS.isVisibleFor(vet))
+        assertFalse(visibleSections(vet).contains(NavSection.REMINDERS))
+        assertTrue(NavSection.REMINDERS.isVisibleFor(recepcion))
+        assertFalse(NavSection.REMINDERS.isVisibleFor(user(UserRole.RECEPCION, setOf(Permissions.ANIMAL_VIEW))))
+    }
+
+    @Test
+    fun `la busqueda se habilita con cualquiera de los tres permisos`() {
+        assertTrue(NavSection.SEARCH.isVisibleFor(user(UserRole.VETERINARIO, setOf(Permissions.ANIMAL_VIEW))))
+        assertFalse(NavSection.SEARCH.isVisibleFor(user(UserRole.RECEPCION, setOf(Permissions.USER_VIEW))))
+    }
+
+    private fun user(role: UserRole, permissions: Set<String>) = UserAccount(
+        id = 1,
+        username = "user",
+        email = null,
+        fullName = "User",
+        role = role,
+        isActive = true,
+        permissions = permissions,
+    )
+
+    private fun dto(link: String = "https://wa.me/595981111111?text=hola", phone: String = "595981111111") =
+        WhatsAppRemindersDto(
+            boosterDays = 0,
+            unpaidDays = 30,
+            items = listOf(
+                WhatsAppReminderDto(
+                    ownerId = 1,
+                    ownerName = "Ana",
+                    phone = phone,
+                    link = link,
+                    message = "Hola",
+                    lines = listOf("Refuerzo de vacuna"),
+                    boosters = 1,
+                    unpaid = 0,
+                    total = 1,
+                ),
+            ),
+            boosters = 1,
+            unpaid = 0,
+            clients = 1,
+            withPhone = if (link.isBlank()) 0 else 1,
+            withoutPhone = if (link.isBlank()) 1 else 0,
+        )
+}

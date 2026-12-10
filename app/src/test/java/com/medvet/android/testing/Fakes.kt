@@ -50,12 +50,14 @@ import com.medvet.android.data.remote.dto.LoginRequestDto
 import com.medvet.android.data.remote.dto.MeDto
 import com.medvet.android.data.remote.dto.PulseDto
 import com.medvet.android.data.remote.dto.RefreshRequestDto
+import com.medvet.android.data.remote.dto.SearchResultDto
 import com.medvet.android.data.remote.dto.SpecieDto
 import com.medvet.android.data.remote.dto.TokenResponseDto
 import com.medvet.android.data.remote.dto.UserCreateDto
 import com.medvet.android.data.remote.dto.UserDto
 import com.medvet.android.data.remote.dto.UserPageDto
 import com.medvet.android.data.remote.dto.UserUpdateDto
+import com.medvet.android.data.remote.dto.WhatsAppRemindersDto
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
@@ -334,6 +336,29 @@ class FakeMedVetApi : MedVetApi {
 
     override suspend fun deleteAppointment(id: Int): retrofit2.Response<AppointmentDeleteResultDto> =
         retrofit2.Response.success(AppointmentDeleteResultDto("deleted"))
+
+    var searchResult: SearchResultDto = SearchResultDto()
+    var searchError: Throwable? = null
+    val searchQueries = mutableListOf<String>()
+
+    override suspend fun search(query: String): SearchResultDto {
+        searchQueries += query
+        searchError?.let { throw it }
+        return searchResult
+    }
+
+    var remindersResult: WhatsAppRemindersDto = WhatsAppRemindersDto()
+    var remindersError: Throwable? = null
+    val reminderFilters = mutableListOf<Pair<Int, Int>>()
+
+    override suspend fun whatsappReminders(
+        boosterDays: Int,
+        unpaidDays: Int,
+    ): WhatsAppRemindersDto {
+        reminderFilters += boosterDays to unpaidDays
+        remindersError?.let { throw it }
+        return remindersResult
+    }
 
     override suspend fun refresh(body: RefreshRequestDto): TokenResponseDto = TODO("no usado")
 
