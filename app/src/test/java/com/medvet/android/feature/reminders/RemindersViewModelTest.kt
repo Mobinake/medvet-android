@@ -98,6 +98,37 @@ class RemindersViewModelTest {
     }
 
     @Test
+    fun `un recordatorio sin enlace no habilita abrir whatsapp`() {
+        listOf("", "   ").forEach { link ->
+            val reminder = WhatsAppReminder.from(reminderDto(link = link, phone = ""))
+
+            assertFalse(reminder.hasPhone)
+        }
+    }
+
+    @Test
+    fun `el enlace wa me se conserva tal cual para el intent`() {
+        val link = "https://wa.me/595981111111?text=Hola%20Ana"
+
+        val reminder = WhatsAppReminder.from(reminderDto(link = link, phone = "595981111111"))
+
+        assertTrue(reminder.hasPhone)
+        assertEquals(link, reminder.waUrl)
+    }
+
+    private fun reminderDto(link: String, phone: String) = WhatsAppReminderDto(
+        ownerId = 1,
+        ownerName = "Ana",
+        phone = phone,
+        link = link,
+        message = "Hola",
+        lines = listOf("Refuerzo de vacuna"),
+        boosters = 1,
+        unpaid = 0,
+        total = 1,
+    )
+
+    @Test
     fun `el veterinario no ve la seccion de recordatorios`() {
         val vet = user(UserRole.VETERINARIO, setOf(Permissions.CLIENT_VIEW, Permissions.ANIMAL_VIEW))
         val recepcion = user(UserRole.RECEPCION, setOf(Permissions.CLIENT_VIEW))

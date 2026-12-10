@@ -3,6 +3,7 @@ package com.medvet.android.data.repository
 import com.medvet.android.core.network.ApiFailure
 import com.medvet.android.core.sync.SyncEngine
 import com.medvet.android.data.local.AppointmentEntity
+import com.medvet.android.data.local.PendingSyncOpEntity
 import com.medvet.android.data.local.SyncStatus
 import com.medvet.android.domain.model.AppointmentStatus
 import com.medvet.android.testing.FakeAppointmentDao
@@ -102,4 +103,161 @@ class AppointmentRepositoryTest {
         assertTrue(pending.rows.isEmpty())
         assertEquals(1, api.appointmentCreates.size)
     }
+
+    @Test
+    fun `retry de una cita fallida sin server id deja pending create y op create`() = runBlocking {
+        dao.upsert(stored(serverId = null, syncStatus = SyncStatus.FAILED_CONFLICT))
+
+        repository.retry("cita-1")
+
+        assertEquals(SyncStatus.PENDING_CREATE, dao.rows.getValue("cita-1").syncStatus)
+        assertEquals(SyncEngine.OP_CREATE, pending.rows.single().operation)
+        assertTrue(api.appointmentUpdates.isEmpty())
+        assertEquals(1, scheduler.requests)
+    }
+
+    @Test
+    fun `guardar de nuevo una cita fallida sin server id vuelve a pending create`() = runBlocking {
+        dao.upsert(
+            stored(
+                serverId = null,
+                syncStatus = SyncStatus.FAILED_CONFLICT,
+                consultationId = 55,
+            ),
+        )
+        api.appointmentCreateError = IOException("sin red")
+
+        repository.save(draft(localId = "cita-1"))
+
+        val saved = dao.rows.getValue("cita-1")
+        assertEquals(SyncStatus.PENDING_CREATE, saved.syncStatus)
+        assertEquals(55, saved.consultationId)
+        assertEquals(SyncEngine.OP_CREATE, pending.rows.single().operation)
+        assertTrue(api.appointmentUpdates.isEmpty())
+    }
+
+    @Test
+    fun `una transicion sin server id conserva la operacion de creacion`() = runBlocking {
+        dao.upsert(stored(serverId = null, syncStatus = SyncStatus.PENDING_CREATE))
+        pending.insert(
+            PendingSyncOpEntity(
+                id = "op-create",
+                entityType = SyncEngine.ENTITY_APPOINTMENT,
+                entityLocalId = "cita-1",
+                operation = SyncEngine.OP_CREATE,
+                idempotencyKey = "clave-create",
+                createdAt = 1L,
+            ),
+        )
+
+        val result = repository.transition("cita-1", AppointmentStatus.CONFIRMED)
+
+        assertTrue(result.isSuccess)
+        val stored = dao.rows.getValue("cita-1")
+        assertEquals(AppointmentStatus.CONFIRMED, stored.status)
+        assertEquals(SyncStatus.PENDING_CREATE, stored.syncStatus)
+        assertEquals(1, pending.rows.size)
+        assertEquals(SyncEngine.OP_CREATE, pending.rows.single().operation)
+        assertTrue(api.appointmentTransitions.isEmpty())
+        assertEquals(1, scheduler.requests)
+    }
+
+    @Test
+    fun `una transicion sin red conserva la operacion de transicion`() = runBlocking {
+        dao.upsert(stored())
+        api.appointmentTransitionError = IOException("sin red")
+
+        val result = repository.transition("cita-1", AppointmentStatus.CONFIRMED)
+
+        assertTrue(result.isSuccess)
+        val stored = dao.rows.getValue("cita-1")
+        assertEquals(AppointmentStatus.CONFIRMED, stored.status)
+        assertEquals(SyncStatus.PENDING_UPDATE, stored.syncStatus)
+        assertEquals(SyncEngine.OP_TRANSITION, pending.rows.single().operation)
+        assertEquals(1, scheduler.requests)
+    }
+
+    @Test
+    fun `borrar una cita creada offline limpia la fila y la cola`() = runBlocking {
+        dao.upsert(stored(serverId = null, syncStatus = SyncStatus.PENDING_CREATE))
+        pending.insert(
+            PendingSyncOpEntity(
+                id = "op-create",
+                entityType = SyncEngine.ENTITY_APPOINTMENT,
+                entityLocalId = "cita-1",
+                operation = SyncEngine.OP_CREATE,
+                idempotencyKey = "clave-create",
+                createdAt = 1L,
+            ),
+        )
+
+        repository.delete("cita-1")
+
+        assertTrue(dao.rows.isEmpty())
+        assertTrue(pending.rows.isEmpty())
+        assertEquals(0, api.deleteAppointmentCalls)
+    }
+
+    @Test
+    fun `borrar una cita sincronizada encola la operacion sin tocar el servidor`() = runBlocking {
+        dao.upsert(stored())
+
+        repository.delete("cita-1")
+
+        val row = dao.rows.getValue("cita-1")
+        assertEquals(SyncStatus.PENDING_UPDATE, row.syncStatus)
+        assertEquals(SyncEngine.OP_DELETE, pending.rows.single().operation)
+        assertEquals(0, api.deleteAppointmentCalls)
+        assertEquals(1, scheduler.requests)
+    }
+
+    @Test
+    fun `un 422 devuelve failure y deja la cita en failed conflict`() = runBlocking {
+        api.appointmentCreateError = httpError(
+            422,
+            """{"detail":"El horario de la cita no es valido."}""",
+        )
+
+        val result = repository.save(draft())
+
+        assertTrue(result.isFailure)
+        val failure = result.exceptionOrNull() as? ApiFailure.Validation
+        assertEquals("El horario de la cita no es valido.", failure?.detail)
+        assertEquals(SyncStatus.FAILED_CONFLICT, dao.rows.values.single().syncStatus)
+        assertEquals(1, pending.rows.size)
+        assertNotNull(pending.rows.single().lastError)
+    }
+
+    @Test
+    fun `un 403 devuelve failure sin marcar conflicto`() = runBlocking {
+        api.appointmentCreateError = httpError(403, """{"detail":"Permiso insuficiente"}""")
+
+        val result = repository.save(draft())
+
+        assertTrue(result.isFailure)
+        val failure = result.exceptionOrNull() as? ApiFailure.Forbidden
+        assertEquals("Permiso insuficiente", failure?.detail)
+        assertEquals(SyncStatus.PENDING_CREATE, dao.rows.values.single().syncStatus)
+        assertEquals(1, pending.rows.size)
+    }
+
+    private fun stored(
+        localId: String = "cita-1",
+        serverId: Int? = 10,
+        status: String = AppointmentStatus.PENDING,
+        syncStatus: SyncStatus = SyncStatus.SYNCED,
+        consultationId: Int? = null,
+    ) = AppointmentEntity(
+        localId = localId,
+        serverId = serverId,
+        animalLocalId = "animal-1",
+        animalServerId = 3,
+        consultationTypeName = "Consulta general",
+        startAt = Instant.parse("2026-12-09T09:00:00Z").toEpochMilli(),
+        endAt = Instant.parse("2026-12-09T10:00:00Z").toEpochMilli(),
+        status = status,
+        notes = "Control",
+        consultationId = consultationId,
+        syncStatus = syncStatus,
+    )
 }

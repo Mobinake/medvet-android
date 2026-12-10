@@ -334,8 +334,14 @@ class FakeMedVetApi : MedVetApi {
         return transitionedAppointment.copy(id = id, status = body.status)
     }
 
-    override suspend fun deleteAppointment(id: Int): retrofit2.Response<AppointmentDeleteResultDto> =
-        retrofit2.Response.success(AppointmentDeleteResultDto("deleted"))
+    var deleteAppointmentCalls = 0
+    val appointmentDeletes = mutableListOf<Int>()
+
+    override suspend fun deleteAppointment(id: Int): retrofit2.Response<AppointmentDeleteResultDto> {
+        deleteAppointmentCalls += 1
+        appointmentDeletes += id
+        return retrofit2.Response.success(AppointmentDeleteResultDto("deleted"))
+    }
 
     var searchResult: SearchResultDto = SearchResultDto()
     var searchError: Throwable? = null
