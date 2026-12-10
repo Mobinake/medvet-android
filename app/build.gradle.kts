@@ -50,6 +50,18 @@ android {
         compose = true
         buildConfig = true
     }
+    testOptions {
+        unitTests {
+            // Robolectric necesita recursos y assets reales para abrir SQLite en JVM (Room testing).
+            isIncludeAndroidResources = true
+        }
+    }
+    sourceSets {
+        // why: MigrationTestHelper lee los esquemas exportados desde assets. Los tests unitarios de
+        // Robolectric usan los assets fusionados de la variante debug, así que el directorio de
+        // esquemas se agrega sólo ahí (no viaja en release).
+        getByName("debug").assets.srcDir("$projectDir/schemas")
+    }
 }
 
 room {
@@ -94,6 +106,9 @@ dependencies {
     testImplementation(libs.turbine)
     testImplementation(platform(libs.okhttp.bom))
     testImplementation(libs.okhttp.mockwebserver3)
+    testImplementation(libs.androidx.room.testing)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.test.core)
 
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
