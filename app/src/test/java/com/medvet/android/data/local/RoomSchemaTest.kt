@@ -69,6 +69,86 @@ class RoomSchemaTest {
         }
     }
 
+    @Test
+    fun `la migracion 4 a 5 existe con el salto correcto`() {
+        assertEquals(4, MIGRATION_4_5.startVersion)
+        assertEquals(5, MIGRATION_4_5.endVersion)
+    }
+
+    @Test
+    fun `el esquema 5 conserva las columnas de appointments de la 4`() {
+        val previous = columns(schema(4), TABLE)
+        val current = columns(schema(5), TABLE)
+
+        assertEquals(previous, current)
+    }
+
+    @Test
+    fun `el esquema 5 agrega catalogos clinicos y servicios`() {
+        val clinicTables = listOf(
+            "consultation_types",
+            "vaccine_types",
+            "exam_categories",
+            "exam_names",
+            "consultations",
+            "vaccines",
+            "exams",
+            "exam_name_refs",
+        )
+        clinicTables.forEach { table ->
+            val fields = columns(schema(5), table)
+            assertTrue("la tabla $table quedo vacia", fields.isNotEmpty())
+        }
+
+        val consultation = columns(schema(5), "consultations")
+        listOf(
+            "localId",
+            "serverId",
+            "animalLocalId",
+            "serviceCost",
+            "paid",
+            "syncStatus",
+            "consultationTypeId",
+            "temperature",
+            "bodyweight",
+            "bodyCondition",
+            "hydration",
+            "mucousMembrane",
+            "palpableThyroid",
+            "auscultation",
+            "abdominalPalpation",
+            "additionalFindings",
+            "indications",
+        ).forEach { column ->
+            assertTrue("falta la columna $column en consultations", column in consultation)
+        }
+
+        val exam = columns(schema(5), "exams")
+        listOf("attachmentName", "attachmentLocalPath", "attachmentUrl", "attachmentUploaded").forEach { column ->
+            assertTrue("falta la columna $column en exams", column in exam)
+        }
+    }
+
+    @Test
+    fun `los servicios declaran la fk al animal con borrado en cascada`() {
+        listOf("consultations", "vaccines", "exams").forEach { table ->
+            val foreignKeys = entity(schema(5), table)["foreignKeys"]?.jsonArray.orEmpty().map { it.jsonObject }
+            val key = foreignKeys.firstOrNull { it["table"]?.jsonPrimitive?.content == "animals" }
+            assertTrue("$table no declara FK a animals", key != null)
+            assertEquals(listOf("animalLocalId"), key!!.stringList("columns"))
+            assertEquals("CASCADE", key["onDelete"]?.jsonPrimitive?.content)
+        }
+    }
+
+    @Test
+    fun `los examenes enlazan nombres por tabla intermedia con clave compuesta`() {
+        val refs = entity(schema(5), "exam_name_refs")
+        val primaryKey = refs["primaryKey"]?.jsonObject?.get("columnNames")?.jsonArray.orEmpty()
+            .map { it.jsonPrimitive.content }
+
+        assertEquals(listOf("examLocalId", "examNameLocalId"), primaryKey)
+    }
+
     private fun columns(schema: JsonObject, table: String): Set<String> =
         entity(schema, table)["fields"]?.jsonArray.orEmpty()
             .map { it.jsonObject["columnName"]?.jsonPrimitive?.content.orEmpty() }

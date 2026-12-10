@@ -20,6 +20,10 @@ interface SyncStateStore {
 
     suspend fun setLastAnimalsSync(value: String)
 
+    suspend fun lastClinicalSync(): String?
+
+    suspend fun setLastClinicalSync(value: String)
+
     suspend fun clear()
 }
 
@@ -30,6 +34,7 @@ class DataStoreSyncStateStore @Inject constructor(
     private companion object {
         val CLIENTS_KEY = stringPreferencesKey("clients_synced_at")
         val ANIMALS_KEY = stringPreferencesKey("animals_synced_at")
+        val CLINICAL_KEY = stringPreferencesKey("clinical_synced_at")
     }
 
     override suspend fun lastClientsSync(): String? = context.syncDataStore.data.first()[CLIENTS_KEY]
@@ -44,10 +49,17 @@ class DataStoreSyncStateStore @Inject constructor(
         context.syncDataStore.edit { it[ANIMALS_KEY] = value }
     }
 
+    override suspend fun lastClinicalSync(): String? = context.syncDataStore.data.first()[CLINICAL_KEY]
+
+    override suspend fun setLastClinicalSync(value: String) {
+        context.syncDataStore.edit { it[CLINICAL_KEY] = value }
+    }
+
     override suspend fun clear() {
         context.syncDataStore.edit { preferences ->
             preferences.remove(CLIENTS_KEY)
             preferences.remove(ANIMALS_KEY)
+            preferences.remove(CLINICAL_KEY)
         }
     }
 }

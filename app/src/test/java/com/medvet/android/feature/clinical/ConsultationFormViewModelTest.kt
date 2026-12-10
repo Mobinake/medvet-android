@@ -1,0 +1,185 @@
+package com.medvet.android.feature.clinical
+
+import androidx.lifecycle.SavedStateHandle
+import com.medvet.android.data.local.AppointmentEntity
+import com.medvet.android.data.local.ConsultationTypeEntity
+import com.medvet.android.data.local.SyncStatus
+import com.medvet.android.data.repository.AppointmentRepository
+import com.medvet.android.data.repository.ClinicalCatalogRepository
+import com.medvet.android.data.repository.ClinicalRepository
+import com.medvet.android.domain.model.AppointmentStatus
+import com.medvet.android.testing.FakeAppointmentDao
+import com.medvet.android.testing.FakeClinicalCatalogDao
+import com.medvet.android.testing.FakeConsultationDao
+import com.medvet.android.testing.FakeExamDao
+import com.medvet.android.testing.FakeMedVetApi
+import com.medvet.android.testing.FakePendingOpDao
+import com.medvet.android.testing.FakeSyncTrigger
+import com.medvet.android.testing.FakeTimelineDao
+import com.medvet.android.testing.FakeVaccineDao
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class ConsultationFormViewModelTest {
+    private val dispatcher = StandardTestDispatcher()
+    private val catalog = FakeClinicalCatalogDao()
+    private val consultations = FakeConsultationDao()
+    private val pending = FakePendingOpDao()
+    private val scheduler = FakeSyncTrigger()
+    private val appointments = FakeAppointmentDao()
+    private val api = FakeMedVetApi()
+
+    private val clinical = ClinicalRepository(
+        consultationDao = consultations,
+        vaccineDao = FakeVaccineDao(),
+        examDao = FakeExamDao(),
+        timelineDao = FakeTimelineDao(),
+        catalogDao = catalog,
+        pendingOpDao = pending,
+        scheduler = scheduler,
+    )
+    private val clinicalCatalog = ClinicalCatalogRepository(catalog, pending, scheduler)
+    private val appointmentRepository = AppointmentRepository(appointments, pending, scheduler, api)
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(dispatcher)
+        catalog.consultationTypes[2] = ConsultationTypeEntity(2, "Control", "150.00")
+    }
+
+    @After
+    fun tearDown() {
+        Dispatchers.resetMain()
+    }
+
+    private fun viewModel(appointmentLocalId: String? = null): ConsultationFormViewModel {
+        val args = if (appointmentLocalId == null) {
+            mapOf<String, Any>("animalLocalId" to "animal-1")
+        } else {
+            mapOf<String, Any>("animalLocalId" to "animal-1", "appointmentLocalId" to appointmentLocalId)
+        }
+        return ConsultationFormViewModel(
+            repository = clinical,
+            catalog = clinicalCatalog,
+            appointments = appointmentRepository,
+            savedStateHandle = SavedStateHandle(args),
+        )
+    }
+
+    @Test
+    fun `guardar arma la consulta con todos los campos clinicos`() = runTest(dispatcher) {
+        val viewModel = viewModel()
+        viewModel.update {
+            it.copy(
+                consultationTypeId = 2,
+                date = "2026-12-09",
+                title = "Control anual",
+                temperature = "38,5",
+                bodyweight = "12,3",
+                bodyCondition = "3",
+                hydration = "Normal",
+                mucousMembrane = "Rosadas",
+                palpableThyroid = "Sin alteraciones",
+                palpableThyroidNote = "Sin nódulos",
+                auscultation = "Normal",
+                auscultationNote = "Sin soplos",
+                abdominalPalpation = "Indolora",
+                abdominalPalpationNote = "Sin masas",
+                additionalFindings = "Dermatitis leve",
+                indications = "Control en 30 días",
+            )
+        }
+        var saved = false
+
+        viewModel.save { saved = true }
+        advanceUntilIdle()
+
+        assertTrue(saved)
+        val row = consultations.rows.values.single()
+        assertEquals("animal-1", row.animalLocalId)
+        assertEquals("Control", row.consultationTypeName)
+        assertEquals("150.00", row.serviceCost)
+        assertEquals("38.50", row.temperature)
+        assertEquals("12.30", row.bodyweight)
+        assertEquals("3", row.bodyCondition)
+        assertEquals("Sin nódulos", row.palpableThyroidNote)
+        assertEquals("Sin masas", row.abdominalPalpationNote)
+        assertEquals("Dermatitis leve", row.additionalFindings)
+        assertEquals(SyncStatus.PENDING_CREATE, row.syncStatus)
+        assertEquals(1, pending.rows.size)
+        assertEquals("consultation", pending.rows.single().entityType)
+        assertEquals(1, scheduler.requests)
+    }
+
+    @Test
+    fun `la temperatura fuera de rango no guarda y deja el error`() = runTest(dispatcher) {
+        val viewModel = viewModel()
+        viewModel.update { it.copy(consultationTypeId = 2, temperature = "50") }
+
+        viewModel.save { }
+        advanceUntilIdle()
+
+        assertTrue(consultations.rows.isEmpty())
+        assertNotNull(viewModel.uiState.value.error)
+    }
+
+    @Test
+    fun `el peso fuera de rango no guarda`() = runTest(dispatcher) {
+        val viewModel = viewModel()
+        viewModel.update { it.copy(consultationTypeId = 2, bodyweight = "0") }
+
+        viewModel.save { }
+        advanceUntilIdle()
+
+        assertTrue(consultations.rows.isEmpty())
+        assertNotNull(viewModel.uiState.value.error)
+    }
+
+    @Test
+    fun `sin tipo de consulta no guarda`() = runTest(dispatcher) {
+        val viewModel = viewModel()
+
+        viewModel.save { }
+        advanceUntilIdle()
+
+        assertTrue(consultations.rows.isEmpty())
+        assertEquals("Elegí el tipo de consulta.", viewModel.uiState.value.error)
+    }
+
+    @Test
+    fun `atender una cita deja la cita atendida y conserva el enlace`() = runTest(dispatcher) {
+        appointments.rows["cita-1"] = AppointmentEntity(
+            localId = "cita-1",
+            serverId = 10,
+            animalLocalId = "animal-1",
+            animalServerId = 5,
+            consultationTypeName = "Control",
+            startAt = 1_800_000_000_000L,
+            endAt = 1_800_000_400_000L,
+            status = AppointmentStatus.CONFIRMED,
+            syncStatus = SyncStatus.SYNCED,
+        )
+        val viewModel = viewModel("cita-1")
+        viewModel.update { it.copy(consultationTypeId = 2) }
+
+        viewModel.save { }
+        advanceUntilIdle()
+
+        assertEquals("cita-1", consultations.rows.values.single().appointmentLocalId)
+        assertEquals(AppointmentStatus.ATTENDED, appointments.rows["cita-1"]?.status)
+        assertEquals(SyncStatus.SYNCED, appointments.rows["cita-1"]?.syncStatus)
+    }
+}

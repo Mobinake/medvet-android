@@ -46,4 +46,10 @@ object Permissions {
     const val APPOINTMENT_ADD = "appointment.add_appointment"
     const val APPOINTMENT_CHANGE = "appointment.change_appointment"
     const val APPOINTMENT_DELETE = "appointment.delete_appointment"
+    const val CONSULTATION_VIEW = "service.view_consultation"
+    const val CONSULTATION_ADD = "service.add_consultation"
+    const val VACCINE_VIEW = "service.view_vaccine"
+    const val VACCINE_ADD = "service.add_vaccine"
+    const val EXAM_VIEW = "service.view_exam"
+    const val EXAM_ADD = "service.add_exam"
 }

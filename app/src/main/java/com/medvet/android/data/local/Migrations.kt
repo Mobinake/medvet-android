@@ -189,3 +189,184 @@ val MIGRATION_3_4 = object : Migration(3, 4) {
         )
     }
 }
+
+/**
+ * 4 -> 5: catalogos clinicos, servicios (consulta/vacuna/examen) y adjuntos locales de examen.
+ * Las tres tablas de servicio repiten las columnas comunes para no depender de herencia de Room.
+ */
+val MIGRATION_4_5 = object : Migration(4, 5) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `consultation_types` (
+                `id` INTEGER NOT NULL,
+                `name` TEXT NOT NULL,
+                `price` TEXT NOT NULL,
+                PRIMARY KEY(`id`)
+            )
+            """.trimIndent(),
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `vaccine_types` (
+                `id` INTEGER NOT NULL,
+                `name` TEXT NOT NULL,
+                `price` TEXT NOT NULL,
+                `vaccineForId` INTEGER,
+                `boosterFrequency` TEXT NOT NULL,
+                PRIMARY KEY(`id`)
+            )
+            """.trimIndent(),
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_vaccine_types_vaccineForId` ON `vaccine_types` (`vaccineForId`)")
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `exam_categories` (
+                `id` INTEGER NOT NULL,
+                `name` TEXT NOT NULL,
+                PRIMARY KEY(`id`)
+            )
+            """.trimIndent(),
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `exam_names` (
+                `localId` TEXT NOT NULL,
+                `serverId` INTEGER,
+                `name` TEXT NOT NULL,
+                `price` TEXT NOT NULL,
+                `categoryId` INTEGER NOT NULL,
+                PRIMARY KEY(`localId`)
+            )
+            """.trimIndent(),
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_exam_names_categoryId` ON `exam_names` (`categoryId`)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_exam_names_serverId` ON `exam_names` (`serverId`)")
+
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `consultations` (
+                `localId` TEXT NOT NULL,
+                `serverId` INTEGER,
+                `animalLocalId` TEXT NOT NULL,
+                `animalServerId` INTEGER,
+                `serviceType` TEXT NOT NULL,
+                `date` TEXT NOT NULL,
+                `serviceCost` TEXT,
+                `paid` INTEGER NOT NULL,
+                `serverCreatedAt` TEXT,
+                `serverUpdatedAt` TEXT,
+                `syncStatus` TEXT NOT NULL,
+                `updatedAt` INTEGER NOT NULL,
+                `consultationTypeId` INTEGER NOT NULL,
+                `consultationTypeName` TEXT NOT NULL,
+                `appointmentLocalId` TEXT,
+                `title` TEXT NOT NULL,
+                `temperature` TEXT,
+                `bodyweight` TEXT,
+                `bodyCondition` TEXT NOT NULL,
+                `hydration` TEXT NOT NULL,
+                `mucousMembrane` TEXT NOT NULL,
+                `palpableThyroid` TEXT NOT NULL,
+                `palpableThyroidNote` TEXT NOT NULL,
+                `auscultation` TEXT NOT NULL,
+                `auscultationNote` TEXT NOT NULL,
+                `abdominalPalpation` TEXT NOT NULL,
+                `abdominalPalpationNote` TEXT NOT NULL,
+                `additionalFindings` TEXT NOT NULL,
+                `indications` TEXT NOT NULL,
+                PRIMARY KEY(`localId`),
+                FOREIGN KEY(`animalLocalId`) REFERENCES `animals`(`localId`)
+                    ON UPDATE NO ACTION ON DELETE CASCADE
+            )
+            """.trimIndent(),
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_consultations_animalLocalId` ON `consultations` (`animalLocalId`)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_consultations_serverId` ON `consultations` (`serverId`)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_consultations_date` ON `consultations` (`date`)")
+
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `vaccines` (
+                `localId` TEXT NOT NULL,
+                `serverId` INTEGER,
+                `animalLocalId` TEXT NOT NULL,
+                `animalServerId` INTEGER,
+                `serviceType` TEXT NOT NULL,
+                `date` TEXT NOT NULL,
+                `serviceCost` TEXT,
+                `paid` INTEGER NOT NULL,
+                `serverCreatedAt` TEXT,
+                `serverUpdatedAt` TEXT,
+                `syncStatus` TEXT NOT NULL,
+                `updatedAt` INTEGER NOT NULL,
+                `vaccineTypeId` INTEGER NOT NULL,
+                `vaccineTypeName` TEXT NOT NULL,
+                `vaccineInConsultationId` INTEGER,
+                `lot` TEXT NOT NULL,
+                `booster` TEXT,
+                `boosterFrequency` TEXT NOT NULL,
+                `note` TEXT NOT NULL,
+                PRIMARY KEY(`localId`),
+                FOREIGN KEY(`animalLocalId`) REFERENCES `animals`(`localId`)
+                    ON UPDATE NO ACTION ON DELETE CASCADE
+            )
+            """.trimIndent(),
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_vaccines_animalLocalId` ON `vaccines` (`animalLocalId`)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_vaccines_serverId` ON `vaccines` (`serverId`)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_vaccines_date` ON `vaccines` (`date`)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_vaccines_booster` ON `vaccines` (`booster`)")
+
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `exams` (
+                `localId` TEXT NOT NULL,
+                `serverId` INTEGER,
+                `animalLocalId` TEXT NOT NULL,
+                `animalServerId` INTEGER,
+                `serviceType` TEXT NOT NULL,
+                `date` TEXT NOT NULL,
+                `serviceCost` TEXT,
+                `paid` INTEGER NOT NULL,
+                `serverCreatedAt` TEXT,
+                `serverUpdatedAt` TEXT,
+                `syncStatus` TEXT NOT NULL,
+                `updatedAt` INTEGER NOT NULL,
+                `examType` TEXT NOT NULL,
+                `note` TEXT NOT NULL,
+                `examInConsultationId` INTEGER,
+                `attachmentName` TEXT,
+                `attachmentLocalPath` TEXT,
+                `attachmentUrl` TEXT,
+                `attachmentUploaded` INTEGER NOT NULL,
+                PRIMARY KEY(`localId`),
+                FOREIGN KEY(`animalLocalId`) REFERENCES `animals`(`localId`)
+                    ON UPDATE NO ACTION ON DELETE CASCADE
+            )
+            """.trimIndent(),
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_exams_animalLocalId` ON `exams` (`animalLocalId`)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_exams_serverId` ON `exams` (`serverId`)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_exams_date` ON `exams` (`date`)")
+
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `exam_name_refs` (
+                `examLocalId` TEXT NOT NULL,
+                `examNameLocalId` TEXT NOT NULL,
+                `price` TEXT NOT NULL,
+                PRIMARY KEY(`examLocalId`, `examNameLocalId`),
+                FOREIGN KEY(`examLocalId`) REFERENCES `exams`(`localId`)
+                    ON UPDATE NO ACTION ON DELETE CASCADE,
+                FOREIGN KEY(`examNameLocalId`) REFERENCES `exam_names`(`localId`)
+                    ON UPDATE NO ACTION ON DELETE CASCADE
+            )
+            """.trimIndent(),
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_exam_name_refs_examLocalId` ON `exam_name_refs` (`examLocalId`)")
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_exam_name_refs_examNameLocalId` ON `exam_name_refs` (`examNameLocalId`)",
+        )
+    }
+}

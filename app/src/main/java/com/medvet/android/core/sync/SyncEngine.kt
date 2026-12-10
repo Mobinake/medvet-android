@@ -14,17 +14,41 @@ import com.medvet.android.data.local.ClientContactEntity
 import com.medvet.android.data.local.ClientDao
 import com.medvet.android.data.local.ClientEntity
 import com.medvet.android.data.local.ColorEntity
+import com.medvet.android.data.local.ConsultationDao
+import com.medvet.android.data.local.ConsultationEntity
+import com.medvet.android.data.local.ConsultationTypeEntity
+import com.medvet.android.data.local.ExamCategoryEntity
+import com.medvet.android.data.local.ExamDao
+import com.medvet.android.data.local.ExamEntity
+import com.medvet.android.data.local.ExamNameEntity
+import com.medvet.android.data.local.ExamNameRefEntity
+import com.medvet.android.data.local.ClinicalCatalogDao
 import com.medvet.android.data.local.PendingOpDao
 import com.medvet.android.data.local.PendingSyncOpEntity
 import com.medvet.android.data.local.SpecieEntity
 import com.medvet.android.data.local.SyncStatus
+import com.medvet.android.data.local.VaccineDao
+import com.medvet.android.data.local.VaccineEntity
+import com.medvet.android.data.local.VaccineTypeEntity
+import com.medvet.android.data.local.toService
 import com.medvet.android.data.remote.MedVetApi
 import com.medvet.android.data.remote.dto.AnimalDto
 import com.medvet.android.data.remote.dto.AnimalWriteDto
 import com.medvet.android.data.remote.dto.AppointmentTransitionDto
 import com.medvet.android.data.remote.dto.ClientDto
 import com.medvet.android.data.remote.dto.ClientWriteDto
+import com.medvet.android.data.remote.dto.ConsultationDto
+import com.medvet.android.data.remote.dto.ConsultationWriteDto
 import com.medvet.android.data.remote.dto.ContactDto
+import com.medvet.android.data.remote.dto.ExamDto
+import com.medvet.android.data.remote.dto.ExamNameWriteDto
+import com.medvet.android.data.remote.dto.ExamWriteDto
+import com.medvet.android.data.remote.dto.SyncPullRequestDto
+import com.medvet.android.data.remote.dto.SyncPushOperationDto
+import com.medvet.android.data.remote.dto.SyncPushRequestDto
+import com.medvet.android.data.remote.dto.VaccineDto
+import com.medvet.android.data.remote.dto.VaccineWriteDto
+import com.medvet.android.data.remote.dto.payloadOf
 import com.medvet.android.data.repository.toCreateDto
 import com.medvet.android.data.repository.toEntity
 import com.medvet.android.data.repository.toUpdateDto
@@ -35,6 +59,10 @@ import java.time.LocalDate
 import java.time.ZoneId
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.serialization.json.JsonObject
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
+import okhttp3.RequestBody.Companion.toRequestBody
 import retrofit2.HttpException
 
 @Singleton
@@ -47,6 +75,11 @@ class SyncEngine @Inject constructor(
     private val pendingOpDao: PendingOpDao,
     private val stateStore: SyncStateStore,
     private val auth: AuthGateway,
+    private val clinicalCatalogDao: ClinicalCatalogDao,
+    private val consultationDao: ConsultationDao,
+    private val vaccineDao: VaccineDao,
+    private val examDao: ExamDao,
+    private val attachmentStore: AttachmentStore,
 ) {
     suspend fun sync() {
         push()
@@ -54,14 +87,22 @@ class SyncEngine @Inject constructor(
     }
 
     suspend fun push() {
-        pendingOpDao.all().forEach { op ->
-            when (op.entityType) {
-                ENTITY_CLIENT -> pushClient(op)
-                ENTITY_ANIMAL -> pushAnimal(op)
-                ENTITY_APPOINTMENT -> pushAppointment(op)
-                else -> pendingOpDao.delete(op.id)
+        // why: el servidor exige el padre antes del hijo (animal -> servicio -> adjunto) — #12
+        pendingOpDao.all()
+            .sortedWith(compareBy({ pushPriority(it) }, { it.createdAt }))
+            .forEach { op ->
+                when (op.entityType) {
+                    ENTITY_CLIENT -> pushClient(op)
+                    ENTITY_ANIMAL -> pushAnimal(op)
+                    ENTITY_APPOINTMENT -> pushAppointment(op)
+                    ENTITY_EXAM_NAME -> pushExamName(op)
+                    ENTITY_CONSULTATION -> pushConsultation(op)
+                    ENTITY_VACCINE -> pushVaccine(op)
+                    ENTITY_EXAM -> pushExam(op)
+                    ENTITY_EXAM_ATTACHMENT -> pushAttachment(op)
+                    else -> pendingOpDao.delete(op.id)
+                }
             }
-        }
     }
 
     suspend fun pull() {
@@ -72,9 +113,166 @@ class SyncEngine @Inject constructor(
             pullClients()
         }
         pullAnimals()
+        // why: los servicios clinicos referencian animales; primero tienen que existir localmente — #12
+        pullClinical()
         if (currentPermissions().contains(PERMISSION_APPOINTMENT_VIEW)) {
             pullAppointments()
         }
+    }
+
+    private fun pushPriority(op: PendingSyncOpEntity): Int = when (op.entityType) {
+        ENTITY_CLIENT -> 0
+        ENTITY_ANIMAL -> 1
+        ENTITY_APPOINTMENT -> if (op.operation == OP_TRANSITION) 5 else 2
+        ENTITY_EXAM_NAME -> 3
+        ENTITY_CONSULTATION, ENTITY_VACCINE, ENTITY_EXAM -> 4
+        ENTITY_EXAM_ATTACHMENT -> 6
+        else -> 7
+    }
+
+    private suspend fun pullClinical() {
+        if (currentPermissions().none { it in CLINICAL_VIEW_PERMISSIONS }) return
+        pullClinicalCatalogs()
+        val response = api.pullClinical(SyncPullRequestDto(since = stateStore.lastClinicalSync()))
+        var complete = true
+        response.consultations.forEach { if (!upsertConsultation(it)) complete = false }
+        response.vaccines.forEach { if (!upsertVaccine(it)) complete = false }
+        response.exams.forEach { if (!upsertExam(it)) complete = false }
+        // why: si falta un animal local no se avanza el since para no perder el servicio en el proximo pull — #12
+        if (complete && response.serverTime.isNotBlank()) {
+            stateStore.setLastClinicalSync(response.serverTime)
+        }
+    }
+
+    private suspend fun pullClinicalCatalogs() {
+        clinicalCatalogDao.upsertConsultationTypes(
+            api.consultationTypes().map { ConsultationTypeEntity(it.id, it.name, it.price) },
+        )
+        clinicalCatalogDao.upsertVaccineTypes(
+            api.vaccineTypes().map {
+                VaccineTypeEntity(it.id, it.name, it.price, it.vaccineForId, it.boosterFrequency)
+            },
+        )
+        clinicalCatalogDao.upsertExamCategories(
+            api.examCategories().map { ExamCategoryEntity(it.id, it.name) },
+        )
+        clinicalCatalogDao.upsertExamNames(
+            api.examNames().map { dto ->
+                val existing = clinicalCatalogDao.examNameByServerId(dto.id)
+                (existing ?: ExamNameEntity("server-${dto.id}", dto.id, dto.name, dto.price, dto.categoryId))
+                    .copy(name = dto.name, price = dto.price, categoryId = dto.categoryId)
+            },
+        )
+    }
+
+    private suspend fun upsertConsultation(dto: ConsultationDto): Boolean {
+        val existing = consultationDao.findByServerId(dto.id)
+        if (existing != null && existing.syncStatus != SyncStatus.SYNCED) return true
+        val animalLocalId = animalDao.findByServerId(dto.animalId)?.localId ?: return false
+        consultationDao.upsert(
+            ConsultationEntity(
+                localId = existing?.localId ?: "server-${dto.id}",
+                serverId = dto.id,
+                animalLocalId = animalLocalId,
+                animalServerId = dto.animalId,
+                date = dto.date,
+                serviceCost = dto.serviceCost,
+                paid = dto.paid,
+                serverCreatedAt = dto.createdAt,
+                serverUpdatedAt = dto.updatedAt,
+                syncStatus = SyncStatus.SYNCED,
+                updatedAt = existing?.updatedAt ?: System.currentTimeMillis(),
+                consultationTypeId = dto.consultationTypeId,
+                consultationTypeName = dto.consultationTypeName,
+                appointmentLocalId = dto.appointmentId?.let { appointmentDao.findByServerId(it)?.localId },
+                title = dto.title,
+                temperature = dto.temperature,
+                bodyweight = dto.bodyweight,
+                bodyCondition = dto.bodyCondition,
+                hydration = dto.hydration,
+                mucousMembrane = dto.mucousMembrane,
+                palpableThyroid = dto.palpableThyroid,
+                palpableThyroidNote = dto.palpableThyroidNote,
+                auscultation = dto.auscultation,
+                auscultationNote = dto.auscultationNote,
+                abdominalPalpation = dto.abdominalPalpation,
+                abdominalPalpationNote = dto.abdominalPalpationNote,
+                additionalFindings = dto.additionalFindings,
+                indications = dto.indications,
+            ),
+        )
+        return true
+    }
+
+    private suspend fun upsertVaccine(dto: VaccineDto): Boolean {
+        val existing = vaccineDao.findByServerId(dto.id)
+        if (existing != null && existing.syncStatus != SyncStatus.SYNCED) return true
+        val animalLocalId = animalDao.findByServerId(dto.animalId)?.localId ?: return false
+        vaccineDao.upsert(
+            VaccineEntity(
+                localId = existing?.localId ?: "server-${dto.id}",
+                serverId = dto.id,
+                animalLocalId = animalLocalId,
+                animalServerId = dto.animalId,
+                date = dto.date,
+                serviceCost = dto.serviceCost,
+                paid = dto.paid,
+                serverCreatedAt = dto.createdAt,
+                serverUpdatedAt = dto.updatedAt,
+                syncStatus = SyncStatus.SYNCED,
+                updatedAt = existing?.updatedAt ?: System.currentTimeMillis(),
+                vaccineTypeId = dto.vaccineTypeId,
+                vaccineTypeName = dto.vaccineTypeName,
+                vaccineInConsultationId = dto.vaccineInConsultationId,
+                lot = dto.lot,
+                booster = dto.booster,
+                boosterFrequency = dto.boosterFrequency,
+                note = dto.note,
+            ),
+        )
+        return true
+    }
+
+    private suspend fun upsertExam(dto: ExamDto): Boolean {
+        val existing = examDao.findByServerId(dto.id)
+        if (existing != null && existing.syncStatus != SyncStatus.SYNCED) return true
+        val animalLocalId = animalDao.findByServerId(dto.animalId)?.localId ?: return false
+        val localId = existing?.localId ?: "server-${dto.id}"
+        examDao.upsert(
+            ExamEntity(
+                localId = localId,
+                serverId = dto.id,
+                animalLocalId = animalLocalId,
+                animalServerId = dto.animalId,
+                date = dto.date,
+                serviceCost = dto.serviceCost,
+                paid = dto.paid,
+                serverCreatedAt = dto.createdAt,
+                serverUpdatedAt = dto.updatedAt,
+                syncStatus = SyncStatus.SYNCED,
+                updatedAt = existing?.updatedAt ?: System.currentTimeMillis(),
+                examType = dto.examType,
+                note = dto.note,
+                examInConsultationId = dto.examInConsultationId,
+                attachmentName = dto.attachmentName,
+                attachmentLocalPath = existing?.attachmentLocalPath,
+                attachmentUrl = dto.attachmentUrl,
+                attachmentUploaded = dto.attachmentUrl != null,
+            ),
+        )
+        examDao.clearRefs(localId)
+        examDao.insertRefs(
+            dto.examNames.map { ref ->
+                val nameLocalId = clinicalCatalogDao.examNameByServerId(ref.id)?.localId
+                    ?: "server-${ref.id}".also { id ->
+                        clinicalCatalogDao.upsertExamName(
+                            ExamNameEntity(id, ref.id, ref.name, ref.price, CATEGORY_UNKNOWN),
+                        )
+                    }
+                ExamNameRefEntity(localId, nameLocalId, ref.price)
+            },
+        )
+        return true
     }
 
     private suspend fun pullAppointments() {
@@ -322,6 +520,261 @@ class SyncEngine @Inject constructor(
         }
     }
 
+    private suspend fun pushExamName(op: PendingSyncOpEntity) {
+        val name = clinicalCatalogDao.examName(op.entityLocalId) ?: run {
+            pendingOpDao.delete(op.id)
+            return
+        }
+        if (name.serverId != null) {
+            pendingOpDao.delete(op.id)
+            return
+        }
+        try {
+            val created = api.createExamName(
+                ExamNameWriteDto(name = name.name, price = name.price, categoryId = name.categoryId),
+            )
+            clinicalCatalogDao.markExamNameSynced(name.localId, created.id)
+            pendingOpDao.delete(op.id)
+        } catch (error: HttpException) {
+            pendingOpDao.markAttempt(op.id, conflictMessage(error))
+            if (error.code() >= 500 || error.code() in RETRYABLE_CODES) {
+                throw IOException("Error ${error.code()} al crear el nombre de examen", error)
+            }
+        }
+    }
+
+    private suspend fun pushConsultation(op: PendingSyncOpEntity) {
+        val row = consultationDao.get(op.entityLocalId) ?: run {
+            pendingOpDao.delete(op.id)
+            return
+        }
+        val animalServerId = animalServerId(row.animalLocalId, row.animalServerId)
+        if (animalServerId == null) {
+            pendingOpDao.markAttempt(op.id, "Animal pendiente de sincronizar")
+            return
+        }
+        val appointmentServerId = row.appointmentLocalId?.let { appointmentDao.get(it)?.serverId }
+        val payload = payloadOf(
+            ConsultationWriteDto.serializer(),
+            ConsultationWriteDto(
+                consultationTypeId = row.consultationTypeId,
+                appointmentId = appointmentServerId,
+                date = row.date,
+                title = row.title,
+                temperature = row.temperature,
+                bodyweight = row.bodyweight,
+                bodyCondition = row.bodyCondition,
+                hydration = row.hydration,
+                mucousMembrane = row.mucousMembrane,
+                palpableThyroid = row.palpableThyroid,
+                palpableThyroidNote = row.palpableThyroidNote,
+                auscultation = row.auscultation,
+                auscultationNote = row.auscultationNote,
+                abdominalPalpation = row.abdominalPalpation,
+                abdominalPalpationNote = row.abdominalPalpationNote,
+                additionalFindings = row.additionalFindings,
+                indications = row.indications,
+            ),
+        )
+        pushService(op, row.toService(), animalServerId, payload)
+    }
+
+    private suspend fun pushVaccine(op: PendingSyncOpEntity) {
+        val row = vaccineDao.get(op.entityLocalId) ?: run {
+            pendingOpDao.delete(op.id)
+            return
+        }
+        val animalServerId = animalServerId(row.animalLocalId, row.animalServerId)
+        if (animalServerId == null) {
+            pendingOpDao.markAttempt(op.id, "Animal pendiente de sincronizar")
+            return
+        }
+        val payload = payloadOf(
+            VaccineWriteDto.serializer(),
+            VaccineWriteDto(
+                vaccineTypeId = row.vaccineTypeId,
+                date = row.date,
+                lot = row.lot,
+                booster = row.booster,
+                boosterFrequency = row.boosterFrequency,
+                note = row.note,
+            ),
+        )
+        pushService(op, row.toService(), animalServerId, payload)
+    }
+
+    private suspend fun pushExam(op: PendingSyncOpEntity) {
+        val row = examDao.get(op.entityLocalId) ?: run {
+            pendingOpDao.delete(op.id)
+            return
+        }
+        val animalServerId = animalServerId(row.animalLocalId, row.animalServerId)
+        if (animalServerId == null) {
+            pendingOpDao.markAttempt(op.id, "Animal pendiente de sincronizar")
+            return
+        }
+        val names = clinicalCatalogDao.examNames(examDao.nameLocalIds(row.localId))
+        if (names.isEmpty()) {
+            pendingOpDao.markAttempt(op.id, "El examen no tiene nombres de examen")
+            return
+        }
+        if (names.any { it.serverId == null }) {
+            // why: el examen referencia nombres de examen creados offline; primero sube el catalogo — #12
+            pendingOpDao.markAttempt(op.id, "Nombres de examen pendientes de sincronizar")
+            return
+        }
+        val payload = payloadOf(
+            ExamWriteDto.serializer(),
+            ExamWriteDto(
+                examNameIds = names.mapNotNull { it.serverId },
+                examType = row.examType,
+                date = row.date,
+                note = row.note,
+            ),
+        )
+        pushService(op, row.toService(), animalServerId, payload)
+    }
+
+    private suspend fun animalServerId(localId: String, stored: Int?): Int? =
+        stored ?: animalDao.get(localId)?.serverId
+
+    /**
+     * Envia una operacion clinica al endpoint por lotes del contrato. Cada resultado se aplica por
+     * separado: `applied` marca sincronizado, `conflict` deja el estado visible y conserva el dato.
+     */
+    private suspend fun pushService(
+        op: PendingSyncOpEntity,
+        service: com.medvet.android.data.local.ServiceEntity,
+        animalServerId: Int,
+        payload: JsonObject,
+    ) {
+        val response = try {
+            api.pushClinical(
+                op.idempotencyKey,
+                SyncPushRequestDto(
+                    listOf(
+                        SyncPushOperationDto(
+                            localId = service.localId,
+                            entity = service.serviceType,
+                            op = op.operation,
+                            animalId = animalServerId,
+                            serverId = service.serverId,
+                            payload = payload,
+                        ),
+                    ),
+                ),
+            )
+        } catch (error: HttpException) {
+            markServiceConflict(service, op, error)
+            return
+        }
+        val result = response.results.firstOrNull { it.localId == service.localId }
+        when (result?.status) {
+            STATUS_APPLIED -> {
+                val serverId = result.serverId
+                if (serverId == null) {
+                    pendingOpDao.markAttempt(op.id, "El servidor no devolvio el id")
+                    return
+                }
+                markServiceSynced(service, serverId)
+                pendingOpDao.delete(op.id)
+            }
+            STATUS_CONFLICT, STATUS_REJECTED -> {
+                val detail = result.detail ?: SYNC_REJECTED_DETAIL
+                pendingOpDao.markAttempt(op.id, detail)
+                markServiceStatus(service, SyncStatus.FAILED_CONFLICT)
+            }
+            else -> pendingOpDao.markAttempt(op.id, "Respuesta de sincronizacion vacia")
+        }
+    }
+
+    private suspend fun markServiceSynced(
+        service: com.medvet.android.data.local.ServiceEntity,
+        serverId: Int,
+    ) {
+        when (service.serviceType) {
+            ENTITY_CONSULTATION -> consultationDao.markSynced(service.localId, serverId)
+            ENTITY_VACCINE -> vaccineDao.markSynced(service.localId, serverId)
+            else -> examDao.markSynced(service.localId, serverId)
+        }
+    }
+
+    private suspend fun markServiceStatus(
+        service: com.medvet.android.data.local.ServiceEntity,
+        status: SyncStatus,
+    ) {
+        when (service.serviceType) {
+            ENTITY_CONSULTATION -> consultationDao.markStatus(service.localId, status)
+            ENTITY_VACCINE -> vaccineDao.markStatus(service.localId, status)
+            else -> examDao.markStatus(service.localId, status)
+        }
+    }
+
+    private suspend fun markServiceConflict(
+        service: com.medvet.android.data.local.ServiceEntity,
+        op: PendingSyncOpEntity,
+        error: HttpException,
+    ) {
+        val failure = error.toApiFailure()
+        val message = (failure as? ApiFailure.Conflict)?.detail ?: "HTTP ${error.code()}"
+        pendingOpDao.markAttempt(op.id, message)
+        if (error.code() >= 500 || error.code() in RETRYABLE_CODES) {
+            throw IOException("Error ${error.code()} al sincronizar", error)
+        }
+        if (error.code() in CONFLICT_CODES) {
+            markServiceStatus(service, SyncStatus.FAILED_CONFLICT)
+        }
+    }
+
+    private suspend fun pushAttachment(op: PendingSyncOpEntity) {
+        val exam = examDao.get(op.entityLocalId) ?: run {
+            pendingOpDao.delete(op.id)
+            return
+        }
+        if (exam.attachmentUploaded) {
+            pendingOpDao.delete(op.id)
+            return
+        }
+        val serverId = exam.serverId
+        if (serverId == null) {
+            pendingOpDao.markAttempt(op.id, "Examen pendiente de sincronizar")
+            return
+        }
+        val path = exam.attachmentLocalPath
+        val bytes = path?.let { attachmentStore.read(it) }
+        if (path == null || bytes == null) {
+            pendingOpDao.markAttempt(op.id, "Adjunto no encontrado en el dispositivo")
+            return
+        }
+        val fileName = exam.attachmentName ?: attachmentStore.fileName(path)
+        val part = MultipartBody.Part.createFormData(
+            "file",
+            fileName,
+            bytes.toRequestBody(mediaTypeOf(fileName).toMediaType()),
+        )
+        try {
+            val uploaded = api.uploadExamAttachment(serverId, part)
+            examDao.markAttachmentUploaded(exam.localId, uploaded.attachmentName, uploaded.attachmentUrl)
+            pendingOpDao.delete(op.id)
+        } catch (error: HttpException) {
+            val message = conflictMessage(error)
+            pendingOpDao.markAttempt(op.id, message)
+            if (error.code() >= 500 || error.code() in RETRYABLE_CODES) {
+                throw IOException("Error ${error.code()} al subir el adjunto", error)
+            }
+        }
+    }
+
+    private fun mediaTypeOf(fileName: String): String = when (fileName.substringAfterLast('.', "").lowercase()) {
+        "pdf" -> "application/pdf"
+        "png" -> "image/png"
+        "webp" -> "image/webp"
+        else -> "image/jpeg"
+    }
+
+    private fun conflictMessage(error: HttpException): String =
+        (error.toApiFailure() as? ApiFailure.Conflict)?.detail ?: "HTTP ${error.code()}"
+
     private suspend fun pushDelete(appointment: AppointmentEntity, serverId: Int?) {
         try {
             if (serverId != null) {
@@ -445,11 +898,21 @@ class SyncEngine @Inject constructor(
         const val ENTITY_CLIENT = "client"
         const val ENTITY_ANIMAL = "animal"
         const val ENTITY_APPOINTMENT = "appointment"
+        const val ENTITY_CONSULTATION = "consultation"
+        const val ENTITY_VACCINE = "vaccine"
+        const val ENTITY_EXAM = "exam"
+        const val ENTITY_EXAM_NAME = "exam_name"
+        const val ENTITY_EXAM_ATTACHMENT = "exam_attachment"
         const val OP_CREATE = "create"
         const val OP_UPDATE = "update"
         const val OP_DELETE = "delete"
         const val OP_TRANSITION = "transition"
 
+        private const val STATUS_APPLIED = "applied"
+        private const val STATUS_CONFLICT = "conflict"
+        private const val STATUS_REJECTED = "rejected"
+        private const val SYNC_REJECTED_DETAIL = "El servidor rechazo la operacion"
+        private const val CATEGORY_UNKNOWN = 0
         private const val PAGE_SIZE = 200
         private const val WEEK_DAYS = 7L
         private const val DELETE_CANCELLED = "cancelled"
@@ -457,6 +920,11 @@ class SyncEngine @Inject constructor(
         private const val HTTP_NOT_FOUND = 404
         private const val PERMISSION_CLIENT_VIEW = "client.view_client"
         private const val PERMISSION_APPOINTMENT_VIEW = "appointment.view_appointment"
+        private val CLINICAL_VIEW_PERMISSIONS = setOf(
+            "service.view_consultation",
+            "service.view_vaccine",
+            "service.view_exam",
+        )
         private val CONFLICT_CODES = setOf(400, 409, 422)
         private val RETRYABLE_CODES = setOf(401, 408, 425, 429)
     }

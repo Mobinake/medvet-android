@@ -403,8 +403,10 @@ class AppointmentDetailViewModel @Inject constructor(
 fun AppointmentDetailScreen(
     canEdit: Boolean,
     canDelete: Boolean,
+    canAttend: Boolean,
     onEdit: (String) -> Unit,
     onDeleted: () -> Unit,
+    onAttend: (animalLocalId: String, appointmentLocalId: String) -> Unit,
     viewModel: AppointmentDetailViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -447,6 +449,14 @@ fun AppointmentDetailScreen(
             }
             if (closed) {
                 Text(stringResource(R.string.appointment_closed_notice), style = MaterialTheme.typography.bodySmall)
+            }
+            if (canAttend && !closed) {
+                Button(
+                    onClick = { onAttend(appointment.animalLocalId, appointment.localId) },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(stringResource(R.string.clinical_attend_appointment))
+                }
             }
             if (canEdit && !closed) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

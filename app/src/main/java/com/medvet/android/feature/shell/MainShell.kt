@@ -44,6 +44,10 @@ import com.medvet.android.feature.animals.AnimalsScreen
 import com.medvet.android.feature.clients.ClientDetailScreen
 import com.medvet.android.feature.clients.ClientFormScreen
 import com.medvet.android.feature.clients.ClientsScreen
+import com.medvet.android.feature.clinical.BoostersScreen
+import com.medvet.android.feature.clinical.ConsultationFormScreen
+import com.medvet.android.feature.clinical.ExamFormScreen
+import com.medvet.android.feature.clinical.VaccineFormScreen
 import com.medvet.android.feature.dashboard.DashboardScreen
 import com.medvet.android.feature.profile.ProfileScreen
 import com.medvet.android.feature.reminders.RemindersScreen
@@ -188,9 +192,50 @@ fun MainShell(
                     if (user.hasPermission(Permissions.ANIMAL_VIEW)) {
                         AnimalDetailScreen(
                             canEdit = user.hasPermission(Permissions.ANIMAL_CHANGE),
+                            canAddConsultation = user.hasPermission(Permissions.CONSULTATION_ADD),
+                            canAddVaccine = user.hasPermission(Permissions.VACCINE_ADD),
+                            canAddExam = user.hasPermission(Permissions.EXAM_ADD),
                             onEdit = { localId -> navController.navigate(AnimalFormRoute(localId = localId)) },
                             onClose = { navController.popBackStack() },
+                            onNewConsultation = { localId ->
+                                navController.navigate(ConsultationFormRoute(animalLocalId = localId))
+                            },
+                            onNewVaccine = { localId ->
+                                navController.navigate(VaccineFormRoute(animalLocalId = localId))
+                            },
+                            onNewExam = { localId ->
+                                navController.navigate(ExamFormRoute(animalLocalId = localId))
+                            },
+                            onOpenBoosters = { navController.navigate(BoostersRoute) },
                         )
+                    } else {
+                        ForbiddenScreen()
+                    }
+                }
+                composable<ConsultationFormRoute> {
+                    if (user.hasPermission(Permissions.CONSULTATION_ADD)) {
+                        ConsultationFormScreen(onDone = { navController.popBackStack() })
+                    } else {
+                        ForbiddenScreen()
+                    }
+                }
+                composable<VaccineFormRoute> {
+                    if (user.hasPermission(Permissions.VACCINE_ADD)) {
+                        VaccineFormScreen(onDone = { navController.popBackStack() })
+                    } else {
+                        ForbiddenScreen()
+                    }
+                }
+                composable<ExamFormRoute> {
+                    if (user.hasPermission(Permissions.EXAM_ADD)) {
+                        ExamFormScreen(onDone = { navController.popBackStack() })
+                    } else {
+                        ForbiddenScreen()
+                    }
+                }
+                composable<BoostersRoute> {
+                    if (user.hasPermission(Permissions.VACCINE_VIEW)) {
+                        BoostersScreen()
                     } else {
                         ForbiddenScreen()
                     }
@@ -226,10 +271,19 @@ fun MainShell(
                         AppointmentDetailScreen(
                             canEdit = user.hasPermission(Permissions.APPOINTMENT_CHANGE),
                             canDelete = user.hasPermission(Permissions.APPOINTMENT_DELETE),
+                            canAttend = user.hasPermission(Permissions.CONSULTATION_ADD),
                             onEdit = { localId ->
                                 navController.navigate(AppointmentFormRoute(localId = localId))
                             },
                             onDeleted = { navController.popBackStack() },
+                            onAttend = { animalLocalId, appointmentLocalId ->
+                                navController.navigate(
+                                    ConsultationFormRoute(
+                                        animalLocalId = animalLocalId,
+                                        appointmentLocalId = appointmentLocalId,
+                                    ),
+                                )
+                            },
                         )
                     } else {
                         ForbiddenScreen()
@@ -308,7 +362,11 @@ private fun NavBackStackEntry?.currentSection(): NavSection {
             entry.destination.hasRoute<ClientFormRoute>() -> NavSection.CLIENTS
         entry.destination.hasRoute<AnimalsRoute>() ||
             entry.destination.hasRoute<AnimalFormRoute>() ||
-            entry.destination.hasRoute<AnimalDetailRoute>() -> NavSection.ANIMALS
+            entry.destination.hasRoute<AnimalDetailRoute>() ||
+            entry.destination.hasRoute<ConsultationFormRoute>() ||
+            entry.destination.hasRoute<VaccineFormRoute>() ||
+            entry.destination.hasRoute<ExamFormRoute>() ||
+            entry.destination.hasRoute<BoostersRoute>() -> NavSection.ANIMALS
         entry.destination.hasRoute<AgendaRoute>() ||
             entry.destination.hasRoute<AppointmentDetailRoute>() ||
             entry.destination.hasRoute<AppointmentFormRoute>() -> NavSection.AGENDA

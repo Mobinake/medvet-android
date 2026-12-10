@@ -91,6 +91,11 @@ class SyncEngineTest {
         pendingOpDao = pending,
         stateStore = state,
         auth = auth,
+        clinicalCatalogDao = com.medvet.android.testing.FakeClinicalCatalogDao(),
+        consultationDao = com.medvet.android.testing.FakeConsultationDao(),
+        vaccineDao = com.medvet.android.testing.FakeVaccineDao(),
+        examDao = com.medvet.android.testing.FakeExamDao(),
+        attachmentStore = com.medvet.android.testing.FakeAttachmentStore(),
     )
 
     @Test
@@ -209,6 +214,11 @@ class SyncEngineTest {
             pendingOpDao = pending,
             stateStore = state,
             auth = FakeAuth.permissive(),
+            clinicalCatalogDao = com.medvet.android.testing.FakeClinicalCatalogDao(),
+            consultationDao = com.medvet.android.testing.FakeConsultationDao(),
+            vaccineDao = com.medvet.android.testing.FakeVaccineDao(),
+            examDao = com.medvet.android.testing.FakeExamDao(),
+            attachmentStore = com.medvet.android.testing.FakeAttachmentStore(),
         ).pull()
 
         assertEquals(2, api.clientCalls)
@@ -448,6 +458,7 @@ class SyncEngineTest {
 private class MemorySyncState : SyncStateStore {
     private var clients: String? = null
     private var animals: String? = null
+    private var clinical: String? = null
 
     suspend fun lastClientsSyncValue(): String? = clients
 
@@ -463,9 +474,16 @@ private class MemorySyncState : SyncStateStore {
         animals = value
     }
 
+    override suspend fun lastClinicalSync(): String? = clinical
+
+    override suspend fun setLastClinicalSync(value: String) {
+        clinical = value
+    }
+
     override suspend fun clear() {
         clients = null
         animals = null
+        clinical = null
     }
 }
 
@@ -832,6 +850,42 @@ private class FakeApi : MedVetApi {
     }
 
     override suspend fun search(query: String): com.medvet.android.data.remote.dto.SearchResultDto =
+        throw UnsupportedOperationException("no usado")
+
+    override suspend fun consultationTypes(): List<com.medvet.android.data.remote.dto.ConsultationTypeDto> =
+        emptyList()
+
+    override suspend fun vaccineTypes(specieId: Int?): List<com.medvet.android.data.remote.dto.VaccineTypeDto> =
+        emptyList()
+
+    override suspend fun examCategories(): List<com.medvet.android.data.remote.dto.ExamCategoryDto> =
+        emptyList()
+
+    override suspend fun examNames(categoryId: Int?): List<com.medvet.android.data.remote.dto.ExamNameDto> =
+        emptyList()
+
+    override suspend fun createExamName(
+        body: com.medvet.android.data.remote.dto.ExamNameWriteDto,
+    ): com.medvet.android.data.remote.dto.ExamNameDto = throw UnsupportedOperationException("no usado")
+
+    override suspend fun boosters(days: Int, overdue: Boolean): List<com.medvet.android.data.remote.dto.BoosterDto> =
+        emptyList()
+
+    override suspend fun pullClinical(
+        body: com.medvet.android.data.remote.dto.SyncPullRequestDto,
+    ): com.medvet.android.data.remote.dto.SyncPullResponseDto =
+        com.medvet.android.data.remote.dto.SyncPullResponseDto()
+
+    override suspend fun pushClinical(
+        idempotencyKey: String,
+        body: com.medvet.android.data.remote.dto.SyncPushRequestDto,
+    ): com.medvet.android.data.remote.dto.SyncPushResponseDto =
+        com.medvet.android.data.remote.dto.SyncPushResponseDto()
+
+    override suspend fun uploadExamAttachment(
+        id: Int,
+        file: okhttp3.MultipartBody.Part,
+    ): com.medvet.android.data.remote.dto.AttachmentDto =
         throw UnsupportedOperationException("no usado")
 
     override suspend fun whatsappReminders(
