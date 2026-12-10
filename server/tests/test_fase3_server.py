@@ -1451,7 +1451,7 @@ def test_sync_update_exige_permiso_change(
     monkeypatch.setattr(
         sync,
         "has_permission",
-        lambda _role, codename: codename.startswith("service.add_"),
+        lambda _role, codename: codename.startswith("services.add_"),
     )
     update = _push(
         client,
@@ -1470,7 +1470,7 @@ def test_sync_update_exige_permiso_change(
     )
     rechazo = update.json()["results"][0]
     assert rechazo["status"] == "rejected"
-    assert "service.change_consultation" in rechazo["detail"]
+    assert "services.change_consultation" in rechazo["detail"]
 
     create = _push(
         client,

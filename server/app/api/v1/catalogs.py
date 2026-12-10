@@ -194,7 +194,7 @@ def list_consultation_types(
 def create_consultation_type(
     payload: ConsultationTypeIn,
     db: Annotated[Session, Depends(get_db)],
-    _: Annotated[User, Depends(require_permission("service.add_consultationtype"))],
+    _: Annotated[User, Depends(require_permission("services.add_consultationtype"))],
 ) -> ConsultationType:
     consultation_type = ConsultationType(name=payload.name, price=payload.price)
     db.add(consultation_type)
@@ -219,7 +219,7 @@ def list_vaccine_types(
 def create_vaccine_type(
     payload: VaccineTypeIn,
     db: Annotated[Session, Depends(get_db)],
-    _: Annotated[User, Depends(require_permission("service.add_vaccinetype"))],
+    _: Annotated[User, Depends(require_permission("services.add_vaccinetype"))],
 ) -> VaccineType:
     _assert_ref(db, Specie, payload.vaccine_for_id, "La especie indicada no existe.")
     vaccine_type = VaccineType(
@@ -250,7 +250,7 @@ def list_exam_categories(
 def create_exam_category(
     payload: ExamCategoryIn,
     db: Annotated[Session, Depends(get_db)],
-    _: Annotated[User, Depends(require_permission("service.add_examcategory"))],
+    _: Annotated[User, Depends(require_permission("services.add_examcategory"))],
 ) -> ExamCategory:
     category = ExamCategory(name=payload.name)
     db.add(category)
@@ -275,7 +275,7 @@ def list_exam_names(
 def create_exam_name(
     payload: ExamNameIn,
     db: Annotated[Session, Depends(get_db)],
-    _: Annotated[User, Depends(require_permission("service.add_examname"))],
+    _: Annotated[User, Depends(require_permission("services.add_examname"))],
 ) -> ExamName:
     _assert_ref(db, ExamCategory, payload.category_id, "La categoría indicada no existe.")
     exam_name = ExamName(

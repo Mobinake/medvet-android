@@ -60,15 +60,16 @@ router = APIRouter(prefix="/animals", tags=["services"])
 boosters_router = APIRouter(prefix="/vaccines", tags=["services"])
 exams_router = APIRouter(prefix="/exams", tags=["services"])
 
-READ_CONSULTATION = "service.view_consultation"
-ADD_CONSULTATION = "service.add_consultation"
-CHANGE_CONSULTATION = "service.change_consultation"
-READ_VACCINE = "service.view_vaccine"
-ADD_VACCINE = "service.add_vaccine"
-CHANGE_VACCINE = "service.change_vaccine"
-READ_EXAM = "service.view_exam"
-ADD_EXAM = "service.add_exam"
-CHANGE_EXAM = "service.change_exam"
+# Codename canónico `services.*` (app label Django); es lo que expone /auth/me.
+READ_CONSULTATION = "services.view_consultation"
+ADD_CONSULTATION = "services.add_consultation"
+CHANGE_CONSULTATION = "services.change_consultation"
+READ_VACCINE = "services.view_vaccine"
+ADD_VACCINE = "services.add_vaccine"
+CHANGE_VACCINE = "services.change_vaccine"
+READ_EXAM = "services.view_exam"
+ADD_EXAM = "services.add_exam"
+CHANGE_EXAM = "services.change_exam"
 
 EXAM_LABELS = {
     "collect": "Examen realizado",
