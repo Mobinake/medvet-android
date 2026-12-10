@@ -12,12 +12,11 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 /**
- * Verifica el contrato del esquema exportado 3 -> 4 sin ejecutar la migracion.
+ * Verifica el contrato del esquema exportado sin ejecutar la migracion.
  *
- * why: el proyecto no tiene Robolectric ni androidx.room:room-testing, asi que MigrationTestHelper
- * (que necesita SQLite real) no esta disponible en unit tests. Lo que si se puede afirmar en JVM es
- * que el esquema 4 conserva todas las columnas de la 3 y declara la FK e indices que la migracion
- * promete — #41/#44.
+ * why: es una red barata y rapida (sin Robolectric) para detectar que una version exportada perdió
+ * columnas o declaró mal una FK. Que la migración realmente aplique y valide se prueba en
+ * [RoomMigrationTest] con SQLite real — #50
  */
 class RoomSchemaTest {
     private val json = Json { ignoreUnknownKeys = true }
