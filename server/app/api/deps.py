@@ -57,3 +57,15 @@ def require_permission(codename: str) -> Callable[[User], User]:
         return current_user
 
     return _checker
+
+
+def require_any_permission(*codenames: str) -> Callable[[User], User]:
+    def _checker(current_user: Annotated[User, Depends(get_current_user)]) -> User:
+        if not any(has_permission(current_user.role, codename) for codename in codenames):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Permiso insuficiente: " + ", ".join(codenames) + ".",
+            )
+        return current_user
+
+    return _checker
