@@ -735,7 +735,7 @@ fun ClientDetailScreen(
             syncLabel(it.syncStatus)?.let { label ->
                 Text(stringResource(label), style = MaterialTheme.typography.labelSmall)
             }
-            if (it.cellphone.isNotBlank() || it.phone.isNotBlank()) {
+            if (state.client?.contacts?.isNotEmpty() == true) {
                 Text(stringResource(R.string.contacts), style = MaterialTheme.typography.titleSmall)
             }
             state.client?.contacts?.forEach { contact ->

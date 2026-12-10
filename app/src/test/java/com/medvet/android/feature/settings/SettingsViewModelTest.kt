@@ -4,7 +4,9 @@ import com.medvet.android.testing.FakeServerUrlStore
 import com.medvet.android.core.network.ApiFailure
 import com.medvet.android.data.repository.ClinicConfigRepository
 import com.medvet.android.testing.FakeAuthGateway
+import com.medvet.android.testing.FakeLocalDataCleaner
 import com.medvet.android.testing.FakeMedVetApi
+import com.medvet.android.testing.FakeSyncStateStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -25,6 +27,8 @@ class SettingsViewModelTest {
     private val dispatcher = StandardTestDispatcher()
     private val api = FakeMedVetApi()
     private val auth = FakeAuthGateway()
+    private val cleaner = FakeLocalDataCleaner()
+    private val syncState = FakeSyncStateStore()
 
     @Before
     fun setUp() {
@@ -37,7 +41,13 @@ class SettingsViewModelTest {
     }
 
     private fun viewModel(): SettingsViewModel {
-        val viewModel = SettingsViewModel(auth, ClinicConfigRepository(api), FakeServerUrlStore())
+        val viewModel = SettingsViewModel(
+            auth,
+            ClinicConfigRepository(api),
+            FakeServerUrlStore(),
+            cleaner,
+            syncState,
+        )
         dispatcher.scheduler.advanceUntilIdle()
         return viewModel
     }
@@ -94,5 +104,39 @@ class SettingsViewModelTest {
         assertTrue(state.passwordSaved)
         assertNull(state.passwordError)
         assertEquals(1, state.passwordSaveEvent)
+    }
+
+    @Test
+    fun `saveServerUrl limpia room sesion y estado de sincronizacion`() = runTest(dispatcher) {
+        val viewModel = viewModel()
+        syncState.setLastClientsSync("2026-12-01T10:00:00Z")
+        syncState.setLastAnimalsSync("2026-12-02T10:00:00Z")
+
+        viewModel.saveServerUrl("https://otro.medvet.local/")
+        advanceUntilIdle()
+
+        assertEquals("https://otro.medvet.local/", auth.overriddenUrl)
+        assertEquals(1, auth.logoutCalls)
+        assertEquals(1, cleaner.clearCalls)
+        assertEquals(1, syncState.clearCalls)
+        assertNull(syncState.lastClientsSync())
+        assertNull(syncState.lastAnimalsSync())
+        assertTrue(viewModel.uiState.value.serverUrlSaved)
+    }
+
+    @Test
+    fun `saveServerUrl rechazado no borra datos del host anterior`() = runTest(dispatcher) {
+        auth.overrideServerUrlResult = false
+        val viewModel = viewModel()
+        syncState.setLastClientsSync("2026-12-01T10:00:00Z")
+
+        viewModel.saveServerUrl("http://invalido")
+        advanceUntilIdle()
+
+        assertEquals(0, auth.logoutCalls)
+        assertEquals(0, cleaner.clearCalls)
+        assertEquals(0, syncState.clearCalls)
+        assertEquals("2026-12-01T10:00:00Z", syncState.lastClientsSync())
+        assertTrue(viewModel.uiState.value.serverUrlInvalid)
     }
 }

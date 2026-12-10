@@ -19,6 +19,8 @@ interface SyncStateStore {
     suspend fun lastAnimalsSync(): String?
 
     suspend fun setLastAnimalsSync(value: String)
+
+    suspend fun clear()
 }
 
 @Singleton
@@ -40,5 +42,12 @@ class DataStoreSyncStateStore @Inject constructor(
 
     override suspend fun setLastAnimalsSync(value: String) {
         context.syncDataStore.edit { it[ANIMALS_KEY] = value }
+    }
+
+    override suspend fun clear() {
+        context.syncDataStore.edit { preferences ->
+            preferences.remove(CLIENTS_KEY)
+            preferences.remove(ANIMALS_KEY)
+        }
     }
 }

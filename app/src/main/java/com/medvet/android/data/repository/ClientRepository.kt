@@ -69,47 +69,46 @@ class ClientRepository @Inject constructor(
     suspend fun save(draft: ClientDraft): String {
         val existing = draft.localId?.let { clientDao.get(it) }
         val localId = existing?.client?.localId ?: UUID.randomUUID().toString()
-        val status = when {
-            existing == null -> SyncStatus.PENDING_CREATE
-            existing.client.syncStatus == SyncStatus.PENDING_CREATE -> SyncStatus.PENDING_CREATE
-            else -> SyncStatus.PENDING_UPDATE
+        val serverId = existing?.client?.serverId
+        val status = if (serverId == null) SyncStatus.PENDING_CREATE else SyncStatus.PENDING_UPDATE
+        val previousKey = pendingOpDao.forEntity(localId).firstOrNull()?.idempotencyKey
+        val entity = ClientEntity(
+            localId = localId,
+            serverId = serverId,
+            name = draft.name.trim(),
+            cedula = draft.cedula.trim(),
+            email = draft.email?.trim()?.ifBlank { null },
+            phone = draft.phone.trim(),
+            cellphone = draft.cellphone.trim(),
+            zipcode = draft.zipcode.trim(),
+            street = draft.street.trim(),
+            streetComplement = draft.streetComplement.trim(),
+            number = draft.number,
+            district = draft.district.trim(),
+            city = draft.city.trim(),
+            state = draft.state.trim(),
+            country = draft.country.trim().ifBlank { "PY" },
+            note = draft.note,
+            syncStatus = status,
+            updatedAt = System.currentTimeMillis(),
+        )
+        val contacts = draft.contacts.map {
+            ClientContactEntity(
+                clientLocalId = localId,
+                name = it.name.trim(),
+                phone = it.phone.trim(),
+                cellphone = it.cellphone.trim(),
+            )
         }
-        clientDao.upsert(
-            ClientEntity(
-                localId = localId,
-                serverId = existing?.client?.serverId,
-                name = draft.name.trim(),
-                cedula = draft.cedula.trim(),
-                email = draft.email?.trim()?.ifBlank { null },
-                phone = draft.phone.trim(),
-                cellphone = draft.cellphone.trim(),
-                zipcode = draft.zipcode.trim(),
-                street = draft.street.trim(),
-                streetComplement = draft.streetComplement.trim(),
-                number = draft.number,
-                district = draft.district.trim(),
-                city = draft.city.trim(),
-                state = draft.state.trim(),
-                country = draft.country.trim().ifBlank { "PY" },
-                note = draft.note,
-                syncStatus = status,
-                updatedAt = System.currentTimeMillis(),
-            ),
-        )
+        val keepKey = previousKey != null && existing != null &&
+            existing.client.mismoCuerpo(entity) && existing.contacts.mismosContactos(contacts)
+        clientDao.upsert(entity)
         clientDao.clearContacts(localId)
-        clientDao.upsertContacts(
-            draft.contacts.map {
-                ClientContactEntity(
-                    clientLocalId = localId,
-                    name = it.name.trim(),
-                    phone = it.phone.trim(),
-                    cellphone = it.cellphone.trim(),
-                )
-            },
-        )
+        clientDao.upsertContacts(contacts)
         enqueueSingleOp(
             localId,
             if (status == SyncStatus.PENDING_CREATE) SyncEngine.OP_CREATE else SyncEngine.OP_UPDATE,
+            if (keepKey) previousKey else null,
         )
         scheduler.requestSync()
         return localId
@@ -122,12 +121,27 @@ class ClientRepository @Inject constructor(
     }
 
     suspend fun retry(localId: String) {
-        clientDao.markStatus(localId, SyncStatus.PENDING_UPDATE)
-        enqueueSingleOp(localId, SyncEngine.OP_UPDATE)
+        val current = clientDao.get(localId) ?: return
+        val status = if (current.client.serverId == null) {
+            SyncStatus.PENDING_CREATE
+        } else {
+            SyncStatus.PENDING_UPDATE
+        }
+        val previousKey = pendingOpDao.forEntity(localId).firstOrNull()?.idempotencyKey
+        clientDao.markStatus(localId, status)
+        enqueueSingleOp(
+            localId,
+            if (status == SyncStatus.PENDING_CREATE) SyncEngine.OP_CREATE else SyncEngine.OP_UPDATE,
+            previousKey,
+        )
         scheduler.requestSync()
     }
 
-    private suspend fun enqueueSingleOp(localId: String, operation: String) {
+    private suspend fun enqueueSingleOp(
+        localId: String,
+        operation: String,
+        idempotencyKey: String? = null,
+    ) {
         pendingOpDao.deleteForEntity(localId)
         pendingOpDao.insert(
             PendingSyncOpEntity(
@@ -135,9 +149,21 @@ class ClientRepository @Inject constructor(
                 entityType = SyncEngine.ENTITY_CLIENT,
                 entityLocalId = localId,
                 operation = operation,
-                idempotencyKey = UUID.randomUUID().toString(),
+                idempotencyKey = idempotencyKey ?: UUID.randomUUID().toString(),
                 createdAt = System.currentTimeMillis(),
             ),
         )
     }
+
+    private fun ClientEntity.mismoCuerpo(other: ClientEntity): Boolean =
+        name == other.name && cedula == other.cedula && email == other.email &&
+            phone == other.phone && cellphone == other.cellphone && zipcode == other.zipcode &&
+            street == other.street && streetComplement == other.streetComplement && number == other.number &&
+            district == other.district && city == other.city && state == other.state &&
+            country == other.country && note == other.note
+
+    private fun List<ClientContactEntity>.mismosContactos(other: List<ClientContactEntity>): Boolean =
+        size == other.size && zip(other).all { (uno, dos) ->
+            uno.name == dos.name && uno.phone == dos.phone && uno.cellphone == dos.cellphone
+        }
 }

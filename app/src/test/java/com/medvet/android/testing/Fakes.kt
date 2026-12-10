@@ -4,6 +4,7 @@ import com.medvet.android.core.datastore.ServerUrlStorage
 import com.medvet.android.core.session.AuthGateway
 import com.medvet.android.core.session.SessionState
 import com.medvet.android.core.session.StoredSession
+import com.medvet.android.core.sync.SyncStateStore
 import com.medvet.android.core.sync.SyncTrigger
 import com.medvet.android.data.local.AnimalDao
 import com.medvet.android.data.local.AnimalEntity
@@ -14,6 +15,7 @@ import com.medvet.android.data.local.ClientDao
 import com.medvet.android.data.local.ClientEntity
 import com.medvet.android.data.local.ClientWithContacts
 import com.medvet.android.data.local.ColorEntity
+import com.medvet.android.data.local.LocalDataCleaner
 import com.medvet.android.data.local.PendingOpDao
 import com.medvet.android.data.local.PendingSyncOpEntity
 import com.medvet.android.data.local.SpecieEntity
@@ -74,8 +76,12 @@ fun httpError(
 class MemorySessionStorage : com.medvet.android.core.session.SessionStorage {
     var stored: StoredSession? = null
     var clearCalls = 0
+    var readCalls = 0
 
-    override suspend fun read(): StoredSession? = stored
+    override suspend fun read(): StoredSession? {
+        readCalls += 1
+        return stored
+    }
 
     override suspend fun write(session: StoredSession) {
         stored = session
@@ -106,6 +112,38 @@ class FakeSyncTrigger : SyncTrigger {
 
     override fun requestSync() {
         requests += 1
+    }
+}
+
+class FakeSyncStateStore : SyncStateStore {
+    var clients: String? = null
+    var animals: String? = null
+    var clearCalls = 0
+
+    override suspend fun lastClientsSync(): String? = clients
+
+    override suspend fun setLastClientsSync(value: String) {
+        clients = value
+    }
+
+    override suspend fun lastAnimalsSync(): String? = animals
+
+    override suspend fun setLastAnimalsSync(value: String) {
+        animals = value
+    }
+
+    override suspend fun clear() {
+        clients = null
+        animals = null
+        clearCalls += 1
+    }
+}
+
+class FakeLocalDataCleaner : LocalDataCleaner {
+    var clearCalls = 0
+
+    override suspend fun clearAll() {
+        clearCalls += 1
     }
 }
 
@@ -300,6 +338,7 @@ class FakeAuthGateway : AuthGateway {
     var changePasswordResult: Result<Unit> = Result.success(Unit)
     var overrideServerUrlResult = true
     var changePasswordCalls = 0
+    var logoutCalls = 0
     var overriddenUrl: String? = null
 
     override val state: MutableStateFlow<SessionState> = MutableStateFlow(SessionState.LoggedOut)
@@ -308,7 +347,9 @@ class FakeAuthGateway : AuthGateway {
 
     override suspend fun login(username: String, password: String): Result<Unit> = Result.success(Unit)
 
-    override suspend fun logout() = Unit
+    override suspend fun logout() {
+        logoutCalls += 1
+    }
 
     override suspend fun changePassword(currentPassword: String, newPassword: String): Result<Unit> {
         changePasswordCalls += 1

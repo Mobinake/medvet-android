@@ -38,6 +38,35 @@ class AnimalRepositoryTest {
         note = "Manso",
     )
 
+    private fun conflictoSinServidor() {
+        animals.rows["animal-1"] = AnimalEntity(
+            localId = "animal-1",
+            ownerLocalId = "dueño-1",
+            specieId = 1,
+            breedId = 2,
+            colorId = 3,
+            name = "Michi",
+            sex = "F",
+            fur = "corto",
+            birthdate = "2022-04-05",
+            spayNeuter = true,
+            spayNeuterDate = "2024-06-07",
+            microchip = "123456789",
+            isDeceased = false,
+            note = "Manso",
+            syncStatus = SyncStatus.FAILED_CONFLICT,
+        )
+        pending.rows += PendingSyncOpEntity(
+            id = "op-original",
+            entityType = SyncEngine.ENTITY_ANIMAL,
+            entityLocalId = "animal-1",
+            operation = SyncEngine.OP_CREATE,
+            idempotencyKey = "clave-original",
+            createdAt = 1L,
+            lastError = "422 Validation",
+        )
+    }
+
     @Test
     fun `editar dos veces un pending create deja una sola operacion create`() = runBlocking {
         animals.rows["animal-1"] = AnimalEntity(
@@ -132,5 +161,41 @@ class AnimalRepositoryTest {
         assertEquals(1, pending.rows.size)
         assertEquals(SyncEngine.OP_UPDATE, pending.rows.single().operation)
         assertNotEquals("op-vieja", pending.rows.single().id)
+    }
+
+    @Test
+    fun `save sobre failed conflict sin serverId reencola create con la misma clave`() = runBlocking {
+        conflictoSinServidor()
+
+        repository.save(draft())
+
+        assertEquals(1, pending.rows.size)
+        assertEquals(SyncEngine.OP_CREATE, pending.rows.single().operation)
+        assertEquals("clave-original", pending.rows.single().idempotencyKey)
+        assertEquals(SyncStatus.PENDING_CREATE, animals.rows["animal-1"]?.syncStatus)
+        assertNull(animals.rows["animal-1"]?.serverId)
+    }
+
+    @Test
+    fun `save sobre failed conflict sin serverId con cuerpo nuevo usa clave nueva`() = runBlocking {
+        conflictoSinServidor()
+
+        repository.save(draft("Michi Corregido"))
+
+        assertEquals(SyncEngine.OP_CREATE, pending.rows.single().operation)
+        assertNotEquals("clave-original", pending.rows.single().idempotencyKey)
+        assertEquals(SyncStatus.PENDING_CREATE, animals.rows["animal-1"]?.syncStatus)
+    }
+
+    @Test
+    fun `retry sobre failed conflict sin serverId reencola create con la misma clave`() = runBlocking {
+        conflictoSinServidor()
+
+        repository.retry("animal-1")
+
+        assertEquals(1, pending.rows.size)
+        assertEquals(SyncEngine.OP_CREATE, pending.rows.single().operation)
+        assertEquals("clave-original", pending.rows.single().idempotencyKey)
+        assertEquals(SyncStatus.PENDING_CREATE, animals.rows["animal-1"]?.syncStatus)
     }
 }

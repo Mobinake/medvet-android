@@ -2,6 +2,7 @@ package com.medvet.android.data.repository
 
 import com.medvet.android.core.sync.SyncEngine
 import com.medvet.android.testing.FakeSyncTrigger
+import com.medvet.android.data.local.ClientContactEntity
 import com.medvet.android.data.local.ClientEntity
 import com.medvet.android.data.local.PendingSyncOpEntity
 import com.medvet.android.data.local.SyncStatus
@@ -31,6 +32,39 @@ class ClientRepositoryTest {
         country = "PY",
         contacts = listOf(ContactDraft("María", "021000000", "0981000000")),
     )
+
+    private fun conflictoSinServidor() {
+        clients.rows["local-1"] = ClientEntity(
+            localId = "local-1",
+            name = "Ana",
+            zipcode = "1101",
+            street = "Av. Brasil",
+            streetComplement = "Casa 2",
+            number = 123,
+            district = "Centro",
+            city = "Asunción",
+            state = "Capital",
+            country = "PY",
+            syncStatus = SyncStatus.FAILED_CONFLICT,
+        )
+        clients.contactRows["local-1"] = listOf(
+            ClientContactEntity(
+                clientLocalId = "local-1",
+                name = "María",
+                phone = "021000000",
+                cellphone = "0981000000",
+            ),
+        )
+        pending.rows += PendingSyncOpEntity(
+            id = "op-original",
+            entityType = SyncEngine.ENTITY_CLIENT,
+            entityLocalId = "local-1",
+            operation = SyncEngine.OP_CREATE,
+            idempotencyKey = "clave-original",
+            createdAt = 1L,
+            lastError = "409 Conflict",
+        )
+    }
 
     @Test
     fun `editar dos veces un pending create deja una sola operacion create`() = runBlocking {
@@ -118,5 +152,41 @@ class ClientRepositoryTest {
         assertEquals(1, pending.rows.size)
         assertEquals(SyncEngine.OP_UPDATE, pending.rows.single().operation)
         assertNotEquals("op-vieja", pending.rows.single().id)
+    }
+
+    @Test
+    fun `save sobre failed conflict sin serverId reencola create con la misma clave`() = runBlocking {
+        conflictoSinServidor()
+
+        repository.save(draft())
+
+        assertEquals(1, pending.rows.size)
+        assertEquals(SyncEngine.OP_CREATE, pending.rows.single().operation)
+        assertEquals("clave-original", pending.rows.single().idempotencyKey)
+        assertEquals(SyncStatus.PENDING_CREATE, clients.rows["local-1"]?.syncStatus)
+        assertNull(clients.rows["local-1"]?.serverId)
+    }
+
+    @Test
+    fun `save sobre failed conflict sin serverId con cuerpo nuevo usa clave nueva`() = runBlocking {
+        conflictoSinServidor()
+
+        repository.save(draft("Ana Corregida"))
+
+        assertEquals(SyncEngine.OP_CREATE, pending.rows.single().operation)
+        assertNotEquals("clave-original", pending.rows.single().idempotencyKey)
+        assertEquals(SyncStatus.PENDING_CREATE, clients.rows["local-1"]?.syncStatus)
+    }
+
+    @Test
+    fun `retry sobre failed conflict sin serverId reencola create con la misma clave`() = runBlocking {
+        conflictoSinServidor()
+
+        repository.retry("local-1")
+
+        assertEquals(1, pending.rows.size)
+        assertEquals(SyncEngine.OP_CREATE, pending.rows.single().operation)
+        assertEquals("clave-original", pending.rows.single().idempotencyKey)
+        assertEquals(SyncStatus.PENDING_CREATE, clients.rows["local-1"]?.syncStatus)
     }
 }

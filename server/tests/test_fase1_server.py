@@ -1,3 +1,4 @@
+import secrets
 from collections.abc import Callable
 from typing import Any
 
@@ -54,7 +55,7 @@ def test_administracion_no_crea_ni_promueve_admin(
 
     crear_admin = client.post(
         USERS,
-        json={"username": "root.falso", "password": "clave-segura-1", "role": "admin"},
+        json={"username": "root.falso", "password": secrets.token_urlsafe(16), "role": "admin"},
         headers=headers,
     )
     assert crear_admin.status_code == 403
@@ -67,7 +68,11 @@ def test_administracion_no_crea_ni_promueve_admin(
 
     crear_vet = client.post(
         USERS,
-        json={"username": "nuevo.vet", "password": "clave-segura-2", "role": "veterinario"},
+        json={
+            "username": "nuevo.vet",
+            "password": secrets.token_urlsafe(16),
+            "role": "veterinario",
+        },
         headers=headers,
     )
     assert crear_vet.status_code == 201
@@ -194,6 +199,42 @@ def test_access_token_revocado_tras_logout(
     assert client.get("/api/v1/auth/me", headers=headers).status_code == 401
 
 
+def test_logout_con_refresh_invalido_revoca_access(
+    client: TestClient,
+    vet_user: User,
+    vet_password: str,
+) -> None:
+    login = client.post(
+        "/api/v1/auth/login",
+        json={"username": vet_user.username, "password": vet_password},
+    ).json()
+    headers = {"Authorization": f"Bearer {login['access_token']}"}
+    assert client.get("/api/v1/auth/me", headers=headers).status_code == 200
+
+    logout = client.post(
+        "/api/v1/auth/logout",
+        json={"refresh_token": secrets.token_urlsafe(32)},
+        headers=headers,
+    )
+    assert logout.status_code == 204
+    assert client.get("/api/v1/auth/me", headers=headers).status_code == 401
+
+
+def test_currency_symbol_solo_espacios_devuelve_422(
+    client: TestClient,
+    admin_user: User,
+    admin_password: str,
+    auth_headers: Callable[[str, str], dict[str, str]],
+) -> None:
+    headers = auth_headers(admin_user.username, admin_password)
+    respuesta = client.patch(
+        "/api/v1/config/clinic",
+        json={"currency_symbol": "   "},
+        headers=headers,
+    )
+    assert respuesta.status_code == 422
+
+
 def test_access_token_revocado_tras_cambio_de_clave(
     client: TestClient,
     vet_user: User,
@@ -204,7 +245,7 @@ def test_access_token_revocado_tras_cambio_de_clave(
         json={"username": vet_user.username, "password": vet_password},
     ).json()
     headers = {"Authorization": f"Bearer {login['access_token']}"}
-    nueva = "nueva-clave-larga-987"
+    nueva = secrets.token_urlsafe(16)
 
     assert (
         client.post(

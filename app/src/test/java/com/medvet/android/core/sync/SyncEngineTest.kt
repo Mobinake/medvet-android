@@ -243,6 +243,11 @@ private class MemorySyncState : SyncStateStore {
     override suspend fun setLastAnimalsSync(value: String) {
         animals = value
     }
+
+    override suspend fun clear() {
+        clients = null
+        animals = null
+    }
 }
 
 private class FakePendingOpDao : PendingOpDao {

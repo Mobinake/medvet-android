@@ -210,15 +210,18 @@ def logout(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ) -> Response:
+    jti: str | None = None
     try:
         decoded = decode_token(payload.refresh_token, expected_type="refresh")
         jti = str(decoded["jti"])
     except (InvalidTokenError, KeyError, TypeError, ValueError):
-        return Response(status_code=status.HTTP_204_NO_CONTENT)
+        jti = None
 
-    stored = db.get(RefreshToken, jti)
-    if stored is not None and stored.user_id == current_user.id:
-        db.delete(stored)
+    if jti is not None:
+        stored = db.get(RefreshToken, jti)
+        if stored is not None and stored.user_id == current_user.id:
+            db.delete(stored)
+
     current_user.token_version += 1
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

@@ -9,6 +9,7 @@ import com.medvet.android.testing.MemorySessionStorage
 import com.medvet.android.testing.httpError
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -87,6 +88,21 @@ class SessionRepositoryTest {
         assertEquals("access-viejo", tokens.accessToken)
         assertEquals("refresh-viejo", tokens.refreshToken)
         assertTrue(store.stored?.userJson?.contains("admin") == true)
+    }
+
+    @Test
+    fun `bootstrap concurrentes comparten estado y leen el store una sola vez`() = runTest(dispatcher) {
+        seedSession()
+        val repository = repository()
+
+        launch { repository.bootstrap() }
+        launch { repository.bootstrap() }
+        advanceUntilIdle()
+
+        val state = repository.state.value as SessionState.LoggedIn
+        assertEquals("admin", state.user.username)
+        assertEquals(1, store.readCalls)
+        assertEquals(1, api.meCalls)
     }
 
     @Test

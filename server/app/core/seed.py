@@ -44,6 +44,7 @@ def seed_catalogs(db: Session) -> None:
                 db.add(Color(name=color_name, specie_id=specie.id))
 
     try:
+        db.flush()
         db.commit()
     except IntegrityError:
         db.rollback()

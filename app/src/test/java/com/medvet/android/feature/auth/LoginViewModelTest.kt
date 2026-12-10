@@ -6,6 +6,7 @@ import com.medvet.android.core.network.ApiFailure
 import com.medvet.android.core.session.AuthGateway
 import com.medvet.android.core.session.SessionState
 import com.medvet.android.data.local.LocalDataCleaner
+import com.medvet.android.testing.FakeSyncStateStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -109,10 +110,30 @@ class LoginViewModelTest {
 
         assertEquals(usuario, recreated.uiState.value.username)
     }
+
+    @Test
+    fun `cambio de host limpia el estado de sincronizacion`() = runTest(dispatcher) {
+        val syncState = FakeSyncStateStore()
+        syncState.setLastClientsSync("2026-12-01T10:00:00Z")
+        syncState.setLastAnimalsSync("2026-12-02T10:00:00Z")
+        val viewModel = viewModel(FakeAuthGateway(Result.success(Unit)), SavedStateHandle(), syncState)
+
+        viewModel.onServerUrlChange("https://otro.medvet.local/")
+        viewModel.saveServerUrl()
+        advanceUntilIdle()
+
+        assertEquals(1, syncState.clearCalls)
+        assertNull(syncState.lastClientsSync())
+        assertNull(syncState.lastAnimalsSync())
+        assertTrue(viewModel.uiState.value.hostChanged)
+    }
 }
 
-private fun viewModel(auth: AuthGateway, handle: SavedStateHandle) =
-    LoginViewModel(auth, FakeServerUrl(), FakeCleaner(), handle)
+private fun viewModel(
+    auth: AuthGateway,
+    handle: SavedStateHandle,
+    syncState: FakeSyncStateStore = FakeSyncStateStore(),
+) = LoginViewModel(auth, FakeServerUrl(), FakeCleaner(), syncState, handle)
 
 private class FakeServerUrl : ServerUrlStorage {
     private var url: String? = null
