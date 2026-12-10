@@ -23,12 +23,20 @@ def fingerprint(payload: dict) -> str:
     return hashlib.sha256(canonical.encode()).hexdigest()
 
 
-def _validate_key(key: str) -> None:
-    if len(key) > MAX_KEY_LENGTH:
+def _validate_key(key: str) -> str:
+    """Normaliza y valida la clave: vacía o solo whitespace no identifica nada."""
+    limpia = (key or "").strip()
+    if not limpia:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Idempotency-Key no puede estar vacío.",
+        )
+    if len(limpia) > MAX_KEY_LENGTH:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=f"Idempotency-Key no puede superar {MAX_KEY_LENGTH} caracteres.",
         )
+    return limpia
 
 
 def replay(
@@ -40,7 +48,7 @@ def replay(
     path: str,
     request_hash: str,
 ) -> Replay | None:
-    _validate_key(key)
+    key = _validate_key(key)
     row = db.scalar(
         select(IdempotencyKey).where(
             IdempotencyKey.key == key,
@@ -69,8 +77,10 @@ def remember(
     request_hash: str,
     status_code: int,
     body: dict,
+    commit: bool = True,
 ) -> None:
-    _validate_key(key)
+    """Registra la clave; con `commit=False` la cierra quien ya controla la transacción."""
+    key = _validate_key(key)
     db.add(
         IdempotencyKey(
             key=key,
@@ -82,6 +92,8 @@ def remember(
             response_body=json.dumps(body, ensure_ascii=False, default=str),
         ),
     )
+    if not commit:
+        return
     try:
         db.commit()
     except IntegrityError:

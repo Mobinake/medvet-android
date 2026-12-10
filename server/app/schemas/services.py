@@ -316,6 +316,9 @@ class AttendOut(BaseModel):
 class SyncPullIn(BaseModel):
     since: datetime | None = None
     animal_id: int | None = Field(default=None, ge=1)
+    # Opcionales: el cliente viejo que no los envía recibe el volcado completo.
+    limit: int | None = Field(default=None, ge=1, le=1000)
+    cursor: str | None = None
 
 
 class SyncPullOut(BaseModel):
@@ -323,6 +326,7 @@ class SyncPullOut(BaseModel):
     consultations: list[ConsultationOut]
     vaccines: list[VaccineOut]
     exams: list[ExamOut]
+    next_cursor: str | None = None
 
     @field_serializer("server_time")
     def _serialize_server_time(self, value: datetime) -> str:
