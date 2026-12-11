@@ -430,10 +430,31 @@ def get_payment(
 def update_payment(
     payment_id: int,
     payload: PaymentUpdateIn,
+    request: Request,
     db: Annotated[Session, Depends(get_db)],
-    _: Annotated[User, Depends(require_permission(CHANGE))],
-) -> PaymentRegisterOut:
-    """Registra cuotas pendientes y edita la nota; los importes son inmutables."""
+    user: Annotated[User, Depends(require_permission(CHANGE))],
+) -> Response:
+    """Registra cuotas pendientes y edita la nota; los importes son inmutables.
+
+    Con `Idempotency-Key` el PATCH es seguro de reintentar: la clave y las
+    cuotas se confirman en la misma transacción y un reintento devuelve la
+    respuesta original en vez de agregar otra fila. Una cuota nueva (otro cobro)
+    necesita una clave nueva — #13.
+    """
+    key = request.headers.get("Idempotency-Key")
+    request_hash = idempotency.fingerprint(payload.model_dump(mode="json"))
+    if key:
+        cached = idempotency.replay(
+            db,
+            key=key,
+            user_id=user.id,
+            method=request.method,
+            path=request.url.path,
+            request_hash=request_hash,
+        )
+        if cached is not None:
+            return JSONResponse(status_code=cached.status_code, content=cached.body)
+
     register = _get_register(db, payment_id, lock=True)
 
     if payload.note is not None:
@@ -449,15 +470,43 @@ def update_payment(
             _registrar_pago(db, register, fila)
 
     try:
+        # why: el flush asigna los ids de las cuotas y el refresh recarga la
+        # relación para armar la respuesta; el commit cierra cuotas + clave
+        # idempotente juntas — #13.
+        db.flush()
+        db.refresh(register)
+        body = _register_out(db, register).model_dump(mode="json")
+        if key:
+            idempotency.remember(
+                db,
+                key=key,
+                user_id=user.id,
+                method=request.method,
+                path=request.url.path,
+                request_hash=request_hash,
+                status_code=status.HTTP_200_OK,
+                body=body,
+                commit=False,
+            )
         db.commit()
     except IntegrityError as exc:
         db.rollback()
+        if key:
+            cached = idempotency.replay(
+                db,
+                key=key,
+                user_id=user.id,
+                method=request.method,
+                path=request.url.path,
+                request_hash=request_hash,
+            )
+            if cached is not None:
+                return JSONResponse(status_code=cached.status_code, content=cached.body)
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="No se pudo actualizar el cobro: datos en conflicto.",
         ) from exc
-    db.refresh(register)
-    return _register_out(db, register)
+    return JSONResponse(status_code=status.HTTP_200_OK, content=body)
 
 
 @methods_router.get("", response_model=list[PaymentMethodOut])
