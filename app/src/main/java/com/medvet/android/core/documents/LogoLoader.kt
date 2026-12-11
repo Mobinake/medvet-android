@@ -32,9 +32,24 @@ class OkHttpLogoLoader @Inject constructor(
                 if (!response.isSuccessful) return@use null
                 val bytes = response.body.byteStream().use { it.readNBytes(MAX_LOGO_BYTES + 1) }
                 if (bytes.isEmpty() || bytes.size > MAX_LOGO_BYTES) return@use null
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                decodeBounded(bytes)
             }
         }.getOrNull()
+    }
+
+    /**
+     * why: el tope de [MAX_LOGO_BYTES] es sobre bytes comprimidos; un PNG de 8000x8000 cabe holgado
+     * y como ARGB_8888 ocupa ~244 MiB, asi que se leen primero solo las dimensiones y recien
+     * despues se decodifica reducido al tamano de dibujo del PDF (`inSampleSize` potencia de 2) — #17
+     */
+    private fun decodeBounded(bytes: ByteArray): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = LogoBounds.sampleSize(bounds.outWidth, bounds.outHeight)
+        }
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
     }
 
     private fun resolve(url: String?): okhttp3.HttpUrl? {
@@ -48,5 +63,33 @@ class OkHttpLogoLoader @Inject constructor(
 
     private companion object {
         const val MAX_LOGO_BYTES = 512 * 1024
+    }
+}
+
+/**
+ * Cota de decodificacion del logo: elige el `inSampleSize` (potencia de 2, como exige
+ * `BitmapFactory`) que deja el bitmap dentro del ancho de dibujo y del presupuesto de pixeles.
+ *
+ * why: el logo se dibuja en 96x48 pt, asi que 512 px de ancho sobra para impresion; sin la cota un
+ * archivo comprimido chico puede expandir a decenas de MiB en memoria — #17
+ */
+internal object LogoBounds {
+    /** Ancho maximo del bitmap decodificado (dibujo en el PDF: 96 pt). */
+    const val MAX_WIDTH = 512
+
+    /** Presupuesto total de pixeles (512x512 = 1 MiB como ARGB_8888). */
+    const val MAX_PIXELS = MAX_WIDTH * MAX_WIDTH
+
+    fun sampleSize(width: Int, height: Int): Int {
+        if (width <= 0 || height <= 0) return 1
+        var sample = 1
+        while (true) {
+            val scaledWidth = width / sample
+            val scaledHeight = height / sample
+            if (scaledWidth <= MAX_WIDTH && scaledWidth.toLong() * scaledHeight <= MAX_PIXELS) {
+                return sample
+            }
+            sample *= 2
+        }
     }
 }
