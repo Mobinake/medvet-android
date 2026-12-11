@@ -286,18 +286,28 @@ class InventoryRepository @Inject constructor(
 
     /**
      * Registra el movimiento en el servidor y deja Room al dia de inmediato: refresca el detalle
-     * (lotes FIFO y ultimos movimientos) y despues aplica el movimiento devuelto con su
-     * `stock_after`, para que el movimiento recien creado no se pierda si la respuesta del detalle
-     * viene desfasada — #16
+     * (lotes FIFO y ultimos movimientos) y despues aplica el movimiento devuelto, para que el
+     * movimiento recien creado no se pierda si la respuesta del detalle viene desfasada — #16
+     *
+     * why: `stock_after` es un snapshot del momento en que el servidor registro el movimiento; si
+     * el refresco del detalle trajo un stock mas nuevo (otra venta en otro dispositivo), pisarlo
+     * dejaria la pantalla con un valor viejo. Solo se usa como respaldo cuando el detalle fallo.
      */
     suspend fun registerMovement(draft: MovementDraft): Result<MovementDto> = withContext(dispatcher) {
         runApi { api.createStockMovement(draft.idempotencyKey, draft.toDto()) }.map { dto ->
             // why: el movimiento ya quedo registrado; si el refresco del detalle falla no debe
             // convertir un movimiento exitoso en error — #16
-            runCatching { api.productDetail(dto.productId) }
-                .onSuccess { cacheDetail(it) }
+            val detailRefreshed = try {
+                cacheDetail(api.productDetail(dto.productId))
+                true
+            } catch (error: Throwable) {
+                if (error is CancellationException) throw error
+                false
+            }
             dao.insertMovement(dto.toEntity())
-            dto.stockAfter?.let { after -> dao.updateStock(dto.productId, after) }
+            if (!detailRefreshed) {
+                dto.stockAfter?.let { after -> dao.updateStock(dto.productId, after) }
+            }
             dto
         }
     }

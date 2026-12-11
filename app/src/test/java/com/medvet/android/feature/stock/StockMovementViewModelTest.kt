@@ -182,6 +182,24 @@ class StockMovementViewModelTest {
     }
 
     @Test
+    fun `al pasar a salida no se valida el vencimiento oculto`() = runTest {
+        val vm = viewModel()
+        advanceUntilIdle()
+
+        vm.onExpiryChange("31/12/2026")
+        vm.selectType(MovementType.SALE)
+        vm.onQuantityChange("2")
+        vm.submit()
+        advanceUntilIdle()
+
+        assertNull(vm.state.value.errorRes)
+        val body = api.movementRequests.single()
+        assertEquals("sale", body.movementType)
+        assertNull("la salida no manda vencimiento", body.expiryDate)
+        assertTrue(vm.state.value.done)
+    }
+
+    @Test
     fun `una fecha de vencimiento mal escrita se rechaza en la app`() = runTest {
         val vm = viewModel()
         advanceUntilIdle()

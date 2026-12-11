@@ -233,6 +233,71 @@ class InventoryRepositoryTest {
     }
 
     @Test
+    fun `el refresco del detalle manda sobre el stock_after del movimiento`() = runBlocking {
+        dao.upsertProducts(listOf(com.medvet.android.testing.productEntity(id = 1, stockQuantity = "10.00")))
+        // why: el movimiento respondio 12 pero el detalle ya trae 11 (otra venta posterior); el
+        // stock_after viejo no debe pisar el valor mas nuevo — #16
+        server.enqueue(
+            MockResponse(
+                code = 201,
+                body = """
+                    {"id": 22, "product_id": 1, "quantity": "-3.00", "movement_type": "sale",
+                     "reference": null, "note": null, "date": "2026-12-11T10:05:00Z",
+                     "user_id": 7, "stock_after": "12.00"}
+                """.trimIndent(),
+            ),
+        )
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                body = """{"product": ${PRODUCT_JSON.replace("\"stock_quantity\": \"10.00\"", "\"stock_quantity\": \"11.00\"")}, "batches": [], "movements": []}""",
+            ),
+        )
+
+        val movement = repository.registerMovement(
+            MovementDraft(
+                productId = 1,
+                type = MovementType.SALE,
+                quantity = MovementRules.signedQuantity(MovementType.SALE, BigDecimal("3")),
+            ),
+        ).getOrThrow()
+
+        assertEquals("12.00", movement.stockAfter)
+        assertEquals("11.00", dao.products.getValue(1).stockQuantity)
+        assertEquals("-3.00", dao.movements.getValue(22).quantity)
+    }
+
+    @Test
+    fun `si el detalle falla se usa el stock_after del movimiento`() = runBlocking {
+        dao.upsertProducts(listOf(com.medvet.android.testing.productEntity(id = 1, stockQuantity = "10.00")))
+        server.enqueue(
+            MockResponse(
+                code = 201,
+                body = """
+                    {"id": 23, "product_id": 1, "quantity": "5.00", "movement_type": "entry",
+                     "reference": null, "note": null, "date": "2026-12-11T10:10:00Z",
+                     "user_id": 7, "stock_after": "15.00"}
+                """.trimIndent(),
+            ),
+        )
+        server.enqueue(MockResponse(code = 500, body = """{"detail":"boom"}"""))
+
+        val movement = repository.registerMovement(
+            MovementDraft(
+                productId = 1,
+                type = MovementType.ENTRY,
+                quantity = BigDecimal("5.00"),
+                lotNumber = "L-1",
+            ),
+        ).getOrThrow()
+
+        assertEquals("15.00", movement.stockAfter)
+        // why: sin detalle fresco, el snapshot del movimiento es el unico dato de stock — #16
+        assertEquals("15.00", dao.products.getValue(1).stockQuantity)
+        assertEquals("5.00", dao.movements.getValue(23).quantity)
+    }
+
+    @Test
     fun `sin red el movimiento falla visible y no encola ni escribe room`() = runBlocking {
         server.close()
 
