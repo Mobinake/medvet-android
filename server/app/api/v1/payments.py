@@ -59,8 +59,13 @@ def _invalid(detail: str) -> HTTPException:
     return HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=detail)
 
 
-def _get_register(db: Session, payment_id: int) -> PaymentRegister:
-    register = db.get(PaymentRegister, payment_id)
+def _get_register(db: Session, payment_id: int, *, lock: bool = False) -> PaymentRegister:
+    stmt = select(PaymentRegister).where(PaymentRegister.id == payment_id)
+    if lock:
+        # why: el conteo de cuotas y los inserts deben serializarse; sin lock dos
+        # PATCH concurrentes leen el mismo conteo y superan el limite — #13
+        stmt = stmt.with_for_update()
+    register = db.scalar(stmt)
     if register is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cobro inexistente.")
     return register
@@ -429,7 +434,7 @@ def update_payment(
     _: Annotated[User, Depends(require_permission(CHANGE))],
 ) -> PaymentRegisterOut:
     """Registra cuotas pendientes y edita la nota; los importes son inmutables."""
-    register = _get_register(db, payment_id)
+    register = _get_register(db, payment_id, lock=True)
 
     if payload.note is not None:
         register.note = payload.note
