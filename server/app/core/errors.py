@@ -15,3 +15,39 @@ class DomainError(Exception):
 class AppointmentOverlapError(DomainError):
     status_code = status.HTTP_409_CONFLICT
     code = "CONFLICT_APPOINTMENT_OVERLAP"
+
+
+class PaymentValidationError(DomainError):
+    """Cobro inválido: montos, cuotas o servicios fuera de la regla de negocio."""
+
+    status_code = status.HTTP_422_UNPROCESSABLE_ENTITY
+    code = "PAYMENT_INVALID"
+
+
+class PaymentAlreadySettledError(DomainError):
+    """Alguno de los servicios ya tenía cobro o factura."""
+
+    status_code = status.HTTP_409_CONFLICT
+    code = "PAYMENT_ALREADY_SETTLED"
+
+
+class InvoiceSerieMissingError(DomainError):
+    """No hay serie de facturación activa y vigente: no se puede cobrar."""
+
+    status_code = status.HTTP_409_CONFLICT
+    code = "INVOICING_NO_SERIE"
+
+
+class InvoiceSerieNumberRegressionError(DomainError):
+    """El correlativo sólo avanza: retrocederlo reutiliza números emitidos."""
+
+    status_code = status.HTTP_422_UNPROCESSABLE_ENTITY
+    code = "INVOICING_NUMBER_REGRESSION"
+
+
+class InvoiceSerieInUseError(DomainError):
+    """La serie ya emitió facturas y no se puede borrar."""
+
+    status_code = status.HTTP_409_CONFLICT
+    code = "INVOICING_SERIE_IN_USE"
+

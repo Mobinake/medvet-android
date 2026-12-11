@@ -14,12 +14,16 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     event,
+    func,
     inspect,
+    or_,
+    select,
 )
 from sqlalchemy.orm import Mapped, Session, mapped_column, relationship
 
 from app.core.database import Base
 from app.models.base import TimestampMixin
+from app.models.payment import Payment, PaymentRegister
 
 BOOSTER_FREQUENCIES: tuple[str, ...] = ("15d", "30d", "1y", "daily", "custom")
 EXAM_TYPES: tuple[str, ...] = ("collect", "request", "annex")
@@ -109,16 +113,68 @@ class Service(TimestampMixin, Base):
     service_type: Mapped[str] = mapped_column(String(20), nullable=False, index=True)
     date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
     service_cost: Mapped[Decimal | None] = mapped_column(Numeric(10, 2), nullable=True)
+    payment_id: Mapped[int | None] = mapped_column(
+        ForeignKey("payment_registers.id", ondelete="RESTRICT"), nullable=True, index=True
+    )
+    invoice_id: Mapped[int | None] = mapped_column(
+        ForeignKey("invoices.id", ondelete="RESTRICT"), nullable=True, index=True
+    )
 
     __mapper_args__ = {"polymorphic_on": service_type, "polymorphic_identity": "service"}
 
     animal = relationship("Animal")
+    payment = relationship("PaymentRegister", back_populates="services")
+    invoice = relationship("Invoice")
 
     @property
     def paid(self) -> bool:
+        """Estado DERIVADO, sin campo: con cobro, si cubrió todas las cuotas;
+        sin cobro, si el costo es 0 o si ya hay factura emitida.
+
+        Paridad `services/models.py::paid` (#13, punto 9-B del original). El
+        costo se compara numéricamente porque tras un create() puede quedar como
+        string en memoria.
+        """
+        if self.payment_id is not None:
+            return self.payment.fully_paid
+        if self.invoice_id is not None:
+            return True
         if self.service_cost is None:
             return False
         return Decimal(str(self.service_cost)) == 0
+
+    @classmethod
+    def unpaid_qs(cls):
+        """Servicios impagos: la regla de `paid` replicada a nivel ORM.
+
+        Paridad `Service.unpaid_qs()` del original: sin cobro y costo NULL o
+        distinto de 0 y sin factura, o con cobro cuyas cuotas todavía no se
+        cubrieron. `service_cost != 0` no matchea NULL, por eso se incluye
+        explícitamente. El conteo va en subquery (no en GROUP BY) para no
+        romper el SELECT polimórfico.
+        """
+        pagos = (
+            select(
+                Payment.payment_register_id.label("register_id"),
+                func.count().label("total"),
+            )
+            .group_by(Payment.payment_register_id)
+            .subquery()
+        )
+        return (
+            select(cls)
+            .outerjoin(PaymentRegister, PaymentRegister.id == cls.payment_id)
+            .outerjoin(pagos, pagos.c.register_id == cls.payment_id)
+            .where(
+                or_(
+                    (cls.payment_id.is_(None))
+                    & or_(cls.service_cost.is_(None), cls.service_cost != 0)
+                    & cls.invoice_id.is_(None),
+                    cls.payment_id.is_not(None)
+                    & (func.coalesce(pagos.c.total, 0) < PaymentRegister.installment),
+                )
+            )
+        )
 
 
 class Consultation(Service):
