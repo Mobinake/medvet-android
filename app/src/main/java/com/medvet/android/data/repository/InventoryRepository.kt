@@ -213,8 +213,7 @@ class InventoryRepository @Inject constructor(
             runApi { api.inventoryProducts(query = query, active = true, categoryId = categoryId) }
                 .map { dtos ->
                     val entities = dtos.toProductEntities()
-                    dao.markAllInactive()
-                    dao.upsertProducts(entities)
+                    dao.replaceActiveCatalog(entities)
                     entities.size
                 }
         }

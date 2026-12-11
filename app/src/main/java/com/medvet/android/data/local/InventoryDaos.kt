@@ -85,6 +85,16 @@ interface InventoryDao {
     @Query("UPDATE inventory_products SET active = 0")
     suspend fun markAllInactive()
 
+    /**
+     * why: marcar inactivo y reactivar lo que devolvio el servidor tiene que ser atomico; si no,
+     * un observador puede ver el catalogo vacio a mitad del refresco — #16
+     */
+    @Transaction
+    suspend fun replaceActiveCatalog(items: List<ProductEntity>) {
+        markAllInactive()
+        if (items.isNotEmpty()) upsertProducts(items)
+    }
+
     @Query(
         """
         SELECT * FROM inventory_batches
