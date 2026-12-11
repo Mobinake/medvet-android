@@ -60,8 +60,17 @@ class UnitOut(BaseModel):
     name: str
 
 
-def _limpio(value: str | None) -> str | None:
-    limpio = (value or "").strip()
+def _limpio(value: object) -> object:
+    """Normaliza un texto opcional sin romper la validación de tipos.
+
+    why: el validador corre con `mode="before"`, antes de que Pydantic sepa el
+    tipo declarado. Un no-str (123, false) debe pasar intacto para que el
+    schema lo rechace en vez de convertirlo en None o reventar con
+    AttributeError — #15
+    """
+    if not isinstance(value, str):
+        return value
+    limpio = value.strip()
     return limpio or None
 
 
@@ -89,7 +98,7 @@ class ProductIn(BaseModel):
 
     @field_validator("barcode", mode="before")
     @classmethod
-    def _strip_barcode(cls, value: str | None) -> str | None:
+    def _strip_barcode(cls, value: object) -> object:
         return _limpio(value)
 
 
@@ -117,7 +126,7 @@ class ProductUpdate(BaseModel):
 
     @field_validator("barcode", mode="before")
     @classmethod
-    def _strip_barcode(cls, value: str | None) -> str | None:
+    def _strip_barcode(cls, value: object) -> object:
         return _limpio(value)
 
 
@@ -165,7 +174,7 @@ class MovementIn(BaseModel):
 
     @field_validator("lot_number", mode="before")
     @classmethod
-    def _strip_lot(cls, value: str | None) -> str | None:
+    def _strip_lot(cls, value: object) -> object:
         return _limpio(value)
 
 
