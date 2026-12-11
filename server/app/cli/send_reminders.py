@@ -9,9 +9,11 @@ N` (inclusive, los vencidos también entran) e impagos de `Service.unpaid_qs()`
 con `date <= hoy - M` (inclusive). El destinatario es el dueño del animal.
 
 Deduplicación real por el UniqueConstraint `uq_reminder_logs_envio`
-(kind, subject_id, target_date): un evento ya registrado no se vuelve a emitir
-aunque la ventana siga abierta, así que correr el comando dos veces el mismo día
-no duplica nada.
+(kind, subject_id, target_date): la fila de `reminder_logs` es el candado del
+envío. El CLI la inserta y confirma ANTES de imprimir (claim), imprime y recién
+después marca `delivered_at`; así dos corridas solapadas no emiten el mismo
+recordatorio. Una fila con `delivered_at` NULL es un claim de una corrida que
+murió antes de entregar: se re-emite en la próxima corrida.
 
 Salida: una línea JSON por evento en stdout, agrupadas por cliente (primero el
 nombre del cliente, después kind y target_date). Campos: `client_id`,
@@ -25,7 +27,7 @@ import json
 import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import TextIO
 from zoneinfo import ZoneInfo
 
@@ -161,17 +163,83 @@ def _eventos_impago(db: Session, fin: date) -> list[ReminderEvent]:
     ]
 
 
-def _ya_registrados(db: Session, eventos: Sequence[ReminderEvent]) -> set[tuple[str, int, date]]:
-    """Claves (kind, subject_id, target_date) que ya están en `reminder_logs`."""
+def _ya_entregados(db: Session, eventos: Sequence[ReminderEvent]) -> set[tuple[str, int, date]]:
+    """Claves (kind, subject_id, target_date) cuyo envío ya se cerró.
+
+    why: una fila sin `delivered_at` es un claim de una corrida caída y debe
+    re-emitirse, así que sólo las entregadas cuentan como registradas — #17
+    """
     if not eventos:
         return set()
     filas = db.execute(
         select(ReminderLog.kind, ReminderLog.subject_id, ReminderLog.target_date).where(
             ReminderLog.kind.in_({evento.kind for evento in eventos}),
             ReminderLog.subject_id.in_({evento.subject_id for evento in eventos}),
+            ReminderLog.delivered_at.is_not(None),
         )
     ).all()
     return {(kind, subject_id, target_date) for kind, subject_id, target_date in filas}
+
+
+def _reclamar(db: Session, evento: ReminderEvent) -> ReminderLog | None:
+    """Inserta y confirma la fila del evento antes de imprimir; None si ya salió.
+
+    El UniqueConstraint es el candado: si otra corrida ya reclamó la clave, el
+    insert falla y sólo se re-emite cuando la fila quedó sin `delivered_at`
+    (claim de una corrida caída). Devuelve la fila a cerrar o None si el envío
+    ya se entregó.
+    """
+    fila = ReminderLog(
+        kind=evento.kind,
+        subject_id=evento.subject_id,
+        target_date=evento.target_date,
+    )
+    db.add(fila)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        existente = db.scalar(
+            select(ReminderLog).where(
+                ReminderLog.kind == evento.kind,
+                ReminderLog.subject_id == evento.subject_id,
+                ReminderLog.target_date == evento.target_date,
+            )
+        )
+        if existente is None or existente.delivered_at is not None:
+            return None
+        return existente
+    return fila
+
+
+def _emitir(
+    db: Session, evento: ReminderEvent, out: TextIO, *, dry_run: bool = False
+) -> bool:
+    """Emite un evento si se puede reclamar; False si otro cron ya lo entregó."""
+    if dry_run:
+        out.write(evento.como_linea() + "\n")
+        out.flush()
+        return True
+
+    if evento.email is None:
+        # why: sin email no se registra, igual que el original: el evento se
+        # reintenta cuando el dueño cargue uno — #17
+        out.write(evento.como_linea() + "\n")
+        out.flush()
+        return True
+
+    fila = _reclamar(db, evento)
+    if fila is None:
+        return False
+
+    # why: el claim ya está confirmado y la fila sigue sin `delivered_at`; si el
+    # proceso muere acá, la próxima corrida la re-emite (a lo sumo un duplicado,
+    # nunca un recordatorio perdido) — #17
+    out.write(evento.como_linea() + "\n")
+    out.flush()
+    fila.delivered_at = datetime.now(UTC)
+    db.commit()
+    return True
 
 
 def collect_events(
@@ -190,7 +258,7 @@ def collect_events(
     candidatos = _eventos_refuerzo(db, hoy + timedelta(days=booster_days))
     candidatos.extend(_eventos_impago(db, hoy - timedelta(days=unpaid_days)))
 
-    registrados = _ya_registrados(db, candidatos)
+    registrados = _ya_entregados(db, candidatos)
     pendientes = [evento for evento in candidatos if evento.clave not in registrados]
     pendientes.sort(
         key=lambda evento: (
@@ -226,6 +294,11 @@ def run(
     sin_email: set[int] = set()
 
     for evento in eventos:
+        if not _emitir(db, evento, out, dry_run=dry_run):
+            # why: otro cron ya reclamó y entregó el evento mientras esta
+            # corrida armaba la lista: no se emite ni se cuenta — #17
+            raced += 1
+            continue
         if evento.kind == ReminderLog.KIND_BOOSTER:
             boosters += 1
         else:
@@ -233,31 +306,6 @@ def run(
         clientes.add(evento.client_id)
         if evento.email is None:
             sin_email.add(evento.client_id)
-
-        # why: primero se imprime y se hace flush de stdout, después se registra el
-        # evento. Si el proceso muere entre medio, el cron externo ya recibió el
-        # recordatorio (a lo sumo se repite en la próxima corrida) en vez de
-        # perderlo para siempre — #17
-        out.write(evento.como_linea() + "\n")
-        out.flush()
-
-        # why: sin email no se registra, igual que el original: el evento se
-        # reintenta cuando el dueño cargue uno — #17
-        if not dry_run and evento.email is not None:
-            db.add(
-                ReminderLog(
-                    kind=evento.kind,
-                    subject_id=evento.subject_id,
-                    target_date=evento.target_date,
-                )
-            )
-            try:
-                db.commit()
-            except IntegrityError:
-                # why: otro cron registró el evento entre la lectura y el insert;
-                # el UniqueConstraint es la última palabra — #17
-                db.rollback()
-                raced += 1
 
     return {
         "dry_run": dry_run,
@@ -285,9 +333,11 @@ def build_parser() -> argparse.ArgumentParser:
             "message. `kind` es 'booster' o 'unpaid'.\n\n"
             "Con --json-summary se imprime además un resumen JSON por STDERR (stdout "
             "queda solo con los eventos, para poder pipearlo).\n\n"
-            "Un evento ya registrado en reminder_logs no se vuelve a emitir aunque la "
-            "ventana siga abierta. Los clientes sin email se emiten igual (email: null) "
-            "pero no se registran, así se reintentan cuando tengan email.\n\n"
+            "Un evento ya entregado en reminder_logs no se vuelve a emitir aunque la "
+            "ventana siga abierta; uno reclamado por una corrida que murió antes de "
+            "entregarlo se re-emite en la próxima corrida. Los clientes sin email se "
+            "emiten igual (email: null) pero no se registran, así se reintentan cuando "
+            "tengan email.\n\n"
             "Ejemplo: python -m app.cli.send_reminders --booster-days 7 --json-summary"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,

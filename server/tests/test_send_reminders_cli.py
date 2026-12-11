@@ -4,7 +4,7 @@ import io
 import json
 import subprocess
 import sys
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -240,6 +240,9 @@ def test_un_evento_registrado_no_vuelve_a_emitirse_aunque_la_ventana_siga_abiert
             kind=ReminderLog.KIND_BOOSTER,
             subject_id=vacuna.id,
             target_date=vacuna.booster,
+            # why: entregado = ya salió; una fila sin delivered_at sería un
+            # claim huérfano y se re-emitiría — #17
+            delivered_at=datetime.now(UTC),
         )
     )
     db_session.commit()
@@ -249,6 +252,60 @@ def test_un_evento_registrado_no_vuelve_a_emitirse_aunque_la_ventana_siga_abiert
     assert lineas == []
     assert resumen["already_logged"] == 1
     assert _logs(db_session) == 1
+
+
+def test_corrida_solapada_no_duplica(db_session: Session, catalog_refs: dict[str, int]) -> None:
+    """Dos corridas que arman la misma lista emiten el evento una sola vez."""
+    hoy = _hoy()
+    dueno = _cliente(db_session, "Juli Solapada", email="juli@example.com")
+    animal = _animal(db_session, dueno.id, catalog_refs, "Trufa")
+    _vacuna(db_session, animal.id, booster=hoy)
+
+    # why: la segunda corrida ya tenía su lista armada cuando la primera
+    # reclamó la fila; el claim confirmado evita el duplicado — #17
+    en_vuelo, _ = send_reminders.collect_events(db_session, hoy=hoy)
+    primera, resumen_1 = _correr(db_session, hoy=hoy)
+    out = io.StringIO()
+    repetidos = [
+        evento for evento in en_vuelo if send_reminders._emitir(db_session, evento, out)
+    ]
+
+    assert len(primera) == 1 and resumen_1["events"] == 1
+    assert repetidos == []
+    assert out.getvalue() == ""
+    filas = db_session.scalars(select(ReminderLog)).all()
+    assert len(filas) == 1 and filas[0].delivered_at is not None
+
+
+def test_claim_de_corrida_caida_se_reemite_y_se_marca(
+    db_session: Session, catalog_refs: dict[str, int]
+) -> None:
+    """Una fila sin delivered_at es un claim huérfano: se entrega y se cierra."""
+    hoy = _hoy()
+    dueno = _cliente(db_session, "Nora Caida", email="nora@example.com")
+    animal = _animal(db_session, dueno.id, catalog_refs, "Bruma")
+    vacuna = _vacuna(db_session, animal.id, booster=hoy)
+    db_session.add(
+        ReminderLog(
+            kind=ReminderLog.KIND_BOOSTER,
+            subject_id=vacuna.id,
+            target_date=vacuna.booster,
+        )
+    )
+    db_session.commit()
+
+    lineas, resumen = _correr(db_session, hoy=hoy)
+
+    assert len(lineas) == 1
+    assert lineas[0]["subject_id"] == vacuna.id
+    assert resumen["events"] == 1 and resumen["raced"] == 0
+    filas = db_session.scalars(select(ReminderLog)).all()
+    assert len(filas) == 1
+    assert filas[0].delivered_at is not None
+
+    # Cerrado el envío, la corrida siguiente ya no lo repite.
+    de_nuevo, _ = _correr(db_session, hoy=hoy)
+    assert de_nuevo == []
 
 
 def test_dry_run_no_registra_pero_emite(

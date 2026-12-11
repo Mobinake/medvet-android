@@ -306,6 +306,12 @@ class ReminderLog(TimestampMixin, Base):
     sent_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(UTC), nullable=False
     )
+    # why: la fila es el candado del envío: se inserta y confirma ANTES de
+    # imprimir (claim) y `delivered_at` se marca después. Una fila con
+    # `delivered_at` NULL es un claim de una corrida caída y se re-emite — #17
+    delivered_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
 
 @event.listens_for(Session, "before_flush")
