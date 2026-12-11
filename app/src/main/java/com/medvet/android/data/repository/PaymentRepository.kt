@@ -160,8 +160,12 @@ class PaymentRepository @Inject constructor(
             cache(dto)
             // why: el cobro ya quedo registrado; si el refresco de impagos falla se reintenta al
             // abrir la pantalla y no debe convertir un cobro exitoso en error — #14
-            runCatching { api.unpaidServices() }
-                .onSuccess { rows -> dao.replaceUnpaid(rows.toUnpaidEntities()) }
+            runCatching {
+                val rows = api.unpaidServices()
+                dao.replaceUnpaid(rows.toUnpaidEntities())
+            }.onFailure { error ->
+                if (error is CancellationException) throw error
+            }
             Result.success(dto)
         } catch (error: Throwable) {
             if (error is CancellationException) throw error

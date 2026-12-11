@@ -1287,6 +1287,7 @@ class FakeTimelineDao : TimelineDao {
 }
 
 class FakePaymentDao : PaymentDao {
+    var failClearUnpaid: Boolean = false
     val methods = mutableMapOf<Int, PaymentMethodEntity>()
     val unpaid = mutableListOf<UnpaidServiceEntity>()
     val payments = mutableMapOf<Int, PaymentRegisterEntity>()
@@ -1352,6 +1353,8 @@ class FakePaymentDao : PaymentDao {
     }
 
     override suspend fun clearUnpaid() {
+        // why: permite simular un fallo de Room en el refresco best-effort — #14
+        if (failClearUnpaid) throw IllegalStateException("fallo de Room simulado")
         unpaid.clear()
         publishUnpaid()
     }
