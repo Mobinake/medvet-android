@@ -124,6 +124,31 @@ class PaymentDetailViewModelTest {
     private fun viewModel(): PaymentDetailViewModel =
         PaymentDetailViewModel(repository, SavedStateHandle(mapOf("payment_id" to 100)))
 
+    @Test
+    fun `la nota sigue al servidor mientras no haya edicion del usuario`() = runTest {
+        val viewModel = viewModel()
+        advanceUntilIdle()
+
+        api.paymentResult = api.paymentResult.copy(note = "nota refrescada")
+        repository.refreshPayment(100)
+        advanceUntilIdle()
+
+        assertEquals("nota refrescada", viewModel.state.value.note)
+    }
+
+    @Test
+    fun `una nota editada no la pisa una emision posterior`() = runTest {
+        val viewModel = viewModel()
+        advanceUntilIdle()
+
+        viewModel.onNoteChange("borrador local")
+        api.paymentResult = api.paymentResult.copy(note = "nota del servidor")
+        repository.refreshPayment(100)
+        advanceUntilIdle()
+
+        assertEquals("borrador local", viewModel.state.value.note)
+    }
+
     private fun register(
         fullyPaid: Boolean,
         payments: Int,
