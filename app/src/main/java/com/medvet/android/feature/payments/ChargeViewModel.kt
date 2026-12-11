@@ -1,0 +1,248 @@
+package com.medvet.android.feature.payments
+
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.medvet.android.R
+import com.medvet.android.data.local.PaymentMethodEntity
+import com.medvet.android.data.repository.AdjustmentProblem
+import com.medvet.android.data.repository.PaymentDraft
+import com.medvet.android.data.repository.PaymentInstallmentDraft
+import com.medvet.android.data.repository.PaymentMath
+import com.medvet.android.data.repository.PaymentRepository
+import dagger.hilt.android.lifecycle.HiltViewModel
+import java.math.BigDecimal
+import java.time.LocalDate
+import javax.inject.Inject
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+data class ChargeReceipt(
+    val paymentId: Int,
+    val invoiceNumber: String?,
+    val pendingTimbrado: Boolean,
+    val total: String,
+    val installment: Int,
+)
+
+data class ChargeUiState(
+    val serviceIds: List<Int> = emptyList(),
+    val clientId: Int = 0,
+    val clientName: String = "",
+    val total: String = "0.00",
+    val installment: Int = 1,
+    val installmentValues: List<String> = emptyList(),
+    val adjustment: String = "",
+    val totalFinal: String = "0.00",
+    val note: String = "",
+    val methods: List<PaymentMethodEntity> = emptyList(),
+    val selectedMethodId: Int? = null,
+    val adjustmentErrorRes: Int? = null,
+    val errorRes: Int? = null,
+    val submitting: Boolean = false,
+    val loadingMethods: Boolean = false,
+    val receipt: ChargeReceipt? = null,
+)
+
+@HiltViewModel
+class ChargeViewModel @Inject constructor(
+    private val repository: PaymentRepository,
+    savedStateHandle: SavedStateHandle,
+) : ViewModel() {
+    private val serviceIds: List<Int> = savedStateHandle.get<String>(KEY_SERVICES)
+        .orEmpty()
+        .split(',')
+        .mapNotNull { it.trim().toIntOrNull() }
+    private val total: BigDecimal = PaymentMath.parseMoney(savedStateHandle.get<String>(KEY_TOTAL))
+
+    private val _state = MutableStateFlow(
+        ChargeUiState(
+            serviceIds = serviceIds,
+            clientId = savedStateHandle.get<Int>(KEY_CLIENT_ID) ?: 0,
+            clientName = savedStateHandle.get<String>(KEY_CLIENT_NAME).orEmpty(),
+            total = PaymentMath.formatMoney(total),
+            installmentValues = PaymentMath.installmentValues(total, 1),
+            totalFinal = PaymentMath.formatMoney(total),
+            errorRes = if (serviceIds.isEmpty()) R.string.payment_error_no_services else null,
+        ),
+    )
+    val state: StateFlow<ChargeUiState> = _state.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            repository.observePaymentMethods().collect { methods -> applyMethods(methods) }
+        }
+        loadMethods()
+    }
+
+    fun setInstallment(value: Int) {
+        if (value !in PaymentMath.INSTALLMENTS) return
+        _state.update {
+            it.copy(
+                installment = value,
+                installmentValues = PaymentMath.installmentValues(total, value),
+                errorRes = null,
+            )
+        }
+        recalculate()
+    }
+
+    fun onAdjustmentChange(value: String) {
+        _state.update { it.copy(adjustment = value, adjustmentErrorRes = null, errorRes = null) }
+        recalculate()
+    }
+
+    fun onNoteChange(value: String) {
+        _state.update { it.copy(note = value) }
+    }
+
+    fun selectMethod(id: Int) {
+        _state.update { it.copy(selectedMethodId = id, errorRes = null) }
+    }
+
+    fun createMethod(name: String) {
+        if (name.isBlank()) return
+        viewModelScope.launch {
+            repository.createPaymentMethod(name).fold(
+                onSuccess = { method ->
+                    _state.update { it.copy(selectedMethodId = method.id, errorRes = null) }
+                },
+                onFailure = { error ->
+                    _state.update { it.copy(errorRes = paymentErrorRes(error)) }
+                },
+            )
+        }
+    }
+
+    fun confirm() {
+        val current = _state.value
+        if (current.submitting || current.receipt != null) return
+        if (current.serviceIds.isEmpty()) {
+            _state.update { it.copy(errorRes = R.string.payment_error_no_services) }
+            return
+        }
+        val methodId = current.selectedMethodId
+        if (methodId == null) {
+            _state.update { it.copy(errorRes = R.string.payment_error_payment_method_required) }
+            return
+        }
+        val parsed = parseAdjustment(current)
+        if (parsed is ParsedAdjustment.Invalid) {
+            _state.update { it.copy(errorRes = R.string.payment_adjustment_invalid) }
+            return
+        }
+        val value = (parsed as? ParsedAdjustment.Value)?.amount
+        when (PaymentMath.adjustmentProblem(total, value)) {
+            AdjustmentProblem.EXCEEDS_TOTAL -> {
+                _state.update { it.copy(errorRes = R.string.payment_adjustment_exceeds) }
+                return
+            }
+            AdjustmentProblem.NEGATIVE_TOTAL -> {
+                _state.update { it.copy(errorRes = R.string.payment_adjustment_negative) }
+                return
+            }
+            null -> Unit
+        }
+
+        _state.update { it.copy(submitting = true, errorRes = null) }
+        viewModelScope.launch {
+            val draft = PaymentDraft(
+                serviceIds = current.serviceIds,
+                installment = current.installment,
+                discountOrIncrease = value?.let { PaymentMath.formatMoney(it) },
+                note = current.note,
+                // why: el cobro registra la primera cuota con el medio elegido; las restantes se
+                // agregan desde el detalle (PATCH) — decision de UX documentada en el commit — #14
+                payments = listOf(
+                    PaymentInstallmentDraft(methodId, LocalDate.now().toString()),
+                ),
+            )
+            repository.createPayment(draft).fold(
+                onSuccess = { dto ->
+                    _state.update {
+                        it.copy(
+                            submitting = false,
+                            receipt = ChargeReceipt(
+                                paymentId = dto.id,
+                                invoiceNumber = dto.invoice?.number,
+                                pendingTimbrado = dto.invoicePendingTimbrado,
+                                total = dto.total,
+                                installment = dto.installment,
+                            ),
+                        )
+                    }
+                },
+                onFailure = { error ->
+                    _state.update {
+                        it.copy(submitting = false, errorRes = paymentErrorRes(error))
+                    }
+                },
+            )
+        }
+    }
+
+    private fun loadMethods() {
+        _state.update { it.copy(loadingMethods = true) }
+        viewModelScope.launch {
+            repository.refreshPaymentMethods()
+                .onFailure { error ->
+                    _state.update {
+                        it.copy(loadingMethods = false, errorRes = paymentErrorRes(error))
+                    }
+                }
+                .onSuccess { _state.update { it.copy(loadingMethods = false) } }
+        }
+    }
+
+    private fun applyMethods(methods: List<PaymentMethodEntity>) {
+        _state.update { current ->
+            val selected = current.selectedMethodId
+                ?: methods.firstOrNull()?.id
+            current.copy(methods = methods, selectedMethodId = selected)
+        }
+    }
+
+    private fun recalculate() {
+        _state.update { current ->
+            val parsed = parseAdjustment(current)
+            if (parsed is ParsedAdjustment.Invalid) {
+                current.copy(adjustmentErrorRes = R.string.payment_adjustment_invalid)
+            } else {
+                val value = (parsed as? ParsedAdjustment.Value)?.amount
+                val problem = PaymentMath.adjustmentProblem(total, value)
+                val errorRes = when (problem) {
+                    AdjustmentProblem.EXCEEDS_TOTAL -> R.string.payment_adjustment_exceeds
+                    AdjustmentProblem.NEGATIVE_TOTAL -> R.string.payment_adjustment_negative
+                    null -> null
+                }
+                current.copy(
+                    adjustmentErrorRes = errorRes,
+                    totalFinal = PaymentMath.formatMoney(PaymentMath.totalFinal(total, value)),
+                )
+            }
+        }
+    }
+
+    private fun parseAdjustment(state: ChargeUiState): ParsedAdjustment {
+        if (state.adjustment.isBlank()) return ParsedAdjustment.Blank
+        val amount = PaymentMath.parseAdjustment(state.adjustment)
+            ?: return ParsedAdjustment.Invalid
+        return ParsedAdjustment.Value(amount)
+    }
+
+    private sealed interface ParsedAdjustment {
+        data object Blank : ParsedAdjustment
+        data object Invalid : ParsedAdjustment
+        data class Value(val amount: BigDecimal) : ParsedAdjustment
+    }
+
+    private companion object {
+        const val KEY_SERVICES = "service_ids"
+        const val KEY_TOTAL = "total"
+        const val KEY_CLIENT_ID = "client_id"
+        const val KEY_CLIENT_NAME = "client_name"
+    }
+}

@@ -39,6 +39,7 @@ import com.medvet.android.ui.messageText
 @Composable
 fun SettingsScreen(
     user: UserAccount,
+    onOpenInvoiceSeries: () -> Unit,
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -84,6 +85,26 @@ fun SettingsScreen(
                 state = state,
                 onSave = viewModel::saveClinic,
             )
+        }
+
+        // why: las series de facturacion se gestionan solo desde Ajustes y solo con permiso
+        // invoicing.*; no se agrega Facturacion al menu principal — #14
+        if (user.hasPermission(Permissions.INVOICE_SERIE_VIEW)) {
+            HorizontalDivider()
+            InvoiceSeriesSection(onOpen = onOpenInvoiceSeries)
+        }
+    }
+}
+
+@Composable
+private fun InvoiceSeriesSection(onOpen: () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = stringResource(R.string.settings_invoicing_series),
+            style = MaterialTheme.typography.titleMedium,
+        )
+        Button(onClick = onOpen) {
+            Text(stringResource(R.string.invoicing_series_title))
         }
     }
 }
