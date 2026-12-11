@@ -131,16 +131,18 @@ class PaymentRepository @Inject constructor(
         dateTo: String? = null,
         clientId: Int? = null,
     ): Result<Int> = withContext(dispatcher) {
-        runApi { api.unpaidServices(dateFrom, dateTo, clientId) }.map { rows ->
-            val entities = rows.toUnpaidEntities()
+        // why: fetch y escritura comparten boundary; un fallo de Room al cachear es failure visible,
+        // no una excepcion que escape del Result — #14
+        runApi {
+            val entities = api.unpaidServices(dateFrom, dateTo, clientId).toUnpaidEntities()
             dao.replaceUnpaid(entities)
             entities.size
         }
     }
 
     suspend fun refreshPaymentMethods(): Result<List<PaymentMethodEntity>> = withContext(dispatcher) {
-        runApi { api.paymentMethods() }.map { dtos ->
-            val items = dtos.map { PaymentMethodEntity(it.id, it.name) }
+        runApi {
+            val items = api.paymentMethods().map { PaymentMethodEntity(it.id, it.name) }
             dao.replacePaymentMethods(items)
             items
         }
@@ -157,7 +159,9 @@ class PaymentRepository @Inject constructor(
     suspend fun createPayment(draft: PaymentDraft): Result<PaymentRegisterDto> = withContext(dispatcher) {
         try {
             val dto = api.createPayment(draft.idempotencyKey, draft.toDto())
-            cache(dto)
+            // why: el cobro ya quedo registrado en el servidor; un fallo de Room al cachearlo no
+            // debe reportarse como error — #14
+            cacheOrKeep(dto)
             // why: el cobro ya quedo registrado; si el refresco de impagos falla se reintenta al
             // abrir la pantalla y no debe convertir un cobro exitoso en error — #14
             runCatching {
@@ -174,7 +178,8 @@ class PaymentRepository @Inject constructor(
     }
 
     suspend fun refreshPayment(id: Int): Result<PaymentRegisterDto> = withContext(dispatcher) {
-        runApi { api.payment(id) }.map { dto ->
+        runApi {
+            val dto = api.payment(id)
             cache(dto)
             dto
         }
