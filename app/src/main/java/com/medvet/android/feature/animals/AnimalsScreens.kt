@@ -750,6 +750,7 @@ fun AnimalDetailScreen(
                 }
             } else {
                 AnimalHistorySection(
+                    animalLocalId = current.localId,
                     canAddConsultation = canAddConsultation,
                     canAddVaccine = canAddVaccine,
                     canAddExam = canAddExam,

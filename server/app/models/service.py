@@ -287,6 +287,11 @@ Index(
 
 class ReminderLog(TimestampMixin, Base):
     __tablename__ = "reminder_logs"
+    # why: constantes de clase y no columnas: `kind` es texto libre en la tabla,
+    # así que agregar un tipo de recordatorio no necesita migración — #17
+    KIND_BOOSTER = "booster"
+    KIND_UNPAID = "unpaid"
+    KINDS: tuple[str, ...] = (KIND_BOOSTER, KIND_UNPAID)
     __table_args__ = (
         UniqueConstraint(
             "kind", "subject_id", "target_date", name="uq_reminder_logs_envio"

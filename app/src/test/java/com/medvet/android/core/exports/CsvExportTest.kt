@@ -1,0 +1,140 @@
+package com.medvet.android.core.exports
+
+import com.medvet.android.core.network.ApiFailure
+import com.medvet.android.data.remote.ExportApi
+import com.medvet.android.data.repository.CsvExportRepository
+import java.io.File
+import java.nio.file.Files
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runTest
+import okhttp3.Headers
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.ResponseBody
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import retrofit2.Response
+
+/**
+ * Nombre/parseo del CSV descargado y escritura en `filesDir/exports`.
+ * why: el nombre viene del `Content-Disposition` y no puede escapar del directorio — #17
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class CsvExportTest {
+    private val dispatcher = StandardTestDispatcher()
+    private lateinit var root: File
+
+    @Before
+    fun setUp() {
+        root = Files.createTempDirectory("exports").toFile()
+    }
+
+    @After
+    fun tearDown() {
+        root.deleteRecursively()
+    }
+
+    @Test
+    fun `usa el filename del content-disposition`() {
+        assertEquals(
+            "clientes-2026.csv",
+            csvExportFileName("attachment; filename=\"clientes-2026.csv\"", "clientes.csv"),
+        )
+    }
+
+    @Test
+    fun `soporta filename extendido en UTF-8`() {
+        assertEquals(
+            "clientes_dic.csv",
+            csvExportFileName("attachment; filename*=UTF-8''clientes%20dic.csv", "clientes.csv"),
+        )
+    }
+
+    @Test
+    fun `sin header usa el nombre por defecto y agrega la extension`() {
+        assertEquals("clientes.csv", csvExportFileName(null, "clientes.csv"))
+        assertEquals("productos.csv", csvExportFileName("", "productos"))
+    }
+
+    @Test
+    fun `no permite escapar del directorio de exports`() {
+        val name = csvExportFileName("attachment; filename=\"../../etc/passwd.csv\"", "clientes.csv")
+
+        assertEquals("passwd.csv", name)
+        assertFalse(name.contains("/"))
+        assertFalse(name.contains(".."))
+    }
+
+    @Test
+    fun `descarga clientes y conserva los bytes del servidor`() = runTest(dispatcher) {
+        val bom = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte())
+        val payload = bom + "nombre,cedula\nAna,123\n".toByteArray()
+        val api = FakeExportApi(
+            clients = Response.success(
+                payload.toResponseBody("text/csv".toMediaType()),
+                Headers.headersOf("Content-Disposition", "attachment; filename=\"clientes.csv\""),
+            ),
+        )
+
+        val result = CsvExportRepository(api, root, dispatcher).exportClients()
+
+        val file = result.getOrThrow()
+        assertEquals(root, file.parentFile)
+        assertEquals("clientes.csv", file.name)
+        assertTrue(file.readBytes().contentEquals(payload))
+    }
+
+    @Test
+    fun `el stock usa el endpoint de productos y su nombre por defecto`() = runTest(dispatcher) {
+        val api = FakeExportApi(
+            products = Response.success(
+                "id,producto\n1,Antibiótico\n".toByteArray().toResponseBody("text/csv".toMediaType()),
+            ),
+        )
+
+        val file = CsvExportRepository(api, root, dispatcher).exportProducts().getOrThrow()
+
+        assertEquals("productos.csv", file.name)
+        assertEquals(1, api.productCalls)
+        assertEquals(0, api.clientCalls)
+    }
+
+    @Test
+    fun `un 403 se informa como permiso insuficiente y no deja archivos`() = runTest(dispatcher) {
+        val api = FakeExportApi(
+            clients = Response.error(403, "".toResponseBody("application/json".toMediaType())),
+        )
+
+        val result = CsvExportRepository(api, root, dispatcher).exportClients()
+
+        assertTrue(result.exceptionOrNull() is ApiFailure.Forbidden)
+        assertTrue(root.listFiles().orEmpty().isEmpty())
+    }
+
+    private class FakeExportApi(
+        var clients: Response<ResponseBody> = Response.success(
+            "".toByteArray().toResponseBody("text/csv".toMediaType()),
+        ),
+        var products: Response<ResponseBody> = Response.success(
+            "".toByteArray().toResponseBody("text/csv".toMediaType()),
+        ),
+    ) : ExportApi {
+        var clientCalls = 0
+        var productCalls = 0
+
+        override suspend fun clientsCsv(): Response<ResponseBody> {
+            clientCalls += 1
+            return clients
+        }
+
+        override suspend fun productsCsv(): Response<ResponseBody> {
+            productCalls += 1
+            return products
+        }
+    }
+}
