@@ -363,6 +363,35 @@ Rechazos:
 
 `transition` a `attended` **no** crea la consulta: exige que ya exista una enlazada (`409 APPOINTMENT_REQUIRES_CONSULTATION`).
 
+### 2.13 Pagos y facturación (Fase 4)
+
+| Método | Ruta | Permiso | Notas |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/v1/payments/unpaid` | `payment.view_paymentregister` | `date_from`, `date_to`, `client_id`, `limit` (100, 1–500), `offset` → `[UnpaidServiceOut]`. |
+| `POST` | `/api/v1/payments` | `payment.add_paymentregister` | `PaymentIn {service_ids[], installment 1..6, discount_or_increase?, note, payments[{payment_method_id, date?}]}`; `Idempotency-Key` opcional; `201 PaymentRegisterOut`. |
+| `GET` | `/api/v1/payments/{id}` | `payment.view_paymentregister` | `PaymentRegisterOut`. |
+| `PATCH` | `/api/v1/payments/{id}` | `payment.change_paymentregister` | Sólo `note` y cuotas pendientes (`payments[]`); cualquier intento de cambiar importes o cuotas → `422 PAYMENT_INVALID`. |
+| `GET` | `/api/v1/payment-methods` | `payment.view_paymentmethod` | `[PaymentMethodOut]`. |
+| `POST` | `/api/v1/payment-methods` | `payment.add_paymentmethod` | `{name}`; `201`. |
+| `GET` | `/api/v1/invoicing/series` | `invoicing.view_invoiceserie` | `[InvoiceSerieOut]`. |
+| `POST` | `/api/v1/invoicing/series` | `invoicing.add_invoiceserie` | `InvoiceSerieIn {timbrado, serie, name, start_number, current_number?, valid_from, valid_until, active?, created_by_id?}`. |
+| `GET` | `/api/v1/invoicing/series/{id}` | `invoicing.view_invoiceserie` | `InvoiceSerieOut`. |
+| `PATCH` | `/api/v1/invoicing/series/{id}` | `invoicing.change_invoiceserie` | Retroceder `current_number` → `422 INVOICING_NUMBER_REGRESSION`. |
+| `DELETE` | `/api/v1/invoicing/series/{id}` | `invoicing.delete_invoiceserie` | `204`; con facturas emitidas → `409 INVOICING_SERIE_IN_USE`. |
+| `GET` | `/api/v1/invoicing/invoices` | `invoicing.view_invoice` | `client_id`, `serie_id`, `date_from`, `date_to`, `search`, `limit`, `offset` → `[InvoiceOut]`. |
+| `GET` | `/api/v1/invoicing/invoices/{id}` | `invoicing.view_invoice` | `InvoiceOut {…, lines[]}`. |
+| `GET` | `/api/v1/invoicing/invoices/export` | `invoicing.view_invoice` | CSV UTF-8 con BOM, mismos filtros. |
+
+Reglas de cobro (paridad `payment/views.py::payment_new`):
+
+- **`paid` es derivado, nunca se escribe**: con cobro → `fully_paid` (cuotas registradas ≥ `installment`); sin cobro → `True` si hay factura o si `service_cost == 0`; `service_cost` NULL → `False`. `Service.unpaid_qs()` replica la regla en ORM: sin cobro y costo NULL o ≠ 0 y sin factura, o con cobro con cuotas pendientes.
+- **`POST /payments` es atómico**: `SELECT FOR UPDATE` sobre los servicios, todos del mismo cliente (`422 PAYMENT_INVALID`), ninguno ya cobrado/facturado (`409 PAYMENT_ALREADY_SETTLED`), total recalculado en servidor (`service_cost` congelado), `|discount_or_increase| <= total` y `total_final >= 0` (`422 PAYMENT_INVALID`), cuotas 1..6 con el residuo en la última (`installment_values` suma exactamente el total).
+- **Serie vigente**: `active`, `valid_from <= hoy <= valid_until`. Sin serie → `409 INVOICING_NO_SERIE` y se revierte el cobro entero. Si la única serie vigente es el timbrado placeholder `00000000`, el cobro se registra sin factura (`invoice: null`, `invoice_pending_timbrado: true`).
+- **Numeración**: `f"{serie}-{current_number:07d}"` reservado bajo lock de la fila de la serie; sólo avanza.
+- **Factura**: una `InvoiceLine` por servicio (`{tipo} - {animal} - {fecha}`, cantidad 1) más una línea de descuento/recargo si `discount_or_increase != 0`; el medio de pago de la factura se deriva del método de la primera cuota.
+- `PaymentRegisterOut {id, client_id, client_name, installment, discount_or_increase, total, installment_value, installment_values[], note, fully_paid, invoice?, invoice_pending_timbrado, payments[], services[], created_at}`; importes como string con 2 decimales.
+- `PATCH /payments/{id}` registra cuotas pendientes creando filas `Payment`; el cobro queda `fully_paid` cuando se cubren todas.
+
 ---
 
 ## 3. Matriz RBAC
@@ -378,7 +407,7 @@ Espejo de `medvet/custom_user` (`GRUPOS` + `PERMISOS_EXCLUIDOS`), servida en `GE
 
 - La app clínica es **`services`** (plural): `services.view_consultation`, `services.add_vaccine`, `services.change_exam`, `services.view_vaccinetype`, etc.
 - `service.*` (singular) solo se acepta como **alias de compatibilidad** en `core/permissions.py`; ningún decorador ni respuesta pública lo emite.
-- Consecuencia práctica: `recepcion` puede agendar/editar citas y tiene permiso de cobros (endpoints de Fase 4 aún ausentes), pero **no** atender citas ni crear consultas/vacunas/exámenes; `veterinario` sí puede crear y editar servicios clínicos, y también gestionar clientes, animales (salvo borrar) y catálogos clínicos.
+- Consecuencia práctica: `recepcion` puede agendar/editar citas y cobrar (`payment.*`), pero **no** atender citas ni crear consultas/vacunas/exámenes ni tocar inventario ni series de facturación; `veterinario` sí puede crear y editar servicios clínicos, y también gestionar clientes, animales (salvo borrar) y catálogos clínicos.
 
 ---
 
@@ -399,8 +428,9 @@ Espejo de `medvet/custom_user` (`GRUPOS` + `PERMISOS_EXCLUIDOS`), servida en `GE
     "clients": "ready",
     "animals": "ready",
     "appointments": "ready",
-    "services": "planned",
-    "payments": "planned",
+    "services": "ready",
+    "payments": "ready",
+    "invoicing": "ready",
     "inventory": "planned"
   }
 }
@@ -410,10 +440,9 @@ Espejo de `medvet/custom_user` (`GRUPOS` + `PERMISOS_EXCLUIDOS`), servida en `GE
 | :--- | :--- | :--- |
 | Fase 1 (auth, usuarios, config, catálogos, clientes, animales) | Implementado y con tests | `ready` |
 | Fase 2 (citas, pulso, dashboard, búsqueda, recordatorios) | Implementado y con tests | `ready` |
-| **Fase 3 (servicios clínicos, timeline, adjuntos, sync)** | **Implementado y con tests** | `services: "planned"` ⚠️ |
-| Fase 4 (pagos, inventario, facturación) | Pendiente | `payments`/`inventory: "planned"` |
-
-> ⚠️ **Discrepancia abierta (código, no doc)**: `server/app/api/v1/meta.py` todavía publica `services: "planned"` aunque los endpoints de §2.8 y §2.11 existen y están cubiertos por `server/tests/test_fase3_server.py`. Corregirlo a `ready` es un cambio de backend fuera del alcance documental de #50; hasta entonces, el estado operativo de Fase 3 es **ready** y el contrato válido es el de este documento.
+| Fase 3 (servicios clínicos, timeline, adjuntos, sync) | Implementado y con tests | `services: "ready"` |
+| Fase 4 — pagos y facturación (`payments`, `invoicing`) | Implementado y con tests | `ready` |
+| Fase 4 — inventario (`inventory`) | Pendiente (#15) | `inventory: "planned"` |
 
 ---
 
@@ -428,7 +457,7 @@ Para que nadie programe contra endpoints que no existen:
 - **Sync pull**: es `POST /api/v1/sync/pull` con `since`/`cursor`. **No existe** `GET /api/v1/sync/pull?updated_since=`.
 - **Búsqueda global**: no busca por teléfono/celular ni dentro de consultas, vacunas o exámenes; solo clientes, animales y citas.
 - **Adjuntos**: solo `POST` (subir/reemplazar) y `GET` (descargar); no hay borrado ni listado de adjuntos.
-- **Fase 4**: `/payments/*`, `/inventory/*`, `/invoicing/*` no existen todavía.
+- **Inventario (Fase 4)**: `/api/v1/inventory/*` todavía no existe (#15).
 - **Borrado de citas con consulta**: no borra la consulta; marca la cita `cancelled` y la conserva.
 - `GET /api/v1/catalogs/breeds/{id}` y equivalentes de detalle no existen: los catálogos se sirven completos y se filtran en cliente.
 
