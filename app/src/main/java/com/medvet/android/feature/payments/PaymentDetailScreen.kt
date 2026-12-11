@@ -50,11 +50,11 @@ fun PaymentDetailScreen(
 
         val payment = state.payment
         if (payment == null) {
-            Text(
-                stringResource(
-                    if (state.loading) R.string.payment_detail_loading else R.string.error_not_found,
-                ),
-            )
+            // why: si el primer refresh falla sin cache, el error del view model es mas util que
+            // "no encontrado"; el mensaje de carga solo aplica mientras `loading` — #14
+            val messageRes = state.errorRes
+                ?: if (state.loading) R.string.payment_detail_loading else R.string.error_not_found
+            Text(stringResource(messageRes))
             return@Column
         }
 

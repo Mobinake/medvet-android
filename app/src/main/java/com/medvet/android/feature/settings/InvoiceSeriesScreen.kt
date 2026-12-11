@@ -55,6 +55,9 @@ fun InvoiceSeriesScreen(
         if (state.saved) {
             creating = false
             editorId = null
+            // why: el flag se consume al manejarlo; si no, una recomposicion o rotacion vuelve a
+            // cerrar el dialogo y deja el aviso de guardado pegado — #14
+            viewModel.consumeSaved()
         }
     }
 

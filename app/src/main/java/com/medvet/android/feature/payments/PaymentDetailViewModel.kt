@@ -51,6 +51,9 @@ class PaymentDetailViewModel @Inject constructor(
 
     private var noteEdited = false
 
+    /** Sube con cada edicion de la nota; el save exitoso solo limpia el borrador si no cambio. */
+    private var noteRevision = 0L
+
     init {
         viewModelScope.launch {
             repository.observePayment(paymentId).collect { payment ->
@@ -100,6 +103,7 @@ class PaymentDetailViewModel @Inject constructor(
 
     fun onNoteChange(value: String) {
         noteEdited = true
+        noteRevision += 1
         _state.update { it.copy(note = value, noteSaved = false) }
     }
 
@@ -109,12 +113,22 @@ class PaymentDetailViewModel @Inject constructor(
 
     fun saveNote() {
         if (_state.value.saving) return
+        // why: la revision se captura al enviar junto con el texto; si el usuario sigue editando
+        // mientras el save esta en vuelo, la respuesta corresponde a un borrador viejo — #14
+        val submittedRevision = noteRevision
+        val submittedNote = _state.value.note
         _state.update { it.copy(saving = true, errorRes = null) }
         viewModelScope.launch {
-            repository.updateNote(paymentId, _state.value.note).fold(
+            repository.updateNote(paymentId, submittedNote).fold(
                 onSuccess = {
-                    noteEdited = false
-                    _state.update { it.copy(saving = false, noteSaved = true) }
+                    if (noteRevision == submittedRevision) {
+                        noteEdited = false
+                        _state.update { it.copy(saving = false, noteSaved = true) }
+                    } else {
+                        // why: hubo edicion durante el save; se mantiene dirty para que una
+                        // emision posterior no pise lo que el usuario acaba de escribir — #14
+                        _state.update { it.copy(saving = false) }
+                    }
                 },
                 onFailure = { error ->
                     _state.update { it.copy(saving = false, errorRes = paymentErrorRes(error)) }
