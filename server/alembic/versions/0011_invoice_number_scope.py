@@ -37,7 +37,7 @@ COLUMNAS = (
     "updated_at",
 )
 
-INDICES = ("serie_id", "date", "client_id")
+INDICES = ("id", "serie_id", "date", "client_id")
 
 
 def _columnas() -> list[sa.Column]:
