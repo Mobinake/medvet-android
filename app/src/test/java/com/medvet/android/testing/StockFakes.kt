@@ -151,6 +151,7 @@ class FakeInventoryApi : InventoryApi {
 }
 
 class FakeInventoryDao : InventoryDao {
+    var failInsertMovement: Boolean = false
     val categories = mutableMapOf<Int, InventoryCategoryEntity>()
     val units = mutableMapOf<Int, InventoryUnitEntity>()
     val products = mutableMapOf<Int, ProductEntity>()
@@ -336,6 +337,8 @@ class FakeInventoryDao : InventoryDao {
     }
 
     override suspend fun insertMovement(movement: StockMovementEntity) {
+        // why: permite simular un fallo de Room al cachear un movimiento ya confirmado — #16
+        if (failInsertMovement) throw IllegalStateException("fallo de Room simulado")
         movements[movement.id] = movement
         publishMovements()
     }

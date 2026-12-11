@@ -188,15 +188,27 @@ class PaymentRepository @Inject constructor(
             payments = rows.map { PaymentRowWriteDto(it.paymentMethodId, it.date) },
         )
         runApi { api.updatePayment(id, body) }.map { dto ->
-            cache(dto)
+            cacheOrKeep(dto)
             dto
         }
     }
 
     suspend fun updateNote(id: Int, note: String): Result<PaymentRegisterDto> = withContext(dispatcher) {
         runApi { api.updatePayment(id, PaymentUpdateDto(note = note.trim())) }.map { dto ->
-            cache(dto)
+            cacheOrKeep(dto)
             dto
+        }
+    }
+
+    /**
+     * why: el servidor ya aplicó el cambio; un fallo de Room al cachear no debe convertir una
+     * operación confirmada en excepción ni en failure, y la cancelación sí debe propagarse — #14
+     */
+    private suspend fun cacheOrKeep(dto: PaymentRegisterDto) {
+        try {
+            cache(dto)
+        } catch (error: Throwable) {
+            if (error is CancellationException) throw error
         }
     }
 

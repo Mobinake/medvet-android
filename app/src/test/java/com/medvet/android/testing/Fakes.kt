@@ -1288,6 +1288,7 @@ class FakeTimelineDao : TimelineDao {
 
 class FakePaymentDao : PaymentDao {
     var failClearUnpaid: Boolean = false
+    var failUpsertPayment: Boolean = false
     val methods = mutableMapOf<Int, PaymentMethodEntity>()
     val unpaid = mutableListOf<UnpaidServiceEntity>()
     val payments = mutableMapOf<Int, PaymentRegisterEntity>()
@@ -1367,6 +1368,8 @@ class FakePaymentDao : PaymentDao {
         paymentsFlow.map { it.values.toList() }
 
     override suspend fun upsertPayment(register: PaymentRegisterEntity) {
+        // why: permite simular un fallo de Room al cachear una operación ya confirmada — #14
+        if (failUpsertPayment) throw IllegalStateException("fallo de Room simulado")
         payments[register.id] = register
         publishPayments()
     }
