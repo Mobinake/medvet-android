@@ -234,6 +234,13 @@ def run(
         if evento.email is None:
             sin_email.add(evento.client_id)
 
+        # why: primero se imprime y se hace flush de stdout, después se registra el
+        # evento. Si el proceso muere entre medio, el cron externo ya recibió el
+        # recordatorio (a lo sumo se repite en la próxima corrida) en vez de
+        # perderlo para siempre — #17
+        out.write(evento.como_linea() + "\n")
+        out.flush()
+
         # why: sin email no se registra, igual que el original: el evento se
         # reintenta cuando el dueño cargue uno — #17
         if not dry_run and evento.email is not None:
@@ -251,10 +258,6 @@ def run(
                 # el UniqueConstraint es la última palabra — #17
                 db.rollback()
                 raced += 1
-                continue
-
-        out.write(evento.como_linea() + "\n")
-        out.flush()
 
     return {
         "dry_run": dry_run,
