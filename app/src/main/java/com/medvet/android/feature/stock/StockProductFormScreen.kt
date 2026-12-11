@@ -1,5 +1,6 @@
 package com.medvet.android.feature.stock
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -65,11 +66,13 @@ fun StockProductFormScreen(
         )
 
         Text(text = stringResource(R.string.stock_field_category), style = MaterialTheme.typography.labelLarge)
+        // why: el catalogo no tiene tope; en pantallas angostas la fila debe poder desplazarse
+        // para no dejar opciones inalcanzables — #16
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            state.categories.take(MAX_OPTIONS).forEach { category ->
+            state.categories.forEach { category ->
                 OutlinedButton(
                     onClick = { viewModel.selectCategory(category.id) },
                     enabled = state.categoryId != category.id,
@@ -81,10 +84,10 @@ fun StockProductFormScreen(
 
         Text(text = stringResource(R.string.stock_field_unit), style = MaterialTheme.typography.labelLarge)
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            state.units.take(MAX_OPTIONS).forEach { unit ->
+            state.units.forEach { unit ->
                 OutlinedButton(
                     onClick = { viewModel.selectUnit(unit.id) },
                     enabled = state.unitId != unit.id,
@@ -187,4 +190,3 @@ fun StockProductFormScreen(
     }
 }
 
-private const val MAX_OPTIONS = 8

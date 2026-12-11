@@ -7,7 +7,7 @@ Paridad con `payment/views.py::payment_new` e `invoicing/models.py` del original
 import re
 import unicodedata
 from datetime import date
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -49,8 +49,17 @@ def money(value: Decimal | int | str | None) -> Decimal:
 
 
 def installment_value(final_total: Decimal, installment: int) -> Decimal:
-    """Cuota regular del cobro: total / cuotas, cuantizada a centavos."""
-    return (Decimal(final_total) / installment).quantize(CENT, rounding=ROUND_HALF_UP)
+    """Cuota regular del cobro: total / cuotas, cuantizada a centavos.
+
+    why: con HALF_UP un total chico (0.03 en 6 cuotas) redondeaba la cuota a 0.01
+    y la última quedaba en -0.02; si la cuota redondeada no deja lugar a las
+    restantes se trunca, así la última absorbe el residuo y nunca es negativa — #13
+    """
+    total = Decimal(final_total)
+    regular = (total / installment).quantize(CENT, rounding=ROUND_HALF_UP)
+    if regular * (installment - 1) > total:
+        return (total / installment).quantize(CENT, rounding=ROUND_DOWN)
+    return regular
 
 
 def installment_values(final_total: Decimal, installment: int) -> list[Decimal]:

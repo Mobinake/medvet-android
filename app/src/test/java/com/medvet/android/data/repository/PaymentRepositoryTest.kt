@@ -120,6 +120,25 @@ class PaymentRepositoryTest {
     }
 
     @Test
+    fun `un fallo de room al refrescar impagos no convierte el cobro en error`() = runBlocking {
+        server.enqueue(MockResponse(code = 201, body = registerJson()))
+        server.enqueue(MockResponse(code = 200, body = "[]"))
+        dao.failClearUnpaid = true
+
+        val result = repository.createPayment(
+            PaymentDraft(
+                serviceIds = listOf(10),
+                payments = listOf(PaymentInstallmentDraft(1, "2026-12-11")),
+                idempotencyKey = "clave-fallo-cache",
+            ),
+        )
+
+        assertTrue(result.isSuccess)
+        assertTrue(dao.payments.containsKey(result.getOrThrow().id))
+        dao.failClearUnpaid = false
+    }
+
+    @Test
     fun `un 409 PAYMENT_ALREADY_SETTLED no escribe nada en room`() = runBlocking {
         server.enqueue(
             MockResponse(

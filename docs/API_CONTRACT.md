@@ -387,7 +387,7 @@ Reglas de cobro (paridad `payment/views.py::payment_new`):
 - **`paid` es derivado, nunca se escribe**: con cobro → `fully_paid` (cuotas registradas ≥ `installment`); sin cobro → `True` si hay factura o si `service_cost == 0`; `service_cost` NULL → `False`. `Service.unpaid_qs()` replica la regla en ORM: sin cobro y costo NULL o ≠ 0 y sin factura, o con cobro con cuotas pendientes.
 - **`POST /payments` es atómico**: `SELECT FOR UPDATE` sobre los servicios, todos del mismo cliente (`422 PAYMENT_INVALID`), ninguno ya cobrado/facturado (`409 PAYMENT_ALREADY_SETTLED`), total recalculado en servidor (`service_cost` congelado), `|discount_or_increase| <= total` y `total_final >= 0` (`422 PAYMENT_INVALID`), cuotas 1..6 con el residuo en la última (`installment_values` suma exactamente el total).
 - **Serie vigente**: `active`, `valid_from <= hoy <= valid_until`. Sin serie → `409 INVOICING_NO_SERIE` y se revierte el cobro entero. Si la única serie vigente es el timbrado placeholder `00000000`, el cobro se registra sin factura (`invoice: null`, `invoice_pending_timbrado: true`).
-- **Numeración**: `f"{serie}-{current_number:07d}"` reservado bajo lock de la fila de la serie; sólo avanza.
+- **Numeración**: `f"{serie}-{current_number:07d}"` reservado bajo lock de la fila de la serie; sólo avanza. El número es único **dentro de la serie** (`uq_invoices_serie_number`), así una renovación de timbrado con el mismo prefijo `serie` puede reiniciar el correlativo sin chocar con la serie anterior.
 - **Factura**: una `InvoiceLine` por servicio (`{tipo} - {animal} - {fecha}`, cantidad 1) más una línea de descuento/recargo si `discount_or_increase != 0`; el medio de pago de la factura se deriva del método de la primera cuota.
 - `PaymentRegisterOut {id, client_id, client_name, installment, discount_or_increase, total, installment_value, installment_values[], note, fully_paid, invoice?, invoice_pending_timbrado, payments[], services[], created_at}`; importes como string con 2 decimales.
 - `PATCH /payments/{id}` registra cuotas pendientes creando filas `Payment`; el cobro queda `fully_paid` cuando se cubren todas.
@@ -410,7 +410,7 @@ Reglas de cobro (paridad `payment/views.py::payment_new`):
 | `PATCH` | `/api/v1/inventory/products/{id}` | `inventory.change_product` | `stock_quantity` → `422 INVALID_STOCK_MOVEMENT` (el stock solo cambia por movimientos); `active=false` es la baja lógica. |
 | `DELETE` | `/api/v1/inventory/products/{id}` | `inventory.delete_product` | `204`; con movimientos o lotes → `409` (usar `active=false`). |
 | `POST` | `/api/v1/inventory/movements` | `inventory.add_stockmovement` | `MovementIn {product_id, quantity, movement_type entry\|sale\|adjustment\|loss, reference?, note?, lot_number?, expiry_date?}`; `201 MovementOut`. `Idempotency-Key` opcional. |
-| `GET` | `/api/v1/inventory/alerts` | `inventory.view_product` | `{low_stock[], expiring[]}`: bajo `min_stock` y lotes que vencen en < 30 días. |
+| `GET` | `/api/v1/inventory/alerts` | `inventory.view_product` | `{low_stock[], expiring_batches[]}`: bajo `min_stock` y lotes que vencen en < 30 días. |
 | `GET` | `/api/v1/inventory/products/export` | `inventory.view_product` | CSV UTF-8 con BOM; mismos filtros que el listado. |
 
 Reglas de movimientos (paridad `inventory/models.py::StockBatch.apply_movement`):

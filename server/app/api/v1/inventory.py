@@ -278,8 +278,15 @@ def list_products(
     q: str | None = None,
     active: bool = Query(default=True),
     category_id: int | None = Query(default=None, ge=1),
+    limit: int | None = Query(default=None, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
 ) -> list[Product]:
-    return list(db.scalars(_productos_filtrados(db, q, active, category_id)).unique().all())
+    stmt = _productos_filtrados(db, q, active, category_id)
+    if offset:
+        stmt = stmt.offset(offset)
+    if limit is not None:
+        stmt = stmt.limit(limit)
+    return list(db.scalars(stmt).unique().all())
 
 
 def _csv_cell(value: object) -> str:

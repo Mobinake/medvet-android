@@ -49,17 +49,18 @@ class PaymentDetailViewModel @Inject constructor(
     private val _state = MutableStateFlow(PaymentDetailUiState(paymentId = paymentId))
     val state: StateFlow<PaymentDetailUiState> = _state.asStateFlow()
 
-    private var noteLoaded = false
+    private var noteEdited = false
 
     init {
         viewModelScope.launch {
             repository.observePayment(paymentId).collect { payment ->
-                val firstLoad = payment != null && !noteLoaded
-                if (firstLoad) noteLoaded = true
                 _state.update { current ->
                     current.copy(
                         payment = payment,
-                        note = if (firstLoad) payment!!.note else current.note,
+                        // why: pisar la nota con cada emision perderia lo que el usuario esta
+                        // escribiendo; y no pisarla nunca reenviaria una nota vieja sobre el
+                        // valor refrescado del servidor — #14
+                        note = if (noteEdited) current.note else payment?.note ?: current.note,
                         loading = false,
                     )
                 }
@@ -98,6 +99,7 @@ class PaymentDetailViewModel @Inject constructor(
     }
 
     fun onNoteChange(value: String) {
+        noteEdited = true
         _state.update { it.copy(note = value, noteSaved = false) }
     }
 
@@ -111,6 +113,7 @@ class PaymentDetailViewModel @Inject constructor(
         viewModelScope.launch {
             repository.updateNote(paymentId, _state.value.note).fold(
                 onSuccess = {
+                    noteEdited = false
                     _state.update { it.copy(saving = false, noteSaved = true) }
                 },
                 onFailure = { error ->

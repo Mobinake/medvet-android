@@ -1,7 +1,17 @@
 from datetime import date
 from decimal import Decimal
 
-from sqlalchemy import Date, ForeignKey, Index, Integer, Numeric, String, Text, select
+from sqlalchemy import (
+    Date,
+    ForeignKey,
+    Index,
+    Integer,
+    Numeric,
+    String,
+    Text,
+    UniqueConstraint,
+    select,
+)
 from sqlalchemy.orm import Mapped, Session, mapped_column, relationship
 
 from app.core.database import Base
@@ -57,12 +67,16 @@ Index("ix_invoice_series_serie", InvoiceSerie.serie)
 
 class Invoice(TimestampMixin, Base):
     __tablename__ = "invoices"
+    # why: dos series pueden compartir el prefijo `serie` (renovación de timbrado)
+    # y ambas emiten 001-001-0000001; el número es único DENTRO de la serie, no
+    # global — #13
+    __table_args__ = (UniqueConstraint("serie_id", "number", name="uq_invoices_serie_number"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     serie_id: Mapped[int] = mapped_column(
         ForeignKey("invoice_series.id", ondelete="RESTRICT"), nullable=False, index=True
     )
-    number: Mapped[str] = mapped_column(String(50), nullable=False, unique=True)
+    number: Mapped[str] = mapped_column(String(50), nullable=False)
     date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
     client_id: Mapped[int | None] = mapped_column(
         ForeignKey("clients.id", ondelete="RESTRICT"), nullable=True, index=True
@@ -114,8 +128,18 @@ def next_invoice_number(db: Session, serie_id: int) -> Invoice:
     cobros concurrentes nunca obtienen el mismo número y el número sólo queda
     consumido si el caller confirma.
     """
-    serie = db.scalar(
-        select(InvoiceSerie).where(InvoiceSerie.id == serie_id).with_for_update()
+    # why: `populate_existing` refresca la fila con el valor confirmado por la otra
+    # transacción después de adquirir el lock; sin eso, una sesión que ya tenía la
+    # serie cacheada reutiliza un `current_number` viejo y repite número — #13
+    serie = (
+        db.execute(
+            select(InvoiceSerie)
+            .where(InvoiceSerie.id == serie_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        .scalars()
+        .first()
     )
     if serie is None:
         raise LookupError(f"Serie de facturación inexistente: {serie_id}.")
