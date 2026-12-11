@@ -392,6 +392,35 @@ Reglas de cobro (paridad `payment/views.py::payment_new`):
 - `PaymentRegisterOut {id, client_id, client_name, installment, discount_or_increase, total, installment_value, installment_values[], note, fully_paid, invoice?, invoice_pending_timbrado, payments[], services[], created_at}`; importes como string con 2 decimales.
 - `PATCH /payments/{id}` registra cuotas pendientes creando filas `Payment`; el cobro queda `fully_paid` cuando se cubren todas.
 
+### 2.14 Inventario (Fase 4)
+
+| Método | Ruta | Permiso | Notas |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/v1/inventory/categories` | `inventory.view_category` | `[CategoryOut {id, name}]`. |
+| `POST` | `/api/v1/inventory/categories` | `inventory.add_category` | `{name}`; `201`. |
+| `PATCH` | `/api/v1/inventory/categories/{id}` | `inventory.change_category` | `{name}`. |
+| `DELETE` | `/api/v1/inventory/categories/{id}` | `inventory.delete_category` | `204`; con productos → `409`. |
+| `GET` | `/api/v1/inventory/units` | `inventory.view_unit` | `[UnitOut {id, name}]`. |
+| `POST` | `/api/v1/inventory/units` | `inventory.add_unit` | `{name}`; `201`. |
+| `PATCH` | `/api/v1/inventory/units/{id}` | `inventory.change_unit` | `{name}`. |
+| `DELETE` | `/api/v1/inventory/units/{id}` | `inventory.delete_unit` | `204`; con productos → `409`. |
+| `GET` | `/api/v1/inventory/products` | `inventory.view_product` | `q`, `active` (default `true`), `category_id`, `limit`, `offset` → `[ProductOut]`. |
+| `POST` | `/api/v1/inventory/products` | `inventory.add_product` | `ProductIn {name, category_id, unit_id, description?, cost_price, sale_price, stock_quantity?, min_stock, barcode?, is_medication}`; el stock inicial se acepta solo en el alta. |
+| `GET` | `/api/v1/inventory/products/{id}` | `inventory.view_product` | `ProductDetailOut {product, batches[] (solo cantidad > 0), movements[] (últimos 50)}`. |
+| `PATCH` | `/api/v1/inventory/products/{id}` | `inventory.change_product` | `stock_quantity` → `422 INVALID_STOCK_MOVEMENT` (el stock solo cambia por movimientos); `active=false` es la baja lógica. |
+| `DELETE` | `/api/v1/inventory/products/{id}` | `inventory.delete_product` | `204`; con movimientos o lotes → `409` (usar `active=false`). |
+| `POST` | `/api/v1/inventory/movements` | `inventory.add_stockmovement` | `MovementIn {product_id, quantity, movement_type entry\|sale\|adjustment\|loss, reference?, note?, lot_number?, expiry_date?}`; `201 MovementOut`. `Idempotency-Key` opcional. |
+| `GET` | `/api/v1/inventory/alerts` | `inventory.view_product` | `{low_stock[], expiring[]}`: bajo `min_stock` y lotes que vencen en < 30 días. |
+| `GET` | `/api/v1/inventory/products/export` | `inventory.view_product` | CSV UTF-8 con BOM; mismos filtros que el listado. |
+
+Reglas de movimientos (paridad `inventory/models.py::StockBatch.apply_movement`):
+
+- El signo se valida contra el tipo: `entry` positivo, `sale`/`loss` negativo, `adjustment` distinto de cero → `422 INVALID_STOCK_MOVEMENT`.
+- **FIFO**: el consumo ordena los lotes por `(expiry_date NULLS LAST, created_at, id)`. En `sale` los lotes vencidos no se despachan; si los consumibles no alcanzan → `409 INSUFFICIENT_STOCK`.
+- **Trazabilidad**: un producto con lotes exige `lot_number` en las entradas (`422 LOT_REQUIRED`). Al adoptar lotes, el stock previo se conserva como lote `INICIAL-SIN-LOTE` sin vencimiento.
+- `stock_quantity` se reescribe como suma de lotes cuando el producto está trazado; con `CheckConstraint stock_quantity >= 0` como backstop.
+- `POST /movements` es atómico y bloquea el producto con `SELECT FOR UPDATE` antes de calcular el FIFO.
+
 ---
 
 ## 3. Matriz RBAC
@@ -431,7 +460,7 @@ Espejo de `medvet/custom_user` (`GRUPOS` + `PERMISOS_EXCLUIDOS`), servida en `GE
     "services": "ready",
     "payments": "ready",
     "invoicing": "ready",
-    "inventory": "planned"
+    "inventory": "ready"
   }
 }
 ```
@@ -442,7 +471,7 @@ Espejo de `medvet/custom_user` (`GRUPOS` + `PERMISOS_EXCLUIDOS`), servida en `GE
 | Fase 2 (citas, pulso, dashboard, búsqueda, recordatorios) | Implementado y con tests | `ready` |
 | Fase 3 (servicios clínicos, timeline, adjuntos, sync) | Implementado y con tests | `services: "ready"` |
 | Fase 4 — pagos y facturación (`payments`, `invoicing`) | Implementado y con tests | `ready` |
-| Fase 4 — inventario (`inventory`) | Pendiente (#15) | `inventory: "planned"` |
+| Fase 4 — inventario (`inventory`) | Implementado y con tests | `ready` |
 
 ---
 
@@ -457,7 +486,6 @@ Para que nadie programe contra endpoints que no existen:
 - **Sync pull**: es `POST /api/v1/sync/pull` con `since`/`cursor`. **No existe** `GET /api/v1/sync/pull?updated_since=`.
 - **Búsqueda global**: no busca por teléfono/celular ni dentro de consultas, vacunas o exámenes; solo clientes, animales y citas.
 - **Adjuntos**: solo `POST` (subir/reemplazar) y `GET` (descargar); no hay borrado ni listado de adjuntos.
-- **Inventario (Fase 4)**: `/api/v1/inventory/*` todavía no existe (#15).
 - **Borrado de citas con consulta**: no borra la consulta; marca la cita `cancelled` y la conserva.
 - `GET /api/v1/catalogs/breeds/{id}` y equivalentes de detalle no existen: los catálogos se sirven completos y se filtran en cliente.
 
@@ -465,7 +493,7 @@ Para que nadie programe contra endpoints que no existen:
 
 ## 6. Registro de verificación
 
-- Rutas enumeradas por AST de `@router.<verbo>` + `APIRouter(prefix=...)` en `server/app/api/v1/*.py` e `include_router` de `router.py`: **67 rutas `/api/v1` + `/health`**.
+- Rutas enumeradas por AST de `@router.<verbo>` + `APIRouter(prefix=...)` en `server/app/api/v1/*.py` e `include_router` de `router.py`: **97 rutas `/api/v1` + `/health`**.
 - Permisos tomados de `require_permission`/`require_any_permission` de cada endpoint y de `core/permissions.py`.
-- Esquemas tomados de `server/app/schemas/{services,appointments,animals,clients,catalog,config,auth,users,search,reminders,health}.py`.
-- Esquema de BD: `server/alembic/versions/0007_clinical_services.py` y `0008_consultation_appointment_unique.py` (índice único `ux_consultations_appointment_id`).
+- Esquemas tomados de `server/app/schemas/{services,appointments,animals,clients,catalog,config,auth,users,search,reminders,payments,invoicing,inventory,health}.py`.
+- Esquema de BD: `server/alembic/versions/0007_clinical_services.py`, `0008_consultation_appointment_unique.py`, `0009_payments_invoicing.py` e `0010_inventory.py` (índice único parcial de `products.barcode` y `CHECK stock_quantity >= 0`).

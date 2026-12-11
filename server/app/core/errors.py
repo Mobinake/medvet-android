@@ -51,3 +51,23 @@ class InvoiceSerieInUseError(DomainError):
     status_code = status.HTTP_409_CONFLICT
     code = "INVOICING_SERIE_IN_USE"
 
+
+class InvalidMovementError(DomainError):
+    """Cuerpo de movimiento inconsistente: signo, tipo o lote inválidos."""
+
+    status_code = status.HTTP_422_UNPROCESSABLE_ENTITY
+    code = "INVALID_STOCK_MOVEMENT"
+
+
+class InsufficientStockError(DomainError):
+    """La salida dejaría el stock (o los lotes consumibles) en negativo."""
+
+    status_code = status.HTTP_409_CONFLICT
+    code = "INSUFFICIENT_STOCK"
+
+
+class LotTraceabilityError(DomainError):
+    """El producto ya está trazado por lotes y la entrada no indicó lote."""
+
+    status_code = status.HTTP_422_UNPROCESSABLE_ENTITY
+    code = "LOT_REQUIRED"
