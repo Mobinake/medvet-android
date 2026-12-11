@@ -241,6 +241,57 @@ class RoomMigrationTest {
         assertNotNull(db.query("SELECT terminal FROM pending_sync_ops LIMIT 1").use { it.moveToFirst() })
     }
 
+    @Test
+    fun `migracion 6 a 7 crea el cache de cobros y respeta la cascada`() {
+        helper.createDatabase(DB, 6).use { db ->
+            db.execSQL(
+                "INSERT INTO pending_sync_ops (id, entityType, entityLocalId, operation, idempotencyKey, " +
+                    "createdAt, attempts, lastError, terminal) VALUES ('op1', 'consultation', 'co1', " +
+                    "'create', 'key-1', 1000, 0, NULL, 0)",
+            )
+        }
+
+        val db = helper.runMigrationsAndValidate(DB, 7, true, MIGRATION_6_7)
+
+        db.execSQL("INSERT INTO payment_methods (id, name) VALUES (1, 'Efectivo')")
+        db.execSQL(
+            "INSERT INTO payment_registers (id, clientId, clientName, installment, discountOrIncrease, " +
+                "total, installmentValue, installmentValues, note, fullyPaid, invoiceNumber, " +
+                "invoicePendingTimbrado, createdAt, cachedAt) VALUES (100, 3, 'Ana Vera', 3, '-5000.00', " +
+                "'95000.00', '31666.67', '31666.67|31666.67|31666.66', 'control', 0, '001-0000001', 0, " +
+                "'2026-12-11T10:00:00Z', 1000)",
+        )
+        db.execSQL(
+            "INSERT INTO payment_installments (id, paymentId, paymentMethodId, paymentMethodName, date, " +
+                "position) VALUES (1, 100, 1, 'Efectivo', '2026-12-11', 0)",
+        )
+        db.execSQL(
+            "INSERT INTO payment_services (paymentId, serviceId, serviceType, date, animalId, animalName, " +
+                "serviceCost) VALUES (100, 10, 'consultation', '2026-12-10', 5, 'Firulais', '100000.00')",
+        )
+        db.execSQL(
+            "INSERT INTO unpaid_services (serviceId, serviceType, date, animalId, animalName, clientId, " +
+                "clientName, serviceCost, paymentId, installment, paidInstallments) VALUES (11, 'vaccine', " +
+                "'2026-12-10', 5, 'Firulais', 3, 'Ana Vera', '25000.00', 100, 2, 1)",
+        )
+
+        assertEquals(1, count(db, "payment_methods"))
+        assertEquals(1, count(db, "payment_registers"))
+        assertEquals(1, count(db, "payment_installments"))
+        assertEquals(1, count(db, "payment_services"))
+        assertEquals(1, count(db, "unpaid_services"))
+        assertEquals("Efectivo", text(db, "payment_methods", "name"))
+        assertEquals("31666.67|31666.67|31666.66", text(db, "payment_registers", "installmentValues"))
+        assertEquals(1, intValue(db, "unpaid_services", "paidInstallments"))
+        assertEquals(0, intValue(db, "pending_sync_ops", "terminal"))
+
+        db.execSQL("PRAGMA foreign_keys=ON")
+        db.execSQL("DELETE FROM payment_registers WHERE id=100")
+        assertEquals("la FK CASCADE no borro las cuotas", 0, count(db, "payment_installments"))
+        assertEquals("la FK CASCADE no borro los servicios del cobro", 0, count(db, "payment_services"))
+        assertEquals("los impagos no dependen del cobro cacheado", 1, count(db, "unpaid_services"))
+    }
+
     private fun insertCatalogV3(db: SupportSQLiteDatabase) {
         db.execSQL("INSERT OR IGNORE INTO species (id, name) VALUES (1, 'Canino')")
         db.execSQL("INSERT OR IGNORE INTO breeds (id, name, specieId) VALUES (1, 'Mestizo', 1)")

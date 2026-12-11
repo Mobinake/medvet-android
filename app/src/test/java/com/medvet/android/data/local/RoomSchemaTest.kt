@@ -163,6 +163,76 @@ class RoomSchemaTest {
         assertTrue("falta la columna terminal", "terminal" in current)
     }
 
+    @Test
+    fun `la migracion 6 a 7 existe con el salto correcto`() {
+        assertEquals(6, MIGRATION_6_7.startVersion)
+        assertEquals(7, MIGRATION_6_7.endVersion)
+    }
+
+    @Test
+    fun `el esquema 7 agrega el cache de cobros y la lista de impagos`() {
+        val tables = listOf(
+            "payment_methods",
+            "payment_registers",
+            "payment_installments",
+            "payment_services",
+            "unpaid_services",
+        )
+        tables.forEach { table ->
+            assertTrue("la tabla $table quedo vacia", columns(schema(7), table).isNotEmpty())
+        }
+
+        val register = columns(schema(7), "payment_registers")
+        listOf(
+            "id",
+            "clientId",
+            "installment",
+            "discountOrIncrease",
+            "total",
+            "installmentValue",
+            "installmentValues",
+            "fullyPaid",
+            "invoiceNumber",
+            "invoicePendingTimbrado",
+        ).forEach { column ->
+            assertTrue("falta la columna $column en payment_registers", column in register)
+        }
+
+        val unpaid = columns(schema(7), "unpaid_services")
+        listOf(
+            "serviceId",
+            "clientId",
+            "serviceCost",
+            "paymentId",
+            "installment",
+            "paidInstallments",
+        ).forEach { column ->
+            assertTrue("falta la columna $column en unpaid_services", column in unpaid)
+        }
+
+        // why: el cobro cacheado debe poder borrarse sin dejar cuotas ni servicios huerfanos — #14
+        listOf("payment_installments", "payment_services").forEach { table ->
+            val key = entity(schema(7), table)["foreignKeys"]?.jsonArray.orEmpty()
+                .map { it.jsonObject }
+                .firstOrNull { it["table"]?.jsonPrimitive?.content == "payment_registers" }
+            assertTrue("$table no declara FK a payment_registers", key != null)
+            assertEquals("CASCADE", key!!["onDelete"]?.jsonPrimitive?.content)
+        }
+    }
+
+    @Test
+    fun `el esquema 7 conserva las tablas del esquema 6`() {
+        val previous = entityNames(schema(6))
+        val current = entityNames(schema(7))
+
+        assertTrue("se perdieron tablas al migrar: ${previous - current}", current.containsAll(previous))
+    }
+
+    private fun entityNames(schema: JsonObject): Set<String> =
+        schema["database"]?.jsonObject?.get("entities")?.jsonArray.orEmpty()
+            .map { it.jsonObject["tableName"]?.jsonPrimitive?.content.orEmpty() }
+            .toSet()
+
     private fun columns(schema: JsonObject, table: String): Set<String> =
         entity(schema, table)["fields"]?.jsonArray.orEmpty()
             .map { it.jsonObject["columnName"]?.jsonPrimitive?.content.orEmpty() }

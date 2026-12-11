@@ -62,6 +62,18 @@ object Permissions {
     const val EXAM_VIEW = "services.view_exam"
     const val EXAM_ADD = "services.add_exam"
 
+    // why: cobros y series de facturacion viven en apps del servidor distintas a `services`;
+    // el nombre del codename incluye el modelo (`paymentregister`, `invoiceserie`) — #14
+    const val PAYMENT_VIEW = "payment.view_paymentregister"
+    const val PAYMENT_ADD = "payment.add_paymentregister"
+    const val PAYMENT_CHANGE = "payment.change_paymentregister"
+    const val PAYMENT_METHOD_VIEW = "payment.view_paymentmethod"
+    const val PAYMENT_METHOD_ADD = "payment.add_paymentmethod"
+    const val INVOICE_SERIE_VIEW = "invoicing.view_invoiceserie"
+    const val INVOICE_SERIE_ADD = "invoicing.add_invoiceserie"
+    const val INVOICE_SERIE_CHANGE = "invoicing.change_invoiceserie"
+    const val INVOICE_SERIE_DELETE = "invoicing.delete_invoiceserie"
+
     /** Permisos clinicos de lectura: el pull clinico se habilita si el usuario tiene alguno. */
     val CLINICAL_VIEW = setOf(CONSULTATION_VIEW, VACCINE_VIEW, EXAM_VIEW)
 

@@ -20,11 +20,17 @@ sealed class ApiFailure(message: String? = null, cause: Throwable? = null) : Exc
 
     class Forbidden(val detail: String? = null) : ApiFailure(detail ?: "Permiso insuficiente")
 
-    class Conflict(val detail: String? = null) : ApiFailure(detail ?: "Conflicto de datos")
+    class Conflict(
+        val detail: String? = null,
+        val code: String? = null,
+    ) : ApiFailure(detail ?: "Conflicto de datos")
 
     class NotFound(val detail: String? = null) : ApiFailure(detail ?: "Recurso inexistente")
 
-    class Validation(val detail: String? = null) : ApiFailure(detail ?: "Datos inválidos")
+    class Validation(
+        val detail: String? = null,
+        val code: String? = null,
+    ) : ApiFailure(detail ?: "Datos inválidos")
 
     class BadRequest(val detail: String? = null) : ApiFailure(detail ?: "Solicitud inválida")
 
@@ -43,17 +49,26 @@ fun Throwable.toApiFailure(): ApiFailure {
 }
 
 private fun fromHttp(error: HttpException): ApiFailure {
-    val detail = error.response()?.errorBody()?.string()?.let(::parseDetail)
+    // why: el body solo se puede leer una vez; detail y code salen del mismo string — #14
+    val body = error.response()?.errorBody()?.string()
+    val detail = body?.let(::parseDetail)
+    val code = body?.let(::parseCode)
     return when (error.code()) {
         400 -> ApiFailure.BadRequest(detail)
         401 -> ApiFailure.Unauthorized()
         403 -> ApiFailure.Forbidden(detail)
         404 -> ApiFailure.NotFound(detail)
-        409 -> ApiFailure.Conflict(detail)
-        422 -> ApiFailure.Validation(detail)
+        409 -> ApiFailure.Conflict(detail, code)
+        422 -> ApiFailure.Validation(detail, code)
         429 -> ApiFailure.LockedOut(error.response()?.headers()?.get("Retry-After")?.toIntOrNull())
         else -> ApiFailure.Server(error.code(), detail)
     }
+}
+
+/** Codigo de dominio que el servidor agrega junto a `detail` (`PAYMENT_INVALID`, etc.). */
+fun parseCode(body: String): String? {
+    val root = runCatching { detailJson.parseToJsonElement(body) }.getOrNull() as? JsonObject ?: return null
+    return (root["code"] as? JsonPrimitive)?.contentOrNull
 }
 
 private val detailJson = Json { ignoreUnknownKeys = true; isLenient = true }
