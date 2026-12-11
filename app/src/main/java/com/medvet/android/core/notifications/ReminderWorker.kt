@@ -1,0 +1,56 @@
+package com.medvet.android.core.notifications
+
+import android.content.Context
+import androidx.hilt.work.HiltWorker
+import androidx.work.CoroutineWorker
+import androidx.work.WorkerParameters
+import com.medvet.android.data.local.AppointmentDao
+import com.medvet.android.data.local.VaccineDao
+import dagger.assisted.Assisted
+import dagger.assisted.AssistedInject
+import java.time.LocalDate
+import java.time.ZoneId
+import kotlinx.coroutines.flow.first
+
+/**
+ * Aviso diario local: citas de manana y refuerzos que vencen en los proximos 7 dias.
+ *
+ * why: la agenda y las vacunas ya viven en Room; el worker no necesita red y deduplica por fecha en
+ * DataStore para no repetir el mismo aviso el mismo dia — #17
+ */
+@HiltWorker
+class ReminderWorker @AssistedInject constructor(
+    @Assisted appContext: Context,
+    @Assisted params: WorkerParameters,
+    private val appointments: AppointmentDao,
+    private val vaccines: VaccineDao,
+    private val preferences: NotificationPreferences,
+    private val notifier: LocalNotifier,
+) : CoroutineWorker(appContext, params) {
+    override suspend fun doWork(): Result {
+        // why: sin permiso o con el canal deshabilitado no se intenta publicar; no es un error — #17
+        if (!notifier.canNotify()) return Result.success()
+
+        val today = LocalDate.now()
+        val zone = ZoneId.systemDefault()
+        val (from, to) = dayRange(today.plusDays(1), zone)
+        val plan = planReminders(
+            // why: se reusan las consultas existentes de los DAOs (rango de citas y refuerzos) para
+            // no tocar el esquema Room ni los fakes de tests — #17
+            appointments = appointments.observeRange(from, to).first(),
+            vaccines = vaccines.observeBoosters().first(),
+            today = today,
+            zone = zone,
+            lastAppointmentsNotice = preferences.lastAppointmentsNotice(),
+            lastBoostersNotice = preferences.lastBoostersNotice(),
+        )
+
+        if (plan.notifyAppointments && notifier.notifyAppointments(plan.appointments.size)) {
+            preferences.setLastAppointmentsNotice(today.toString())
+        }
+        if (plan.notifyBoosters && notifier.notifyBoosters(plan.boosters.size)) {
+            preferences.setLastBoostersNotice(today.toString())
+        }
+        return Result.success()
+    }
+}
