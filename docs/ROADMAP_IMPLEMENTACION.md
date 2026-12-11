@@ -35,6 +35,7 @@ Plan incremental por fases para construir el cliente Android nativo y expandir e
   - Extensión de `SyncWorker` y `/sync/push` para servicios clínicos, adjuntos multimedia y resolución guiada de conflictos (`409`).
 
 ## Fase 4 — Pagos, Inventario FIFO, PDFs y Notificaciones
+**Estado: completada** (issues #13–#17). Backend con cobros en cuotas, facturación por serie, inventario FIFO y CLI `send_reminders`; Android con cobros online-only, stock, PDFs clínicos, exportaciones CSV y notificaciones locales. Contrato: `docs/API_CONTRACT.md` §2.13 y §2.14.
 - **Backend (`server/`)**:
   - `PaymentRegister`, `Payment`, `InvoiceSerie`/`Invoice` con cálculo atómico en servidor y regla de pago derivado (`unpaid`).
   - `Product`, `StockMovement`, `StockBatch` con consumo FIFO.

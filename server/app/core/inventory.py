@@ -43,18 +43,26 @@ def lock_product(db: Session, product_id: int) -> Product | None:
     return db.scalars(stmt).first()
 
 
+def _clave_fifo(batch: StockBatch) -> tuple[bool, bool, date, object, int]:
+    """Orden FIFO compartido por `batches_fifo` y el consumo.
+
+    why: `INICIAL-SIN-LOTE` es el stock previo cargado sin lote, no un lote
+    real: se consume después de todos los reales aunque no tenga vencimiento,
+    para no adelantarse a lotes reales más nuevos — #15
+    """
+    return (
+        batch.lot_number == INICIAL_LOT,
+        batch.expiry_date is None,
+        batch.expiry_date or date.max,
+        batch.created_at,
+        batch.id,
+    )
+
+
 def batches_fifo(db: Session, product_id: int) -> list[StockBatch]:
     """Lotes ordenados FIFO: vence primero, sin vencimiento al final, más viejo antes."""
     rows = db.scalars(select(StockBatch).where(StockBatch.product_id == product_id)).all()
-    return sorted(
-        rows,
-        key=lambda batch: (
-            batch.expiry_date is None,
-            batch.expiry_date or date.max,
-            batch.created_at,
-            batch.id,
-        ),
-    )
+    return sorted(rows, key=_clave_fifo)
 
 
 def _set_stock_from_batches(db: Session, product: Product) -> None:
@@ -101,9 +109,29 @@ def aplicar_movimiento(
             return False
         batch = next((row for row in batches if row.lot_number == lote), None)
         if batch is None:
-            batch = StockBatch(product_id=product.id, lot_number=lote, quantity=ZERO)
+            batch = StockBatch(
+                product_id=product.id,
+                lot_number=lote,
+                quantity=ZERO,
+                expiry_date=expiry_date,
+            )
             db.add(batch)
-        if expiry_date is not None and batch.expiry_date != expiry_date:
+        elif (
+            expiry_date is not None
+            and batch.expiry_date is not None
+            and batch.expiry_date != expiry_date
+        ):
+            # why: el lote ya tiene unidades con ese vencimiento; pisarlo haría
+            # vendibles unidades vencidas al mezclarlas con las nuevas. Nunca se
+            # extiende el vencimiento de lo ya cargado — #15
+            raise InvalidMovementError(
+                f"El lote {lote} ya tiene vencimiento "
+                f"{batch.expiry_date.isoformat()}: no se puede recibir con "
+                f"vencimiento {expiry_date.isoformat()}. Usá un lote nuevo."
+            )
+        elif expiry_date is not None and batch.expiry_date is None:
+            # why: el lote no tenía fecha; completarla sólo puede acortar la
+            # vida útil (nunca alargarla) y deja el lote trazado — #15
             batch.expiry_date = expiry_date
         batch.quantity = _decimal(batch.quantity) + quantity
         db.flush()
@@ -140,14 +168,7 @@ def aplicar_movimiento(
             f"Stock insuficiente. Disponible en lotes: {disponible}, requerido: {requerido}.",
         )
 
-    consumibles.sort(
-        key=lambda row: (
-            row.expiry_date is None,
-            row.expiry_date or date.max,
-            row.created_at,
-            row.id,
-        )
-    )
+    consumibles.sort(key=_clave_fifo)
     restante = requerido
     for batch in consumibles:
         if restante <= ZERO:

@@ -229,7 +229,7 @@ def build_payment(db: Session, payload: PaymentIn) -> PaymentRegister:
 
     invoice: Invoice | None = None
     if not sin_timbrado:
-        invoice = next_invoice_number(db, serie.id)
+        invoice = next_invoice_number(db, serie.id, hoy)
         cliente = db.get(Client, filas[0][2])
         invoice.client_id = cliente.id if cliente is not None else None
         invoice.client_name = cliente.name if cliente is not None else ""

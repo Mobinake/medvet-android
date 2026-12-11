@@ -309,15 +309,14 @@ def test_entrada_con_lote_convierte_stock_previo_en_inicial(
     assert r.status_code == 422
     assert r.json()["code"] == "LOT_REQUIRED"
 
-    # why: el mismo lote acumula cantidad y toma el último vencimiento informado — #15.
-    nuevo_vencimiento = today_local() + timedelta(days=400)
+    # why: el mismo lote acumula cantidad cuando el vencimiento coincide — #15.
     r = _movimiento(
         client,
         admin,
         producto.id,
         "2",
         lot_number="L-1",
-        expiry_date=nuevo_vencimiento.isoformat(),
+        expiry_date=vencimiento.isoformat(),
     )
     assert r.status_code == 201, r.text
     lotes = _lotes(db_session, producto.id)
@@ -328,7 +327,119 @@ def test_entrada_con_lote_convierte_stock_previo_en_inicial(
             StockBatch.product_id == producto.id, StockBatch.lot_number == "L-1"
         )
     )
-    assert batch is not None and batch.expiry_date == nuevo_vencimiento
+    assert batch is not None and batch.expiry_date == vencimiento
+
+
+def test_recibir_en_lote_existente_con_otro_vencimiento_se_rechaza(
+    client: TestClient, db_session: Session, admin: dict[str, str]
+) -> None:
+    """Pisar el vencimiento de un lote volvería vendibles unidades ya vencidas."""
+    category_id, unit_id = _catalogo(db_session)
+    producto = _producto(db_session, category_id, unit_id, stock="0")
+    hoy = today_local()
+    vencido = hoy - timedelta(days=10)
+    r = _movimiento(
+        client,
+        admin,
+        producto.id,
+        "3",
+        lot_number="L-VIEJO",
+        expiry_date=vencido.isoformat(),
+    )
+    assert r.status_code == 201, r.text
+
+    r = _movimiento(
+        client,
+        admin,
+        producto.id,
+        "5",
+        lot_number="L-VIEJO",
+        expiry_date=(hoy + timedelta(days=365)).isoformat(),
+    )
+    assert r.status_code == 422, r.text
+    assert r.json()["code"] == "INVALID_STOCK_MOVEMENT"
+    assert "L-VIEJO" in r.json()["detail"] and vencido.isoformat() in r.json()["detail"]
+
+    # why: el rechazo no toca el lote ni el stock: ni cantidad ni vencimiento — #15.
+    batch = db_session.scalar(
+        select(StockBatch).where(
+            StockBatch.product_id == producto.id, StockBatch.lot_number == "L-VIEJO"
+        )
+    )
+    assert batch is not None
+    assert batch.expiry_date == vencido
+    assert Decimal(batch.quantity) == Decimal("3")
+    db_session.refresh(producto)
+    assert Decimal(producto.stock_quantity) == Decimal("3")
+    movimientos = db_session.scalars(
+        select(StockMovement).where(StockMovement.product_id == producto.id)
+    ).all()
+    assert len(movimientos) == 1
+
+    # why: las unidades vencidas siguen fuera del filtro de venta — #15.
+    r = _movimiento(client, admin, producto.id, "-1", "sale")
+    assert r.status_code == 409
+    assert r.json()["code"] == "INSUFFICIENT_STOCK"
+
+
+def test_lote_sintetico_se_consume_despues_de_los_lotes_reales(
+    client: TestClient, db_session: Session, admin: dict[str, str]
+) -> None:
+    """El stock previo sin lote no se adelanta a los lotes reales sin vencimiento."""
+    category_id, unit_id = _catalogo(db_session)
+    producto = _producto(db_session, category_id, unit_id, stock="5")
+
+    for lote in ("REAL-1", "REAL-2"):
+        r = _movimiento(client, admin, producto.id, "2", lot_number=lote)
+        assert r.status_code == 201, r.text
+
+    detalle = client.get(f"{API}/products/{producto.id}", headers=admin).json()
+    assert [b["lot_number"] for b in detalle["batches"]] == ["REAL-1", "REAL-2", INICIAL_LOT]
+
+    # why: la venta gasta el lote real más viejo antes del sintético — #15.
+    r = _movimiento(client, admin, producto.id, "-2", "sale")
+    assert r.status_code == 201, r.text
+    assert _lotes(db_session, producto.id) == {
+        "REAL-1": Decimal("0"),
+        "REAL-2": Decimal("2"),
+        INICIAL_LOT: Decimal("5"),
+    }
+
+
+@pytest.mark.parametrize("barcode", (123, False, 1.5))
+def test_barcode_con_tipo_invalido_es_422_y_no_se_vuelve_null(
+    client: TestClient, db_session: Session, admin: dict[str, str], barcode: object
+) -> None:
+    """`mode="before"` no debe romper ni convertir en null un barcode mal tipado."""
+    category_id, unit_id = _catalogo(db_session)
+    r = client.post(
+        f"{API}/products",
+        json={
+            "name": "Producto",
+            "category_id": category_id,
+            "unit_id": unit_id,
+            "barcode": barcode,
+        },
+        headers=admin,
+    )
+
+    assert r.status_code == 422, r.text
+    assert any("barcode" in str(error["loc"]) for error in r.json()["detail"])
+
+
+def test_barcode_de_texto_se_limpia_y_vacio_queda_en_null(
+    client: TestClient, db_session: Session, admin: dict[str, str]
+) -> None:
+    category_id, unit_id = _catalogo(db_session)
+    base = {"name": "Producto", "category_id": category_id, "unit_id": unit_id}
+
+    r = client.post(f"{API}/products", json={**base, "barcode": "  abc  "}, headers=admin)
+    assert r.status_code == 201, r.text
+    assert r.json()["barcode"] == "abc"
+
+    r = client.post(f"{API}/products", json={**base, "barcode": "   "}, headers=admin)
+    assert r.status_code == 201, r.text
+    assert r.json()["barcode"] is None
 
 
 def test_entrada_sin_lote_sobre_producto_sin_lotes_no_crea_lotes(
