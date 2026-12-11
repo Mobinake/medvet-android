@@ -79,6 +79,9 @@ fun SettingsScreen(
             onSave = viewModel::changePassword,
         )
 
+        HorizontalDivider()
+        SettingsToolsSection()
+
         if (user.hasPermission(Permissions.CONFIG_CLINIC_CHANGE)) {
             HorizontalDivider()
             ClinicSection(
