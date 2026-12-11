@@ -9,7 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.billing import installment_value, installment_values
-from app.models.invoicing import Invoice, InvoiceSerie
+from app.models.invoicing import Invoice, InvoiceSerie, next_invoice_number
 from app.models.user import User
 
 API = "/api/v1"
@@ -40,6 +40,20 @@ def test_cuotas_nunca_negativas_con_total_chico() -> None:
 
 def test_cuota_regular_mantiene_redondeo_normal() -> None:
     assert installment_value(Decimal("200.00"), 3) == Decimal("66.67")
+
+
+def test_fecha_de_factura_es_el_dia_de_facturacion_de_la_clinica(
+    db_session: Session,
+) -> None:
+    """El número se reserva para el día con el que se eligió la serie, no el del server."""
+    serie = _serie(db_session, timbrado="80000003", serie="001-003")
+    dia_clinica = date.today() + timedelta(days=1)
+
+    factura = next_invoice_number(db_session, serie.id, dia_clinica)
+
+    assert factura.date == dia_clinica
+    assert factura.date != date.today()
+    assert factura.number == "001-003-0000001"
 
 
 def test_numero_de_factura_es_unico_por_serie(db_session: Session) -> None:

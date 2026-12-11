@@ -120,13 +120,17 @@ class InvoiceLine(TimestampMixin, Base):
     invoice = relationship("Invoice", back_populates="lines")
 
 
-def next_invoice_number(db: Session, serie_id: int) -> Invoice:
+def next_invoice_number(db: Session, serie_id: int, day: date) -> Invoice:
     """Reserva el próximo número de `serie_id` bajo SELECT FOR UPDATE.
 
     Paridad `invoicing/models.py::next_invoice_number`: se bloquea la fila de la
     serie y se incrementa `current_number` en la misma transacción, así dos
     cobros concurrentes nunca obtienen el mismo número y el número sólo queda
     consumido si el caller confirma.
+
+    `day` es el día de facturación de la clínica (el mismo con el que el caller
+    eligió la serie vigente): la factura no puede quedar fechada fuera de la
+    vigencia por un desfase entre el reloj del server y el de la clínica.
     """
     # why: `populate_existing` refresca la fila con el valor confirmado por la otra
     # transacción después de adquirir el lock; sin eso, una sesión que ya tenía la
@@ -146,7 +150,10 @@ def next_invoice_number(db: Session, serie_id: int) -> Invoice:
     invoice = Invoice(
         serie_id=serie.id,
         number=f"{serie.serie}-{serie.current_number:07d}",
-        date=date.today(),
+        # why: la fecha de la factura es el día con el que se eligió la serie,
+        # no el reloj del server: si difieren, la factura quedaría fuera de la
+        # vigencia del timbrado — #13
+        date=day,
     )
     serie.current_number += 1
     db.flush()

@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.api.v1 import payments as payments_api
 from app.core.clinical import today_local
 from app.models.animal import Animal
 from app.models.client import Client
@@ -379,6 +380,45 @@ def test_crear_cobro_emite_factura_lineas_y_servicios_marcados(
     detalle = client.get(f"{API}/payments/{cuerpo['id']}", headers=headers)
     assert detalle.status_code == 200, detalle.text
     assert detalle.json()["invoice"]["number"] == factura["number"]
+
+
+def test_factura_usa_el_dia_de_facturacion_de_la_clinica(
+    client: TestClient,
+    db_session: Session,
+    auth_headers: Callable[[str, str], dict[str, str]],
+    admin_user,
+    admin_password: str,
+    escenario: dict[str, int],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Con el reloj del server atrasado, la factura no se sale de la vigencia."""
+    headers = _headers(auth_headers, admin_user.username, admin_password)
+    dia_clinica = today_local() + timedelta(days=1)
+    serie = db_session.get(InvoiceSerie, escenario["serie_id"])
+    assert serie is not None
+    # why: la serie elegida rige desde el día de la clínica; si la factura se
+    # fechara con el reloj del server quedaría fuera de la vigencia — #13
+    serie.valid_from = dia_clinica
+    db_session.commit()
+    monkeypatch.setattr(payments_api, "today_local", lambda: dia_clinica)
+    vacuna = _vacuna(
+        db_session, escenario["animal_id"], escenario["vaccine_type_id"], costo="100.00"
+    )
+
+    response = _post_pago(
+        client,
+        headers,
+        [vacuna.id],
+        payments=[
+            {"payment_method_id": escenario["method_id"], "date": today_local().isoformat()}
+        ],
+    )
+
+    assert response.status_code == 201, response.text
+    factura = response.json()["invoice"]
+    assert factura["date"] == dia_clinica.isoformat()
+    guardada = db_session.scalar(select(Invoice).where(Invoice.id == factura["id"]))
+    assert guardada is not None and guardada.date == dia_clinica
 
 
 def test_cuotas_con_residuo_en_la_ultima(
