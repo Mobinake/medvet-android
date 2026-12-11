@@ -1,0 +1,258 @@
+package com.medvet.android.data.repository
+
+import com.medvet.android.core.network.ApiFailure
+import com.medvet.android.data.remote.MedVetApi
+import com.medvet.android.testing.FakePaymentDao
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
+import okhttp3.MediaType.Companion.toMediaType
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import retrofit2.Retrofit
+import retrofit2.converter.kotlinx.serialization.asConverterFactory
+
+/**
+ * Repositorio de cobros contra un servidor HTTP real de prueba: verifica contrato, cabeceras y
+ * que Room solo se escriba con la respuesta del servidor (online-only, sin cola) — #14
+ */
+class PaymentRepositoryTest {
+    private lateinit var server: MockWebServer
+    private lateinit var api: MedVetApi
+    private val dao = FakePaymentDao()
+    private lateinit var repository: PaymentRepository
+
+    private val json = Json {
+        ignoreUnknownKeys = true
+        explicitNulls = true
+        encodeDefaults = true
+    }
+
+    @Before
+    fun setUp() {
+        server = MockWebServer()
+        server.start()
+        api = Retrofit.Builder()
+            .baseUrl(server.url("/"))
+            .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+            .build()
+            .create(MedVetApi::class.java)
+        repository = PaymentRepository(api, dao, Dispatchers.Unconfined)
+    }
+
+    @After
+    fun tearDown() {
+        runCatching { server.close() }
+    }
+
+    @Test
+    fun `refrescar impagos guarda en room y descarta los ya cubiertos`() = runBlocking {
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                body = """
+                    [
+                      {"service_id":10,"service_type":"consultation","date":"2026-12-10",
+                       "animal_id":5,"animal_name":"Firulais","client_id":3,"client_name":"Ana Vera",
+                       "service_cost":"50000.00","payment_id":null,"installment":null,
+                       "paid_installments":0},
+                      {"service_id":11,"service_type":"vaccine","date":"2026-12-11",
+                       "animal_id":5,"animal_name":"Firulais","client_id":3,"client_name":"Ana Vera",
+                       "service_cost":"25000.00","payment_id":100,"installment":2,
+                       "paid_installments":2}
+                    ]
+                """.trimIndent(),
+            ),
+        )
+
+        val result = repository.refreshUnpaid("2026-12-01", "2026-12-31", null)
+
+        assertEquals(1, result.getOrThrow())
+        assertEquals(listOf(10), dao.unpaid.map { it.serviceId })
+        val request = server.takeRequest()
+        assertEquals("GET", request.method)
+        assertTrue(request.target, request.target.startsWith("/api/v1/payments/unpaid?"))
+        assertTrue(request.target, request.target.contains("date_from=2026-12-01"))
+        assertTrue(request.target, request.target.contains("date_to=2026-12-31"))
+    }
+
+    @Test
+    fun `crear cobro manda idempotency key y cachea el detalle`() = runBlocking {
+        server.enqueue(MockResponse(code = 201, body = registerJson()))
+        server.enqueue(MockResponse(code = 200, body = "[]"))
+
+        val draft = PaymentDraft(
+            serviceIds = listOf(10, 11),
+            installment = 3,
+            discountOrIncrease = "-5000.00",
+            note = "control",
+            payments = listOf(PaymentInstallmentDraft(1, "2026-12-11")),
+            idempotencyKey = "clave-fija",
+        )
+
+        val dto = repository.createPayment(draft).getOrThrow()
+
+        assertEquals("001-0000001", dto.invoice?.number)
+        assertEquals("95000.00", dao.payments.getValue(100).total)
+        assertEquals(3, dao.payments.getValue(100).installment)
+        assertEquals(listOf("31666.67", "31666.67", "31666.66"), dao.payments.getValue(100).installmentValueList())
+        assertEquals(1, dao.installments.getValue(100).size)
+        assertEquals(1, dao.services.getValue(100).size)
+
+        val create = server.takeRequest()
+        assertEquals("POST", create.method)
+        assertEquals("/api/v1/payments", create.target)
+        assertEquals("clave-fija", create.headers["Idempotency-Key"])
+        val body = create.body?.utf8().orEmpty()
+        assertTrue(body, body.contains("\"service_ids\":[10,11]"))
+        assertTrue(body, body.contains("\"installment\":3"))
+        assertTrue(body, body.contains("\"discount_or_increase\":\"-5000.00\""))
+
+        val refresh = server.takeRequest()
+        assertEquals("GET", refresh.method)
+        assertTrue(refresh.target.startsWith("/api/v1/payments/unpaid"))
+    }
+
+    @Test
+    fun `un 409 PAYMENT_ALREADY_SETTLED no escribe nada en room`() = runBlocking {
+        server.enqueue(
+            MockResponse(
+                code = 409,
+                body = """{"detail":"Alguno de los servicios ya fue cobrado.","code":"PAYMENT_ALREADY_SETTLED"}""",
+            ),
+        )
+
+        val result = repository.createPayment(
+            PaymentDraft(serviceIds = listOf(10), payments = listOf(PaymentInstallmentDraft(1, "2026-12-11"))),
+        )
+
+        assertTrue(result.isFailure)
+        val failure = result.exceptionOrNull() as ApiFailure.Conflict
+        assertEquals("PAYMENT_ALREADY_SETTLED", failure.code)
+        assertTrue(dao.payments.isEmpty())
+        assertTrue(dao.unpaid.isEmpty())
+    }
+
+    @Test
+    fun `sin red el cobro falla visible y no encola nada`() = runBlocking {
+        server.close()
+
+        val result = repository.createPayment(
+            PaymentDraft(serviceIds = listOf(10), payments = listOf(PaymentInstallmentDraft(1, "2026-12-11"))),
+        )
+
+        assertTrue(result.isFailure)
+        assertTrue(result.exceptionOrNull() is ApiFailure.Network)
+        assertTrue(dao.payments.isEmpty())
+        assertTrue(dao.installments.isEmpty())
+    }
+
+    @Test
+    fun `refrescar metodos de pago y crear uno nuevo actualiza room`() = runBlocking {
+        server.enqueue(MockResponse(code = 200, body = """[{"id":1,"name":"Efectivo"}]"""))
+        repository.refreshPaymentMethods().getOrThrow()
+        server.takeRequest()
+
+        server.enqueue(MockResponse(code = 201, body = """{"id":2,"name":"Transferencia"}"""))
+        val created = repository.createPaymentMethod("  Transferencia ").getOrThrow()
+
+        assertEquals(2, created.id)
+        assertEquals(setOf(1, 2), dao.methods.keys)
+        assertEquals("Efectivo", dao.methods.getValue(1).name)
+        assertEquals("Transferencia", dao.methods.getValue(2).name)
+
+        val post = server.takeRequest()
+        assertEquals("POST", post.method)
+        assertEquals("/api/v1/payment-methods", post.target)
+        assertEquals("""{"name":"Transferencia"}""", post.body?.utf8())
+    }
+
+    @Test
+    fun `registrar cuotas usa PATCH y refresca el detalle`() = runBlocking {
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                body = registerJson(
+                    fullyPaid = false,
+                    payments = """
+                        [{"id":1,"payment_method_id":1,"payment_method_name":"Efectivo","date":"2026-12-11"},
+                         {"id":2,"payment_method_id":2,"payment_method_name":"Tarjeta","date":"2026-12-12"}]
+                    """.trimIndent(),
+                ),
+            ),
+        )
+
+        val dto = repository.addInstallments(
+            100,
+            listOf(PaymentInstallmentDraft(2, "2026-12-12")),
+        ).getOrThrow()
+
+        assertEquals(2, dto.payments.size)
+        assertEquals(2, dao.installments.getValue(100).size)
+        val patch = server.takeRequest()
+        assertEquals("PATCH", patch.method)
+        assertEquals("/api/v1/payments/100", patch.target)
+        val body = patch.body?.utf8().orEmpty()
+        assertTrue(body, body.contains("\"payment_method_id\":2"))
+        assertTrue(body, body.contains("\"date\":\"2026-12-12\""))
+    }
+
+    @Test
+    fun `editar la nota manda solo note`() = runBlocking {
+        server.enqueue(MockResponse(code = 200, body = registerJson()))
+
+        repository.updateNote(100, "  pagado en caja ").getOrThrow()
+
+        val patch = server.takeRequest()
+        assertEquals("PATCH", patch.method)
+        val body = patch.body?.utf8().orEmpty()
+        assertTrue(body, body.contains("\"note\":\"pagado en caja\""))
+        assertTrue(body, !body.contains("payment_method_id"))
+    }
+
+    @Test
+    fun `refrescar un cobro guarda importes y factura`() = runBlocking {
+        server.enqueue(MockResponse(code = 200, body = registerJson()))
+
+        repository.refreshPayment(100).getOrThrow()
+
+        val stored = dao.payments.getValue(100)
+        assertEquals("95000.00", stored.total)
+        assertEquals("001-0000001", stored.invoiceNumber)
+        assertTrue(stored.fullyPaid)
+        assertNotNull(dao.installments[100])
+    }
+
+    private fun registerJson(
+        fullyPaid: Boolean = true,
+        payments: String = """[{"id":1,"payment_method_id":1,"payment_method_name":"Efectivo","date":"2026-12-11"}]""",
+    ): String = """
+        {
+          "id": 100,
+          "client_id": 3,
+          "client_name": "Ana Vera",
+          "installment": 3,
+          "discount_or_increase": "-5000.00",
+          "total": "95000.00",
+          "installment_value": "31666.67",
+          "installment_values": ["31666.67","31666.67","31666.66"],
+          "note": "control",
+          "fully_paid": $fullyPaid,
+          "invoice": {"id":1,"serie_id":1,"number":"001-0000001","date":"2026-12-11",
+                      "client_id":3,"client_name":"Ana Vera","total_amount":"95000.00",
+                      "tax_amount":"0.00","exempt_amount":"95000.00","payment_method":"Efectivo",
+                      "notes":"","lines":[]},
+          "invoice_pending_timbrado": false,
+          "payments": $payments,
+          "services": [{"id":10,"service_type":"consultation","date":"2026-12-10",
+                        "animal_id":5,"animal_name":"Firulais","service_cost":"100000.00"}],
+          "created_at": "2026-12-11T10:00:00Z"
+        }
+    """.trimIndent()
+}

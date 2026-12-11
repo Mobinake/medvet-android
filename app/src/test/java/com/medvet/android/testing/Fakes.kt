@@ -58,6 +58,24 @@ import com.medvet.android.data.remote.dto.UserDto
 import com.medvet.android.data.remote.dto.UserPageDto
 import com.medvet.android.data.remote.dto.UserUpdateDto
 import com.medvet.android.data.remote.dto.WhatsAppRemindersDto
+import com.medvet.android.data.remote.dto.InvoiceDto
+import com.medvet.android.data.remote.dto.InvoiceSerieDto
+import com.medvet.android.data.remote.dto.InvoiceSeriePatchDto
+import com.medvet.android.data.remote.dto.InvoiceSerieWriteDto
+import com.medvet.android.data.remote.dto.PaymentCreateDto
+import com.medvet.android.data.remote.dto.PaymentMethodDto
+import com.medvet.android.data.remote.dto.PaymentMethodWriteDto
+import com.medvet.android.data.remote.dto.PaymentRegisterDto
+import com.medvet.android.data.remote.dto.PaymentRowDto
+import com.medvet.android.data.remote.dto.PaymentServiceDto
+import com.medvet.android.data.remote.dto.PaymentUpdateDto
+import com.medvet.android.data.remote.dto.UnpaidServiceDto
+import com.medvet.android.data.local.PaymentDao
+import com.medvet.android.data.local.PaymentInstallmentEntity
+import com.medvet.android.data.local.PaymentMethodEntity
+import com.medvet.android.data.local.PaymentRegisterEntity
+import com.medvet.android.data.local.PaymentServiceEntity
+import com.medvet.android.data.local.UnpaidServiceEntity
 import com.medvet.android.data.remote.dto.AttachmentDto
 import com.medvet.android.data.remote.dto.BoosterDto
 import com.medvet.android.data.remote.dto.ConsultationTypeDto
@@ -446,6 +464,107 @@ class FakeMedVetApi : MedVetApi {
     var remindersError: Throwable? = null
     val reminderFilters = mutableListOf<Pair<Int, Int>>()
 
+    var unpaidRows: List<UnpaidServiceDto> = emptyList()
+    var unpaidError: Throwable? = null
+    val unpaidQueries = mutableListOf<Triple<String?, String?, Int?>>()
+
+    var createdPayment: PaymentRegisterDto = defaultPaymentRegister()
+    var paymentCreateError: Throwable? = null
+    val paymentCreates = mutableListOf<Pair<String?, PaymentCreateDto>>()
+
+    var paymentResult: PaymentRegisterDto = defaultPaymentRegister()
+    var paymentError: Throwable? = null
+
+    var paymentUpdateError: Throwable? = null
+    val paymentUpdates = mutableListOf<Pair<Int, PaymentUpdateDto>>()
+
+    var paymentMethodsList: List<PaymentMethodDto> = emptyList()
+    var paymentMethodsError: Throwable? = null
+
+    var createdPaymentMethod: PaymentMethodDto = PaymentMethodDto(1, "Efectivo")
+    var createPaymentMethodError: Throwable? = null
+    val createdPaymentMethodNames = mutableListOf<String>()
+
+    var invoiceSeriesList: List<InvoiceSerieDto> = emptyList()
+    var invoiceSeriesError: Throwable? = null
+    var createdInvoiceSerie: InvoiceSerieDto = defaultInvoiceSerie()
+    var createInvoiceSerieError: Throwable? = null
+    var updateInvoiceSerieError: Throwable? = null
+    var deleteInvoiceSerieError: Throwable? = null
+    val createdInvoiceSerieBodies = mutableListOf<InvoiceSerieWriteDto>()
+    val updatedInvoiceSeries = mutableListOf<Pair<Int, InvoiceSeriePatchDto>>()
+    val deletedInvoiceSeries = mutableListOf<Int>()
+
+    override suspend fun unpaidServices(
+        dateFrom: String?,
+        dateTo: String?,
+        clientId: Int?,
+        limit: Int,
+        offset: Int,
+    ): List<UnpaidServiceDto> {
+        unpaidQueries += Triple(dateFrom, dateTo, clientId)
+        unpaidError?.let { throw it }
+        return unpaidRows
+    }
+
+    override suspend fun createPayment(
+        idempotencyKey: String?,
+        body: PaymentCreateDto,
+    ): PaymentRegisterDto {
+        paymentCreates += idempotencyKey to body
+        paymentCreateError?.let { throw it }
+        return createdPayment
+    }
+
+    override suspend fun payment(id: Int): PaymentRegisterDto {
+        paymentError?.let { throw it }
+        return paymentResult.copy(id = id)
+    }
+
+    override suspend fun updatePayment(id: Int, body: PaymentUpdateDto): PaymentRegisterDto {
+        paymentUpdates += id to body
+        paymentUpdateError?.let { throw it }
+        return paymentResult.copy(id = id)
+    }
+
+    override suspend fun paymentMethods(): List<PaymentMethodDto> {
+        paymentMethodsError?.let { throw it }
+        return paymentMethodsList
+    }
+
+    override suspend fun createPaymentMethod(body: PaymentMethodWriteDto): PaymentMethodDto {
+        createdPaymentMethodNames += body.name
+        createPaymentMethodError?.let { throw it }
+        return createdPaymentMethod
+    }
+
+    override suspend fun invoiceSeries(): List<InvoiceSerieDto> {
+        invoiceSeriesError?.let { throw it }
+        return invoiceSeriesList
+    }
+
+    override suspend fun invoiceSerie(id: Int): InvoiceSerieDto = defaultInvoiceSerie().copy(id = id)
+
+    override suspend fun createInvoiceSerie(body: InvoiceSerieWriteDto): InvoiceSerieDto {
+        createdInvoiceSerieBodies += body
+        createInvoiceSerieError?.let { throw it }
+        return createdInvoiceSerie
+    }
+
+    override suspend fun updateInvoiceSerie(
+        id: Int,
+        body: InvoiceSeriePatchDto,
+    ): InvoiceSerieDto {
+        updatedInvoiceSeries += id to body
+        updateInvoiceSerieError?.let { throw it }
+        return createdInvoiceSerie.copy(id = id)
+    }
+
+    override suspend fun deleteInvoiceSerie(id: Int) {
+        deletedInvoiceSeries += id
+        deleteInvoiceSerieError?.let { throw it }
+    }
+
     override suspend fun whatsappReminders(
         boosterDays: Int,
         unpaidDays: Int,
@@ -637,6 +756,35 @@ class FakeMedVetApi : MedVetApi {
             email = "admin@medvet.local",
             fullName = "Administrador",
             role = "admin",
+        )
+
+        fun defaultPaymentRegister(id: Int = 100) = PaymentRegisterDto(
+            id = id,
+            clientId = 3,
+            clientName = "Ana Vera",
+            installment = 1,
+            total = "100000.00",
+            installmentValue = "100000.00",
+            installmentValues = listOf("100000.00"),
+            fullyPaid = true,
+            invoice = InvoiceDto(id = 1, number = "001-0000001", totalAmount = "100000.00"),
+            payments = listOf(PaymentRowDto(1, 1, "Efectivo", "2026-12-11")),
+            services = listOf(
+                PaymentServiceDto(10, "consultation", "2026-12-10", 5, "Firulais", "100000.00"),
+            ),
+            createdAt = "2026-12-11T10:00:00Z",
+        )
+
+        fun defaultInvoiceSerie(id: Int = 1) = InvoiceSerieDto(
+            id = id,
+            timbrado = "12345678",
+            serie = "001",
+            name = "Serie principal",
+            startNumber = 1,
+            currentNumber = 10,
+            validFrom = "2026-01-01",
+            validUntil = "2026-12-31",
+            active = true,
         )
     }
 }
@@ -1136,6 +1284,119 @@ class FakeTimelineDao : TimelineDao {
 
     override fun observeTimeline(animalLocalId: String): Flow<List<TimelineRow>> =
         flowOf(rows.sortedWith(compareByDescending<TimelineRow> { it.date }.thenByDescending { it.serverId ?: -1 }))
+}
+
+class FakePaymentDao : PaymentDao {
+    val methods = mutableMapOf<Int, PaymentMethodEntity>()
+    val unpaid = mutableListOf<UnpaidServiceEntity>()
+    val payments = mutableMapOf<Int, PaymentRegisterEntity>()
+    val installments = mutableMapOf<Int, MutableList<PaymentInstallmentEntity>>()
+    val services = mutableMapOf<Int, MutableList<PaymentServiceEntity>>()
+
+    private val methodsFlow = MutableStateFlow<List<PaymentMethodEntity>>(emptyList())
+    private val unpaidFlow = MutableStateFlow<List<UnpaidServiceEntity>>(emptyList())
+    private val paymentsFlow = MutableStateFlow<Map<Int, PaymentRegisterEntity>>(emptyMap())
+    private val installmentsFlow = MutableStateFlow<Map<Int, List<PaymentInstallmentEntity>>>(emptyMap())
+    private val servicesFlow = MutableStateFlow<Map<Int, List<PaymentServiceEntity>>>(emptyMap())
+
+    private fun publishMethods() {
+        methodsFlow.value = methods.values.sortedBy { it.name }
+    }
+
+    private fun publishUnpaid() {
+        unpaidFlow.value = unpaid.sortedWith(compareBy({ it.date }, { it.serviceId }))
+    }
+
+    private fun publishPayments() {
+        paymentsFlow.value = payments.toMap()
+    }
+
+    private fun publishInstallments() {
+        installmentsFlow.value = installments.mapValues { it.value.toList() }
+    }
+
+    private fun publishServices() {
+        servicesFlow.value = services.mapValues { it.value.toList() }
+    }
+
+    override fun observePaymentMethods(): Flow<List<PaymentMethodEntity>> = methodsFlow
+
+    override suspend fun upsertPaymentMethods(items: List<PaymentMethodEntity>) {
+        items.forEach { methods[it.id] = it }
+        publishMethods()
+    }
+
+    override suspend fun clearPaymentMethods() {
+        methods.clear()
+        publishMethods()
+    }
+
+    override fun observeUnpaid(
+        dateFrom: String?,
+        dateTo: String?,
+        clientId: Int?,
+    ): Flow<List<UnpaidServiceEntity>> = unpaidFlow.map { rows ->
+        rows.filter { row ->
+            (dateFrom == null || row.date >= dateFrom) &&
+                (dateTo == null || row.date <= dateTo) &&
+                (clientId == null || row.clientId == clientId)
+        }
+    }
+
+    override suspend fun insertUnpaid(items: List<UnpaidServiceEntity>) {
+        items.forEach { item ->
+            unpaid.removeAll { it.serviceId == item.serviceId }
+            unpaid += item
+        }
+        publishUnpaid()
+    }
+
+    override suspend fun clearUnpaid() {
+        unpaid.clear()
+        publishUnpaid()
+    }
+
+    override fun observePayment(id: Int): Flow<PaymentRegisterEntity?> = paymentsFlow.map { it[id] }
+
+    override suspend fun payment(id: Int): PaymentRegisterEntity? = payments[id]
+
+    override fun observePayments(): Flow<List<PaymentRegisterEntity>> =
+        paymentsFlow.map { it.values.toList() }
+
+    override suspend fun upsertPayment(register: PaymentRegisterEntity) {
+        payments[register.id] = register
+        publishPayments()
+    }
+
+    override fun observeInstallments(paymentId: Int): Flow<List<PaymentInstallmentEntity>> =
+        installmentsFlow.map { it[paymentId].orEmpty() }
+
+    override fun observePaymentServices(paymentId: Int): Flow<List<PaymentServiceEntity>> =
+        servicesFlow.map { it[paymentId].orEmpty() }
+
+    override suspend fun clearInstallments(paymentId: Int) {
+        installments.remove(paymentId)
+        publishInstallments()
+    }
+
+    override suspend fun insertInstallments(items: List<PaymentInstallmentEntity>) {
+        items.forEach { item ->
+            installments.getOrPut(item.paymentId) { mutableListOf() }.add(item)
+        }
+        publishInstallments()
+    }
+
+    override suspend fun clearPaymentServices(paymentId: Int) {
+        services.remove(paymentId)
+        publishServices()
+    }
+
+    override suspend fun insertPaymentServices(items: List<PaymentServiceEntity>) {
+        items.forEach { item ->
+            services.getOrPut(item.paymentId) { mutableListOf() }.add(item)
+        }
+        publishServices()
+    }
 }
 
 class FakeAttachmentStore : AttachmentStore {

@@ -1066,6 +1066,57 @@ private class FakeApi : MedVetApi {
         unpaidDays: Int,
     ): com.medvet.android.data.remote.dto.WhatsAppRemindersDto =
         throw UnsupportedOperationException("no usado")
+
+    override suspend fun unpaidServices(
+        dateFrom: String?,
+        dateTo: String?,
+        clientId: Int?,
+        limit: Int,
+        offset: Int,
+    ): List<com.medvet.android.data.remote.dto.UnpaidServiceDto> =
+        throw UnsupportedOperationException("no usado")
+
+    override suspend fun createPayment(
+        idempotencyKey: String?,
+        body: com.medvet.android.data.remote.dto.PaymentCreateDto,
+    ): com.medvet.android.data.remote.dto.PaymentRegisterDto =
+        throw UnsupportedOperationException("no usado")
+
+    override suspend fun payment(id: Int): com.medvet.android.data.remote.dto.PaymentRegisterDto =
+        throw UnsupportedOperationException("no usado")
+
+    override suspend fun updatePayment(
+        id: Int,
+        body: com.medvet.android.data.remote.dto.PaymentUpdateDto,
+    ): com.medvet.android.data.remote.dto.PaymentRegisterDto =
+        throw UnsupportedOperationException("no usado")
+
+    override suspend fun paymentMethods(): List<com.medvet.android.data.remote.dto.PaymentMethodDto> =
+        emptyList()
+
+    override suspend fun createPaymentMethod(
+        body: com.medvet.android.data.remote.dto.PaymentMethodWriteDto,
+    ): com.medvet.android.data.remote.dto.PaymentMethodDto =
+        throw UnsupportedOperationException("no usado")
+
+    override suspend fun invoiceSeries(): List<com.medvet.android.data.remote.dto.InvoiceSerieDto> =
+        emptyList()
+
+    override suspend fun invoiceSerie(id: Int): com.medvet.android.data.remote.dto.InvoiceSerieDto =
+        throw UnsupportedOperationException("no usado")
+
+    override suspend fun createInvoiceSerie(
+        body: com.medvet.android.data.remote.dto.InvoiceSerieWriteDto,
+    ): com.medvet.android.data.remote.dto.InvoiceSerieDto =
+        throw UnsupportedOperationException("no usado")
+
+    override suspend fun updateInvoiceSerie(
+        id: Int,
+        body: com.medvet.android.data.remote.dto.InvoiceSeriePatchDto,
+    ): com.medvet.android.data.remote.dto.InvoiceSerieDto =
+        throw UnsupportedOperationException("no usado")
+
+    override suspend fun deleteInvoiceSerie(id: Int) = throw UnsupportedOperationException("no usado")
 }
 
 class FakeAuth(permissions: Set<String>) : AuthGateway {
