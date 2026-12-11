@@ -13,7 +13,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * Ejecuta las migraciones 1 -> 2 -> 3 -> 4 -> 5 -> 6 sobre SQLite real (Robolectric) con
+ * Ejecuta las migraciones 1 -> 2 -> 3 -> 4 -> 5 -> 6 -> 7 -> 8 sobre SQLite real (Robolectric) con
  * `MigrationTestHelper`, leyendo los esquemas exportados de `app/schemas/`.
  *
  * why: [RoomSchemaTest] sólo compara JSON estático; un `ALTER TABLE` mal escrito, una columna NOT NULL
@@ -199,7 +199,7 @@ class RoomMigrationTest {
     }
 
     @Test
-    fun `cadena completa 1 a 6 conserva los datos y valida el esquema final`() {
+    fun `cadena completa 1 a 8 conserva los datos y valida el esquema final`() {
         helper.createDatabase(DB, 1).use { db ->
             insertCatalogV3(db)
             insertClientV1(db, CLIENT_ID)
@@ -232,6 +232,29 @@ class RoomMigrationTest {
             MIGRATION_4_5,
             MIGRATION_5_6,
         )
+        db = helper.runMigrationsAndValidate(
+            DB,
+            7,
+            true,
+            MIGRATION_1_2,
+            MIGRATION_2_3,
+            MIGRATION_3_4,
+            MIGRATION_4_5,
+            MIGRATION_5_6,
+            MIGRATION_6_7,
+        )
+        db = helper.runMigrationsAndValidate(
+            DB,
+            8,
+            true,
+            MIGRATION_1_2,
+            MIGRATION_2_3,
+            MIGRATION_3_4,
+            MIGRATION_4_5,
+            MIGRATION_5_6,
+            MIGRATION_6_7,
+            MIGRATION_7_8,
+        )
 
         assertEquals("Ana Vera", text(db, "clients", "name"))
         assertEquals("Firulais", text(db, "animals", "name"))
@@ -239,6 +262,12 @@ class RoomMigrationTest {
         assertEquals("a1", text(db, "appointments", "localId"))
         assertEquals(0, intValue(db, "pending_sync_ops", "terminal"))
         assertNotNull(db.query("SELECT terminal FROM pending_sync_ops LIMIT 1").use { it.moveToFirst() })
+
+        // why: el cache de stock de la 8 tiene que quedar usable despues de 7 saltos — #16
+        db.execSQL("INSERT INTO inventory_categories (id, name, cachedAt) VALUES (1, 'Antibióticos', 1)")
+        db.execSQL("INSERT INTO inventory_units (id, name, cachedAt) VALUES (1, 'Caja', 1)")
+        assertEquals(1, count(db, "inventory_categories"))
+        assertEquals(1, count(db, "inventory_units"))
     }
 
     @Test
@@ -290,6 +319,55 @@ class RoomMigrationTest {
         assertEquals("la FK CASCADE no borro las cuotas", 0, count(db, "payment_installments"))
         assertEquals("la FK CASCADE no borro los servicios del cobro", 0, count(db, "payment_services"))
         assertEquals("los impagos no dependen del cobro cacheado", 1, count(db, "unpaid_services"))
+    }
+
+    @Test
+    fun `migracion 7 a 8 crea el cache de stock y respeta la cascada`() {
+        helper.createDatabase(DB, 7).use { db ->
+            db.execSQL(
+                "INSERT INTO pending_sync_ops (id, entityType, entityLocalId, operation, idempotencyKey, " +
+                    "createdAt, attempts, lastError, terminal) VALUES ('op1', 'consultation', 'co1', " +
+                    "'create', 'key-1', 1000, 0, NULL, 0)",
+            )
+        }
+
+        val db = helper.runMigrationsAndValidate(DB, 8, true, MIGRATION_7_8)
+
+        db.execSQL("INSERT INTO inventory_categories (id, name, cachedAt) VALUES (1, 'Antibióticos', 1)")
+        db.execSQL("INSERT INTO inventory_units (id, name, cachedAt) VALUES (1, 'Caja', 1)")
+        db.execSQL(
+            "INSERT INTO inventory_products (id, name, categoryId, categoryName, unitId, unitName, " +
+                "description, costPrice, salePrice, stockQuantity, minStock, barcode, isMedication, active, " +
+                "createdAt, updatedAt, cachedAt) VALUES (1, 'Amoxicilina 500 mg', 1, 'Antibióticos', 1, " +
+                "'Caja', NULL, '10000.00', '15000.00', '10.00', '3.00', NULL, 1, 1, " +
+                "'2026-12-01T10:00:00Z', '2026-12-10T10:00:00Z', 1)",
+        )
+        db.execSQL(
+            "INSERT INTO inventory_batches (id, productId, lotNumber, expiryDate, quantity, createdAt, " +
+                "isExpired, cachedAt) VALUES (5, 1, 'L-1', '2027-01-15', '10.00', '2026-12-01T10:00:00Z', 0, 1)",
+        )
+        db.execSQL(
+            "INSERT INTO inventory_movements (id, productId, quantity, movementType, reference, note, date, " +
+                "userId, stockAfter, cachedAt) VALUES (9, 1, '10.00', 'entry', 'Compra 1', NULL, " +
+                "'2026-12-11T10:00:00Z', 7, '10.00', 1)",
+        )
+
+        assertEquals(1, count(db, "inventory_categories"))
+        assertEquals(1, count(db, "inventory_units"))
+        assertEquals(1, count(db, "inventory_products"))
+        assertEquals(1, count(db, "inventory_batches"))
+        assertEquals(1, count(db, "inventory_movements"))
+        assertEquals("Amoxicilina 500 mg", text(db, "inventory_products", "name"))
+        assertEquals("10.00", text(db, "inventory_batches", "quantity"))
+        assertEquals("entry", text(db, "inventory_movements", "movementType"))
+        assertEquals(0, intValue(db, "pending_sync_ops", "terminal"))
+
+        // why: lotes y movimientos cuelgan del producto; al refrescar el catalogo no deben quedar
+        // filas huerfanas — #16
+        db.execSQL("PRAGMA foreign_keys=ON")
+        db.execSQL("DELETE FROM inventory_products WHERE id=1")
+        assertEquals("la FK CASCADE no borro los lotes", 0, count(db, "inventory_batches"))
+        assertEquals("la FK CASCADE no borro los movimientos", 0, count(db, "inventory_movements"))
     }
 
     private fun insertCatalogV3(db: SupportSQLiteDatabase) {
