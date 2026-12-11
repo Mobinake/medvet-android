@@ -31,7 +31,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import TextIO
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
@@ -185,13 +185,34 @@ def _ya_entregados(db: Session, eventos: Sequence[ReminderEvent]) -> set[tuple[s
     return {(kind, subject_id, target_date) for kind, subject_id, target_date in filas}
 
 
+def _adquirir_claim_vencido(db: Session, fila_id: int, creado: datetime) -> bool:
+    """Renueva el claim vencido solo si sigue libre y con el `created_at` leído.
+
+    why: dos corridas pueden leer el mismo claim vencido y pasar el chequeo de
+    TTL; el UPDATE condicional es atómico y solo la que obtiene rowcount==1 lo
+    adquiere, así no emiten las dos — #17.
+    """
+    resultado = db.execute(
+        update(ReminderLog)
+        .where(
+            ReminderLog.id == fila_id,
+            ReminderLog.delivered_at.is_(None),
+            ReminderLog.created_at == creado,
+        )
+        .values(created_at=datetime.now(UTC))
+        .execution_options(synchronize_session=False)
+    )
+    db.commit()
+    return resultado.rowcount == 1
+
+
 def _reclamar(db: Session, evento: ReminderEvent) -> ReminderLog | None:
     """Inserta y confirma la fila del evento antes de imprimir; None si ya salió.
 
     El UniqueConstraint es el candado: si otra corrida ya reclamó la clave, el
     insert falla y sólo se re-emite cuando la fila quedó sin `delivered_at`
-    (claim de una corrida caída). Devuelve la fila a cerrar o None si el envío
-    ya se entregó.
+    (claim de una corrida caída), adquiriéndola con un UPDATE condicional.
+    Devuelve la fila a cerrar o None si el envío ya se entregó.
     """
     fila = ReminderLog(
         kind=evento.kind,
@@ -216,9 +237,16 @@ def _reclamar(db: Session, evento: ReminderEvent) -> ReminderLog | None:
         # claim es viejo (corrida caída). Un claim fresco es de otra corrida viva — #17
         creado = existente.created_at
         if creado.tzinfo is None:
-            creado = creado.replace(tzinfo=UTC)
-        if creado > datetime.now(UTC) - CLAIM_TTL:
+            normalizado = creado.replace(tzinfo=UTC)
+        else:
+            normalizado = creado
+        if normalizado > datetime.now(UTC) - CLAIM_TTL:
             return None
+        # why: el TTL no alcanza — ambas corridas pueden leer el mismo claim
+        # vencido; el UPDATE condicional decide una sola dueña — #17
+        if not _adquirir_claim_vencido(db, existente.id, creado):
+            return None
+        db.refresh(existente)
         return existente
     return fila
 

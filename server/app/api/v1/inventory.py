@@ -373,21 +373,44 @@ def create_product(
 
     product = Product(**payload.model_dump())
     db.add(product)
-    _commit(db, "Ya existe un producto activo con ese código de barras.")
-    db.refresh(product)
-
-    body = ProductOut.model_validate(product).model_dump(mode="json")
-    if key:
-        idempotency.remember(
-            db,
-            key=key,
-            user_id=user.id,
-            method=request.method,
-            path=request.url.path,
-            request_hash=request_hash,
-            status_code=status.HTTP_201_CREATED,
-            body=body,
-        )
+    try:
+        # why: el flush asigna el id sin cerrar la transacción; el alta y la
+        # clave idempotente se confirman juntas, así un reintento con la misma
+        # clave no crea un segundo producto — #15.
+        db.flush()
+        body = ProductOut.model_validate(product).model_dump(mode="json")
+        if key:
+            idempotency.remember(
+                db,
+                key=key,
+                user_id=user.id,
+                method=request.method,
+                path=request.url.path,
+                request_hash=request_hash,
+                status_code=status.HTTP_201_CREATED,
+                body=body,
+                commit=False,
+            )
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        if key:
+            # why: dos altas concurrentes con la misma clave compiten por el
+            # UNIQUE; la que pierde devuelve el resultado ya confirmado — #15.
+            cached = idempotency.replay(
+                db,
+                key=key,
+                user_id=user.id,
+                method=request.method,
+                path=request.url.path,
+                request_hash=request_hash,
+            )
+            if cached is not None:
+                return JSONResponse(status_code=cached.status_code, content=cached.body)
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Ya existe un producto activo con ese código de barras.",
+        ) from exc
     return JSONResponse(status_code=status.HTTP_201_CREATED, content=body)
 
 
@@ -556,6 +579,22 @@ def create_movement(
         ):
             product.stock_quantity = Decimal(product.stock_quantity) + payload.quantity
             db.flush()
+        body = _movement_body(movement, Decimal(product.stock_quantity))
+        if key:
+            # why: el movimiento y la clave idempotente se confirman juntos; si
+            # el commit falla, un reintento con la misma clave no aplica dos
+            # veces el movimiento — #15.
+            idempotency.remember(
+                db,
+                key=key,
+                user_id=user.id,
+                method=request.method,
+                path=request.url.path,
+                request_hash=request_hash,
+                status_code=status.HTTP_201_CREATED,
+                body=body,
+                commit=False,
+            )
         db.commit()
     except DomainError:
         db.rollback()
@@ -565,24 +604,24 @@ def create_movement(
         raise
     except IntegrityError as exc:
         db.rollback()
+        if key:
+            # why: una corrida concurrente con la misma clave ganó el UNIQUE;
+            # se devuelve su resultado ya confirmado sin repetir el movimiento — #15.
+            cached = idempotency.replay(
+                db,
+                key=key,
+                user_id=user.id,
+                method=request.method,
+                path=request.url.path,
+                request_hash=request_hash,
+            )
+            if cached is not None:
+                return JSONResponse(status_code=cached.status_code, content=cached.body)
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Datos inválidos para el movimiento de stock.",
         ) from exc
 
-    db.refresh(movement)
-    body = _movement_body(movement, Decimal(product.stock_quantity))
-    if key:
-        idempotency.remember(
-            db,
-            key=key,
-            user_id=user.id,
-            method=request.method,
-            path=request.url.path,
-            request_hash=request_hash,
-            status_code=status.HTTP_201_CREATED,
-            body=body,
-        )
     return JSONResponse(status_code=status.HTTP_201_CREATED, content=body)
 
 

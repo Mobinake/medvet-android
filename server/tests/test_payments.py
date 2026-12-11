@@ -644,6 +644,65 @@ def test_patch_registra_cuotas_pendientes_y_bloquea_importes(
     assert vacuna.paid is True
 
 
+def test_patch_de_cuotas_es_reintentable_con_idempotency_key(
+    client: TestClient,
+    db_session: Session,
+    auth_headers: Callable[[str, str], dict[str, str]],
+    admin_user,
+    admin_password: str,
+    escenario: dict[str, int],
+) -> None:
+    """Un PATCH de cuotas reintentado con la misma clave no agrega otra fila."""
+    headers = _headers(auth_headers, admin_user.username, admin_password)
+    vacuna = _vacuna(
+        db_session, escenario["animal_id"], escenario["vaccine_type_id"], costo="100.00"
+    )
+    creado = _post_pago(
+        client,
+        headers,
+        [vacuna.id],
+        installment=3,
+        payments=[
+            {"payment_method_id": escenario["method_id"], "date": today_local().isoformat()}
+        ],
+    )
+    assert creado.status_code == 201, creado.text
+    registro_id = creado.json()["id"]
+
+    cuota = {
+        "note": "Segunda cuota",
+        "payments": [
+            {"payment_method_id": escenario["method_id"], "date": today_local().isoformat()}
+        ],
+    }
+    clave = {**headers, "Idempotency-Key": "cuota-2-idempotente"}
+
+    primera = client.patch(f"{API}/payments/{registro_id}", json=cuota, headers=clave)
+    reintento = client.patch(f"{API}/payments/{registro_id}", json=cuota, headers=clave)
+
+    assert primera.status_code == 200, primera.text
+    assert reintento.status_code == 200, reintento.text
+    assert reintento.json() == primera.json()
+    filas = db_session.scalars(
+        select(Payment).where(Payment.payment_register_id == registro_id)
+    ).all()
+    assert len(filas) == 2  # la inicial + una sola copia de la segunda
+    assert primera.json()["fully_paid"] is False
+
+    # Una cuota genuinamente nueva usa otra clave y sí se registra.
+    tercera = client.patch(
+        f"{API}/payments/{registro_id}",
+        json={
+            "payments": [
+                {"payment_method_id": escenario["method_id"], "date": today_local().isoformat()}
+            ]
+        },
+        headers={**headers, "Idempotency-Key": "cuota-3-idempotente"},
+    )
+    assert tercera.status_code == 200, tercera.text
+    assert tercera.json()["fully_paid"] is True
+
+
 def test_idempotencia_no_duplica_cobro_ni_consume_numero(
     client: TestClient,
     db_session: Session,

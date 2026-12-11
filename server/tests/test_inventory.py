@@ -10,6 +10,7 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core import idempotency
 from app.core.clinical import today_local
 from app.models.inventory import (
     INICIAL_LOT,
@@ -634,6 +635,80 @@ def test_idempotencia_de_movimiento(
     assert Decimal(producto.stock_quantity) == Decimal("4")
 
 
+
+
+def test_alta_de_producto_reintentable_con_la_misma_clave(
+    client: TestClient, db_session: Session, admin: dict[str, str]
+) -> None:
+    category_id, unit_id = _catalogo(db_session)
+    payload = {"name": "Producto reintento", "category_id": category_id, "unit_id": unit_id}
+    headers = {**admin, "Idempotency-Key": "alta-producto-reintento"}
+
+    primero = client.post(f"{API}/products", json=payload, headers=headers)
+    segundo = client.post(f"{API}/products", json=payload, headers=headers)
+
+    assert primero.status_code == 201, primero.text
+    assert segundo.status_code == 201, segundo.text
+    assert segundo.json()["id"] == primero.json()["id"]
+    assert len(db_session.scalars(select(Product)).all()) == 1
+
+
+def test_alta_de_producto_y_clave_se_confirman_juntas(
+    client: TestClient,
+    db_session: Session,
+    admin: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Si falla el registro de la clave, el alta no queda confirmada a medias."""
+    category_id, unit_id = _catalogo(db_session)
+    payload = {"name": "Producto atómico", "category_id": category_id, "unit_id": unit_id}
+
+    def _falla(*args, **kwargs):
+        raise RuntimeError("falla simulada al registrar la clave")
+
+    monkeypatch.setattr(idempotency, "remember", _falla)
+    with pytest.raises(RuntimeError):
+        client.post(
+            f"{API}/products",
+            json=payload,
+            headers={**admin, "Idempotency-Key": "alta-producto-atomica"},
+        )
+
+    db_session.rollback()
+    assert db_session.scalars(select(Product)).all() == []
+
+
+def test_movimiento_y_clave_se_confirman_juntos(
+    client: TestClient,
+    db_session: Session,
+    admin: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Si falla el registro de la clave, el movimiento no se aplicó."""
+    category_id, unit_id = _catalogo(db_session)
+    producto = _producto(db_session, category_id, unit_id, stock="10")
+    payload = {"product_id": producto.id, "quantity": "5", "movement_type": "entry"}
+
+    def _falla(*args, **kwargs):
+        raise RuntimeError("falla simulada al registrar la clave")
+
+    monkeypatch.setattr(idempotency, "remember", _falla)
+    with pytest.raises(RuntimeError):
+        client.post(
+            f"{API}/movements",
+            json=payload,
+            headers={**admin, "Idempotency-Key": "mov-atomico"},
+        )
+
+    db_session.rollback()
+    db_session.refresh(producto)
+    assert Decimal(producto.stock_quantity) == Decimal("10")
+    assert (
+        db_session.scalars(
+            select(StockMovement).where(StockMovement.product_id == producto.id)
+        ).all()
+        == []
+    )
 
 
 def test_ficha_devuelve_solo_ultimos_50_movimientos_y_lotes_activos(
