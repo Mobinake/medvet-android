@@ -48,6 +48,13 @@ class MedVetApp : Application(), Configuration.Provider {
                 reminderScheduler.requestPeriodicReminders()
             }
         }
+        appScope.launch {
+            // why: un login posterior al arranque tambien debe programar los avisos diarios; el
+            // enqueue es idempotente (KEEP) — #17
+            auth.state.collect { state ->
+                if (state is SessionState.LoggedIn) reminderScheduler.requestPeriodicReminders()
+            }
+        }
     }
 
     override val workManagerConfiguration: Configuration
