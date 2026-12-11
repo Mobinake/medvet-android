@@ -49,11 +49,11 @@ fun StockDetailScreen(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (product == null) {
-            Text(
-                text = stringResource(
-                    if (state.loading) R.string.stock_detail_loading else R.string.error_not_found,
-                ),
-            )
+            // why: si el primer refresh falla sin cache, el error del view model es mas util que
+            // "no encontrado"; el mensaje de carga solo aplica mientras `loading` — #16
+            val messageRes = state.errorRes
+                ?: if (state.loading) R.string.stock_detail_loading else R.string.error_not_found
+            Text(text = stringResource(messageRes))
             return@Column
         }
 

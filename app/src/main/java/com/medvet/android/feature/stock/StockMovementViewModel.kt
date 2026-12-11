@@ -118,7 +118,9 @@ class StockMovementViewModel @Inject constructor(
             return
         }
         val expiry = current.expiryDate.trim()
-        if (expiry.isNotEmpty() && !isIsoDate(expiry)) {
+        // why: el vencimiento solo existe en las entradas; al cambiar a salida el campo queda
+        // oculto y no debe rechazar un valor que ya no se va a enviar — #16
+        if (current.type == MovementType.ENTRY && expiry.isNotEmpty() && !isIsoDate(expiry)) {
             _state.update { it.copy(errorRes = R.string.stock_error_invalid_date, errorDetail = null) }
             return
         }

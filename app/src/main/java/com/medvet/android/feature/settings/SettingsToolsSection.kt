@@ -105,7 +105,9 @@ fun SettingsToolsSection(viewModel: SettingsToolsViewModel = hiltViewModel()) {
             style = MaterialTheme.typography.bodySmall,
         )
         if (!state.notificationsEnabled) {
-            val needsPermission = needsNotificationPermission(context)
+            // why: tras un rechazo no se vuelve a pedir el permiso sin accion del usuario; el boton
+            // lleva a los ajustes del sistema, donde puede habilitarlo — #17
+            val needsPermission = needsNotificationPermission(context) && !state.permissionRequested
             Button(
                 onClick = {
                     if (needsPermission) {

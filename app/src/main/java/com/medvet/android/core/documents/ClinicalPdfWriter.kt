@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import java.io.File
@@ -134,12 +135,11 @@ class ClinicalPdfWriter {
                 val scale = minOf(LOGO_MAX_WIDTH / image.width, LOGO_MAX_HEIGHT / image.height, 1f)
                 val width = image.width * scale
                 val height = image.height * scale
-                canvas.drawBitmap(
-                    image,
-                    pageWidth - margin - width,
-                    textTop,
-                    null,
-                )
+                // why: el overload con posicion dibuja el bitmap a su tamano original e ignora la
+                // escala calculada; el destino RectF respeta LOGO_MAX_WIDTH/HEIGHT — #17
+                val left = pageWidth - margin - width
+                val destination = RectF(left, textTop, left + width, textTop + height)
+                canvas.drawBitmap(image, null, destination, null)
                 headerBottom = maxOf(headerBottom, textTop + height)
             }
 
@@ -151,12 +151,23 @@ class ClinicalPdfWriter {
         private fun drawFooter(canvas: Canvas) {
             val footerTop = pageHeight - margin - FOOTER_HEIGHT + 6f
             if (document.footer.isNotBlank()) {
-                val lines = wrap(document.footer, mutedPaint, contentWidth)
+                val lineHeight = mutedPaint.textSize + 2f
+                // why: el pie tiene un alto reservado fijo; dibujar todas las lineas empuja el
+                // texto fuera de la pagina. Se recorta al espacio disponible con un indicador — #17
+                val maxLines = ((pageHeight - margin - footerTop) / lineHeight)
+                    .toInt()
+                    .coerceAtLeast(1)
+                val lines = limitFooterLines(
+                    lines = wrap(document.footer, mutedPaint, contentWidth),
+                    maxLines = maxLines,
+                    ellipsis = FOOTER_ELLIPSIS,
+                    fits = { line -> mutedPaint.measureText(line) <= contentWidth },
+                )
                 var top = footerTop
                 lines.forEach { line ->
                     val width = mutedPaint.measureText(line)
                     canvas.drawText(line, (pageWidth - width) / 2f, top - mutedPaint.ascent(), mutedPaint)
-                    top += mutedPaint.textSize + 2f
+                    top += lineHeight
                 }
             }
             val pageLabel = pageNumber.toString()
@@ -223,6 +234,27 @@ class ClinicalPdfWriter {
             const val LINE_GAP = 2.5f
             const val LOGO_MAX_WIDTH = 96f
             const val LOGO_MAX_HEIGHT = 48f
+            const val FOOTER_ELLIPSIS = "…"
         }
     }
+}
+
+/**
+ * Recorta las lineas del pie al espacio reservado. Si sobran, conserva las primeras y deja la
+ * ultima visible con un indicador de continuacion, achicandola hasta que entre en el ancho.
+ */
+internal fun limitFooterLines(
+    lines: List<String>,
+    maxLines: Int,
+    ellipsis: String,
+    fits: (String) -> Boolean,
+): List<String> {
+    if (lines.size <= maxLines) return lines
+    val kept = lines.take((maxLines - 1).coerceAtLeast(0)).toMutableList()
+    var last = lines[(maxLines - 1).coerceAtLeast(0)].trimEnd()
+    while (last.isNotEmpty() && !fits(last + ellipsis)) {
+        last = last.dropLast(1).trimEnd()
+    }
+    // why: si ni el indicador entra, el pie queda sin la cola en vez de desbordar la pagina — #17
+    return if (last.isEmpty() && !fits(ellipsis)) kept else kept + (last + ellipsis)
 }

@@ -149,6 +149,50 @@ class PaymentDetailViewModelTest {
         assertEquals("borrador local", viewModel.state.value.note)
     }
 
+    @Test
+    fun `una edicion durante el save no se pisa ni marca la nota como guardada`() = runTest {
+        val viewModel = viewModel()
+        advanceUntilIdle()
+
+        api.paymentResult = api.paymentResult.copy(note = "nota A")
+        viewModel.onNoteChange("nota A")
+        viewModel.saveNote()
+        // el usuario sigue escribiendo mientras el save de A esta en vuelo
+        viewModel.onNoteChange("nota B")
+        advanceUntilIdle()
+
+        // el servidor recibio el texto enviado, no el borrador nuevo
+        assertEquals("nota A", api.paymentUpdates.single().second.note)
+        assertEquals("nota B", viewModel.state.value.note)
+        assertFalse("hubo edicion: no debe quedar como guardada", viewModel.state.value.noteSaved)
+        assertFalse(viewModel.state.value.saving)
+
+        // una emision posterior del pago tampoco puede pisar B
+        api.paymentResult = api.paymentResult.copy(note = "nota del servidor")
+        repository.refreshPayment(100)
+        advanceUntilIdle()
+        assertEquals("nota B", viewModel.state.value.note)
+    }
+
+    @Test
+    fun `sin ediciones durante el save el borrador se limpia`() = runTest {
+        val viewModel = viewModel()
+        advanceUntilIdle()
+
+        api.paymentResult = api.paymentResult.copy(note = "guardada")
+        viewModel.onNoteChange("guardada")
+        viewModel.saveNote()
+        advanceUntilIdle()
+
+        assertTrue(viewModel.state.value.noteSaved)
+
+        // why: al no haber edicion pendiente, la nota vuelve a seguir al servidor — #14
+        api.paymentResult = api.paymentResult.copy(note = "nota refrescada")
+        repository.refreshPayment(100)
+        advanceUntilIdle()
+        assertEquals("nota refrescada", viewModel.state.value.note)
+    }
+
     private fun register(
         fullyPaid: Boolean,
         payments: Int,
