@@ -139,6 +139,20 @@ class PaymentRepositoryTest {
     }
 
     @Test
+    fun `un fallo de room al cachear la cuota no convierte el PATCH en error`() = runBlocking {
+        server.enqueue(MockResponse(code = 200, body = registerJson()))
+        dao.failUpsertPayment = true
+
+        val result = repository.addInstallments(
+            100,
+            listOf(PaymentInstallmentDraft(1, "2026-12-11")),
+        )
+
+        assertTrue(result.isSuccess)
+        dao.failUpsertPayment = false
+    }
+
+    @Test
     fun `un 409 PAYMENT_ALREADY_SETTLED no escribe nada en room`() = runBlocking {
         server.enqueue(
             MockResponse(

@@ -295,8 +295,8 @@ class InventoryRepository @Inject constructor(
      */
     suspend fun registerMovement(draft: MovementDraft): Result<MovementDto> = withContext(dispatcher) {
         runApi { api.createStockMovement(draft.idempotencyKey, draft.toDto()) }.map { dto ->
-            // why: el movimiento ya quedo registrado; si el refresco del detalle falla no debe
-            // convertir un movimiento exitoso en error — #16
+            // why: el movimiento ya quedo registrado; ni el refresco del detalle ni las escrituras
+            // en Room deben convertir un movimiento exitoso en error (la cancelación sí sube) — #16
             val detailRefreshed = try {
                 cacheDetail(api.productDetail(dto.productId))
                 true
@@ -304,9 +304,14 @@ class InventoryRepository @Inject constructor(
                 if (error is CancellationException) throw error
                 false
             }
-            dao.insertMovement(dto.toEntity())
+            try {
+                dao.insertMovement(dto.toEntity())
+            } catch (error: Throwable) {
+                if (error is CancellationException) throw error
+            }
             if (!detailRefreshed) {
-                dto.stockAfter?.let { after -> dao.updateStock(dto.productId, after) }
+                runCatching { dto.stockAfter?.let { after -> dao.updateStock(dto.productId, after) } }
+                    .onFailure { error -> if (error is CancellationException) throw error }
             }
             dto
         }

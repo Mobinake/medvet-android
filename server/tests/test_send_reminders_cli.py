@@ -290,6 +290,8 @@ def test_claim_de_corrida_caida_se_reemite_y_se_marca(
             kind=ReminderLog.KIND_BOOSTER,
             subject_id=vacuna.id,
             target_date=vacuna.booster,
+            # claim viejo: la corrida que lo tomó se cayó antes de entregar
+            created_at=datetime.now(UTC) - timedelta(hours=1),
         )
     )
     db_session.commit()
@@ -306,6 +308,29 @@ def test_claim_de_corrida_caida_se_reemite_y_se_marca(
     # Cerrado el envío, la corrida siguiente ya no lo repite.
     de_nuevo, _ = _correr(db_session, hoy=hoy)
     assert de_nuevo == []
+
+
+def test_claim_fresco_de_otra_corrida_no_se_reemite(
+    db_session: Session, catalog_refs: dict[str, int]
+) -> None:
+    """Un claim recién tomado por otra corrida viva no se duplica en stdout."""
+    hoy = _hoy()
+    dueno = _cliente(db_session, "Nora Viva", email="viva@example.com")
+    animal = _animal(db_session, dueno.id, catalog_refs, "Trufa")
+    vacuna = _vacuna(db_session, animal.id, booster=hoy)
+    db_session.add(
+        ReminderLog(
+            kind=ReminderLog.KIND_BOOSTER,
+            subject_id=vacuna.id,
+            target_date=vacuna.booster,
+        )
+    )
+    db_session.commit()
+
+    lineas, resumen = _correr(db_session, hoy=hoy)
+
+    assert lineas == []
+    assert resumen["events"] == 0
 
 
 def test_dry_run_no_registra_pero_emite(

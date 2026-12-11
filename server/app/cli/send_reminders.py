@@ -44,6 +44,10 @@ from app.models.service import ReminderLog, Service, Vaccine
 
 MAX_DIAS = 3650
 
+# why: un claim sin entregar más viejo que esto se considera de una corrida caída y se
+# re-emite; uno más nuevo pertenece a otra corrida viva — #17
+CLAIM_TTL = timedelta(minutes=15)
+
 
 @dataclass(frozen=True)
 class ReminderEvent:
@@ -207,6 +211,13 @@ def _reclamar(db: Session, evento: ReminderEvent) -> ReminderLog | None:
             )
         )
         if existente is None or existente.delivered_at is not None:
+            return None
+        # why: dos corridas solapadas ven la misma fila sin entregar; solo se re-emite si el
+        # claim es viejo (corrida caída). Un claim fresco es de otra corrida viva — #17
+        creado = existente.created_at
+        if creado.tzinfo is None:
+            creado = creado.replace(tzinfo=UTC)
+        if creado > datetime.now(UTC) - CLAIM_TTL:
             return None
         return existente
     return fila

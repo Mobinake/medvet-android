@@ -268,6 +268,39 @@ class InventoryRepositoryTest {
     }
 
     @Test
+    fun `un fallo de room al guardar el movimiento no lo convierte en error`() = runBlocking {
+        server.enqueue(
+            MockResponse(
+                code = 201,
+                body = """
+                    {"id": 30, "product_id": 1, "quantity": "-2.00", "movement_type": "sale",
+                     "reference": null, "note": null, "date": "2026-12-11T10:05:00Z",
+                     "user_id": 7, "stock_after": "8.00"}
+                """.trimIndent(),
+            ),
+        )
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                body = """{"product": ${PRODUCT_JSON.replace("\"stock_quantity\": \"10.00\"", "\"stock_quantity\": \"8.00\"")}, "batches": [], "movements": []}""",
+            ),
+        )
+        dao.failInsertMovement = true
+
+        val result = repository.registerMovement(
+            MovementDraft(
+                productId = 1,
+                type = MovementType.SALE,
+                quantity = MovementRules.signedQuantity(MovementType.SALE, BigDecimal("2")),
+            ),
+        )
+
+        assertTrue(result.isSuccess)
+        assertEquals("8.00", dao.products.getValue(1).stockQuantity)
+        dao.failInsertMovement = false
+    }
+
+    @Test
     fun `si el detalle falla se usa el stock_after del movimiento`() = runBlocking {
         dao.upsertProducts(listOf(com.medvet.android.testing.productEntity(id = 1, stockQuantity = "10.00")))
         server.enqueue(

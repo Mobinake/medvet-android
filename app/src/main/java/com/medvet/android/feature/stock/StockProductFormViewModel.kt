@@ -81,29 +81,37 @@ class StockProductFormViewModel @Inject constructor(
         }
     }
 
-    fun onNameChange(value: String) = _state.update { it.copy(name = value, errorRes = null) }
+    /**
+     * why: en edicion, mutar el formulario antes de que llegue el producto guardaria defaults
+     * encima de los datos reales; hasta que termine la carga se ignora la edicion — #16
+     */
+    private fun editable(update: (StockProductFormUiState) -> StockProductFormUiState) {
+        _state.update { current -> if (current.loading) current else update(current) }
+    }
 
-    fun onDescriptionChange(value: String) = _state.update { it.copy(description = value) }
+    fun onNameChange(value: String) = editable { it.copy(name = value, errorRes = null) }
 
-    fun onCostChange(value: String) = _state.update { it.copy(costPrice = value, errorRes = null) }
+    fun onDescriptionChange(value: String) = editable { it.copy(description = value) }
 
-    fun onSaleChange(value: String) = _state.update { it.copy(salePrice = value, errorRes = null) }
+    fun onCostChange(value: String) = editable { it.copy(costPrice = value, errorRes = null) }
 
-    fun onMinStockChange(value: String) = _state.update { it.copy(minStock = value, errorRes = null) }
+    fun onSaleChange(value: String) = editable { it.copy(salePrice = value, errorRes = null) }
 
-    fun onInitialStockChange(value: String) = _state.update { it.copy(initialStock = value, errorRes = null) }
+    fun onMinStockChange(value: String) = editable { it.copy(minStock = value, errorRes = null) }
 
-    fun onBarcodeChange(value: String) = _state.update { it.copy(barcode = value) }
+    fun onInitialStockChange(value: String) = editable { it.copy(initialStock = value, errorRes = null) }
 
-    fun onMedicationChange(value: Boolean) = _state.update { it.copy(isMedication = value) }
+    fun onBarcodeChange(value: String) = editable { it.copy(barcode = value) }
 
-    fun selectCategory(id: Int) = _state.update { it.copy(categoryId = id, errorRes = null) }
+    fun onMedicationChange(value: Boolean) = editable { it.copy(isMedication = value) }
 
-    fun selectUnit(id: Int) = _state.update { it.copy(unitId = id, errorRes = null) }
+    fun selectCategory(id: Int) = editable { it.copy(categoryId = id, errorRes = null) }
+
+    fun selectUnit(id: Int) = editable { it.copy(unitId = id, errorRes = null) }
 
     fun save() {
         val current = _state.value
-        if (current.saving || current.saved) return
+        if (current.loading || current.saving || current.saved) return
 
         if (current.name.isBlank() || current.categoryId == null || current.unitId == null) {
             _state.update { it.copy(errorRes = R.string.stock_required_fields, errorDetail = null) }
