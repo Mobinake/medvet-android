@@ -103,6 +103,30 @@ class StockProductFormViewModelTest {
     }
 
     @Test
+    fun `en edicion no se aceptan cambios ni guardado hasta cargar el producto`() = runTest {
+        dao.upsertProducts(listOf(productEntity(id = 1, name = "Amoxicilina 500 mg")))
+        // Repositorio con el dispatcher de test: la carga no corre hasta avanzar el scheduler.
+        val slowRepository = InventoryRepository(api, dao, dispatcher)
+        val vm = StockProductFormViewModel(
+            slowRepository,
+            SavedStateHandle(mapOf("productId" to 1)),
+        )
+        assertTrue(vm.state.value.loading)
+
+        vm.onNameChange("nombre pisado")
+        vm.selectCategory(9)
+        vm.save()
+
+        assertEquals("", vm.state.value.name)
+        assertNull(vm.state.value.categoryId)
+        assertTrue(api.patchRequests.isEmpty())
+
+        advanceUntilIdle()
+        assertFalse(vm.state.value.loading)
+        assertEquals("Amoxicilina 500 mg", vm.state.value.name)
+    }
+
+    @Test
     fun `en edicion el stock no es editable y el aviso esta visible`() = runTest {
         dao.upsertProducts(listOf(productEntity(id = 1, name = "Amoxicilina 500 mg")))
         api.detail = ProductDetailDto(product = productDto(id = 1, name = "Amoxicilina 500 mg"))
