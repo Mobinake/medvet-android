@@ -153,6 +153,75 @@ class PaymentRepositoryTest {
     }
 
     @Test
+    fun `un fallo de room al cachear el cobro confirmado no lo convierte en error`() = runBlocking {
+        server.enqueue(MockResponse(code = 201, body = registerJson()))
+        server.enqueue(MockResponse(code = 200, body = "[]"))
+        dao.failUpsertPayment = true
+
+        // why: el cobro ya quedo registrado en el servidor; el fallo de Room solo deja la cache sin
+        // actualizar y el refresco best-effort de impagos igual se intenta — #14
+        val result = repository.createPayment(
+            PaymentDraft(
+                serviceIds = listOf(10),
+                payments = listOf(PaymentInstallmentDraft(1, "2026-12-11")),
+                idempotencyKey = "clave-fallo-cache-alta",
+            ),
+        )
+
+        assertTrue(result.isSuccess)
+        assertEquals("001-0000001", result.getOrThrow().invoice?.number)
+        assertTrue(dao.payments.isEmpty())
+        server.takeRequest()
+        assertTrue(server.takeRequest().target.startsWith("/api/v1/payments/unpaid"))
+        dao.failUpsertPayment = false
+    }
+
+    @Test
+    fun `un fallo de room al cachear impagos devuelve failure y no escapa como excepcion`() = runBlocking {
+        server.enqueue(MockResponse(code = 200, body = """[{"service_id":10,"service_type":"consultation",
+            "date":"2026-12-10","animal_id":5,"animal_name":"Firulais","client_id":3,
+            "client_name":"Ana Vera","service_cost":"50000.00","payment_id":null,
+            "installment":null,"paid_installments":0}]"""))
+        dao.failClearUnpaid = true
+
+        val result = repository.refreshUnpaid()
+
+        assertTrue(result.isFailure)
+        val failure = result.exceptionOrNull() as ApiFailure.Server
+        assertEquals("fallo de Room simulado", failure.message)
+        assertTrue(dao.unpaid.isEmpty())
+        dao.failClearUnpaid = false
+    }
+
+    @Test
+    fun `un fallo de room al cachear metodos de pago devuelve failure`() = runBlocking {
+        server.enqueue(MockResponse(code = 200, body = """[{"id":1,"name":"Efectivo"}]"""))
+        dao.failReplaceMethods = true
+
+        val result = repository.refreshPaymentMethods()
+
+        assertTrue(result.isFailure)
+        val failure = result.exceptionOrNull() as ApiFailure.Server
+        assertEquals("fallo de Room simulado", failure.message)
+        assertTrue(dao.methods.isEmpty())
+        dao.failReplaceMethods = false
+    }
+
+    @Test
+    fun `un fallo de room al cachear el detalle de un cobro devuelve failure`() = runBlocking {
+        server.enqueue(MockResponse(code = 200, body = registerJson()))
+        dao.failUpsertPayment = true
+
+        val result = repository.refreshPayment(100)
+
+        assertTrue(result.isFailure)
+        val failure = result.exceptionOrNull() as ApiFailure.Server
+        assertEquals("fallo de Room simulado", failure.message)
+        assertTrue(dao.payments.isEmpty())
+        dao.failUpsertPayment = false
+    }
+
+    @Test
     fun `un 409 PAYMENT_ALREADY_SETTLED no escribe nada en room`() = runBlocking {
         server.enqueue(
             MockResponse(

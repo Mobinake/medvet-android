@@ -1289,6 +1289,9 @@ class FakeTimelineDao : TimelineDao {
 class FakePaymentDao : PaymentDao {
     var failClearUnpaid: Boolean = false
     var failUpsertPayment: Boolean = false
+
+    // why: simula el fallo de Room de la escritura de cache del refresco de metodos de pago — #14
+    var failReplaceMethods: Boolean = false
     val methods = mutableMapOf<Int, PaymentMethodEntity>()
     val unpaid = mutableListOf<UnpaidServiceEntity>()
     val payments = mutableMapOf<Int, PaymentRegisterEntity>()
@@ -1322,6 +1325,12 @@ class FakePaymentDao : PaymentDao {
     }
 
     override fun observePaymentMethods(): Flow<List<PaymentMethodEntity>> = methodsFlow
+
+    override suspend fun replacePaymentMethods(items: List<PaymentMethodEntity>) {
+        if (failReplaceMethods) throw IllegalStateException("fallo de Room simulado")
+        clearPaymentMethods()
+        upsertPaymentMethods(items)
+    }
 
     override suspend fun upsertPaymentMethods(items: List<PaymentMethodEntity>) {
         items.forEach { methods[it.id] = it }

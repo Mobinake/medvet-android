@@ -189,16 +189,18 @@ class InventoryRepository @Inject constructor(
         dao.observeExpiringBatches(limit)
 
     suspend fun refreshCategories(): Result<Int> = withContext(dispatcher) {
-        runApi { api.inventoryCategories() }.map { dtos ->
-            val entities = dtos.toCategoryEntities()
+        // why: el fetch y la escritura en Room van dentro del mismo boundary; si `replaceCategories`
+        // falla, el refresco es un failure visible y no una excepcion que escape del Result — #16
+        runApi {
+            val entities = api.inventoryCategories().toCategoryEntities()
             dao.replaceCategories(entities)
             entities.size
         }
     }
 
     suspend fun refreshUnits(): Result<Int> = withContext(dispatcher) {
-        runApi { api.inventoryUnits() }.map { dtos ->
-            val entities = dtos.toUnitEntities()
+        runApi {
+            val entities = api.inventoryUnits().toUnitEntities()
             dao.replaceUnits(entities)
             entities.size
         }
@@ -210,16 +212,17 @@ class InventoryRepository @Inject constructor(
      */
     suspend fun refreshProducts(query: String? = null, categoryId: Int? = null): Result<Int> =
         withContext(dispatcher) {
-            runApi { api.inventoryProducts(query = query, active = true, categoryId = categoryId) }
-                .map { dtos ->
-                    val entities = dtos.toProductEntities()
-                    dao.replaceActiveCatalog(entities)
-                    entities.size
-                }
+            runApi {
+                val entities = api.inventoryProducts(query = query, active = true, categoryId = categoryId)
+                    .toProductEntities()
+                dao.replaceActiveCatalog(entities)
+                entities.size
+            }
         }
 
     suspend fun refreshProductDetail(id: Int): Result<ProductDetailDto> = withContext(dispatcher) {
-        runApi { api.productDetail(id) }.map { dto ->
+        runApi {
+            val dto = api.productDetail(id)
             cacheDetail(dto)
             dto
         }
@@ -230,7 +233,8 @@ class InventoryRepository @Inject constructor(
      * lotes por vencer; la pantalla siempre lee de Room para poder abrirse sin red.
      */
     suspend fun refreshAlerts(): Result<InventoryAlertsDto> = withContext(dispatcher) {
-        runApi { api.inventoryAlerts() }.map { dto ->
+        runApi {
+            val dto = api.inventoryAlerts()
             dto.lowStock.forEach { row ->
                 dao.updateStockSnapshot(row.productId, row.stockQuantity, row.minStock)
             }
