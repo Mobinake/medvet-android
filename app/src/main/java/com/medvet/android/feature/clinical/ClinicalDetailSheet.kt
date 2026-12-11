@@ -46,6 +46,8 @@ internal fun ClinicalDetailSheet(
     state: ClinicalDetailUiState,
     onDismiss: () -> Unit,
     onDownload: () -> Unit,
+    onSharePrescription: (String) -> Unit,
+    onShareExamRequest: (String) -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
@@ -69,9 +71,12 @@ internal fun ClinicalDetailSheet(
                     state.message,
                     color = MaterialTheme.colorScheme.error,
                 )
-                is ClinicalDetailUiState.Consultation -> ConsultationDetail(state.row)
+                is ClinicalDetailUiState.Consultation -> ConsultationDetail(
+                    row = state.row,
+                    onSharePrescription = onSharePrescription,
+                )
                 is ClinicalDetailUiState.Vaccine -> VaccineDetail(state.row)
-                is ClinicalDetailUiState.Exam -> ExamDetail(state, onDownload)
+                is ClinicalDetailUiState.Exam -> ExamDetail(state, onDownload, onShareExamRequest)
             }
             TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.cancel))
@@ -81,7 +86,7 @@ internal fun ClinicalDetailSheet(
 }
 
 @Composable
-private fun ConsultationDetail(row: ConsultationEntity) {
+private fun ConsultationDetail(row: ConsultationEntity, onSharePrescription: (String) -> Unit) {
     DetailHeader(stringResource(R.string.clinical_kind_consultation), row.consultationTypeName)
     DetailLine(R.string.field_date, row.date)
     DetailLine(R.string.field_title, row.title)
@@ -101,6 +106,12 @@ private fun ConsultationDetail(row: ConsultationEntity) {
     DetailLine(R.string.field_findings, row.additionalFindings)
     DetailLine(R.string.field_indications, row.indications)
     CostAndSync(row.serviceCost, row.paid, row.syncStatus)
+    OutlinedButton(
+        onClick = { onSharePrescription(row.localId) },
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Text(stringResource(R.string.document_prescription_share))
+    }
 }
 
 @Composable
@@ -115,7 +126,11 @@ private fun VaccineDetail(row: VaccineEntity) {
 }
 
 @Composable
-private fun ExamDetail(state: ClinicalDetailUiState.Exam, onDownload: () -> Unit) {
+private fun ExamDetail(
+    state: ClinicalDetailUiState.Exam,
+    onDownload: () -> Unit,
+    onShareExamRequest: (String) -> Unit,
+) {
     val row: ExamEntity = state.row
     DetailHeader(stringResource(R.string.clinical_kind_exam), examTypeLabel(row.examType))
     DetailLine(R.string.field_date, row.date)
@@ -123,6 +138,12 @@ private fun ExamDetail(state: ClinicalDetailUiState.Exam, onDownload: () -> Unit
     DetailLine(R.string.field_note, row.note)
     AttachmentBlock(state.attachment, onDownload)
     CostAndSync(row.serviceCost, row.paid, row.syncStatus)
+    OutlinedButton(
+        onClick = { onShareExamRequest(row.localId) },
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Text(stringResource(R.string.document_exam_request_share))
+    }
 }
 
 @Composable

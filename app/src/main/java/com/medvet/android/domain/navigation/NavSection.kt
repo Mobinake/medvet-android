@@ -24,6 +24,12 @@ enum class NavSection(
     AGENDA(R.string.nav_agenda, setOf(Permissions.APPOINTMENT_VIEW)),
     // why: el backend niega /reminders/whatsapp al veterinario aunque tenga client.view_client — #43
     REMINDERS(R.string.nav_reminders, setOf(Permissions.CLIENT_VIEW), setOf(UserRole.VETERINARIO)),
+    // why: el cobro es online-only y lo habilita el permiso del registro de cobros; facturacion y
+    // reportes no son secciones del menu, las series se gestionan desde Ajustes — #14
+    PAYMENTS(R.string.nav_payments, setOf(Permissions.PAYMENT_VIEW)),
+    // why: el catalogo de stock es de lectura offline (Room) pero las escrituras son online-only;
+    // la seccion se gatea con el permiso de lectura de productos — #16
+    STOCK(R.string.nav_stock, setOf(Permissions.INVENTORY_VIEW)),
     USERS(R.string.nav_users, setOf(Permissions.USER_VIEW)),
     SETTINGS(R.string.nav_settings),
     PROFILE(R.string.nav_profile),

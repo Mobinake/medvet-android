@@ -15,7 +15,11 @@ import com.medvet.android.data.local.MIGRATION_2_3
 import com.medvet.android.data.local.MIGRATION_3_4
 import com.medvet.android.data.local.MIGRATION_4_5
 import com.medvet.android.data.local.MIGRATION_5_6
+import com.medvet.android.data.local.MIGRATION_6_7
+import com.medvet.android.data.local.MIGRATION_7_8
 import com.medvet.android.data.local.MedVetDatabase
+import com.medvet.android.data.local.InventoryDao
+import com.medvet.android.data.local.PaymentDao
 import com.medvet.android.data.local.PendingOpDao
 import com.medvet.android.data.local.RoomDataCleaner
 import com.medvet.android.data.local.TimelineDao
@@ -34,7 +38,15 @@ object DatabaseModule {
     @Singleton
     fun provideDatabase(@ApplicationContext context: Context): MedVetDatabase =
         Room.databaseBuilder(context, MedVetDatabase::class.java, "medvet.db")
-            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+            .addMigrations(
+                MIGRATION_1_2,
+                MIGRATION_2_3,
+                MIGRATION_3_4,
+                MIGRATION_4_5,
+                MIGRATION_5_6,
+                MIGRATION_6_7,
+                MIGRATION_7_8,
+            )
             .build()
 
     @Provides
@@ -66,6 +78,12 @@ object DatabaseModule {
 
     @Provides
     fun providePendingOpDao(db: MedVetDatabase): PendingOpDao = db.pendingOpDao()
+
+    @Provides
+    fun providePaymentDao(db: MedVetDatabase): PaymentDao = db.paymentDao()
+
+    @Provides
+    fun provideInventoryDao(db: MedVetDatabase): InventoryDao = db.inventoryDao()
 
     @Provides
     fun provideLocalDataCleaner(db: MedVetDatabase): LocalDataCleaner = RoomDataCleaner(db)

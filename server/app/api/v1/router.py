@@ -8,7 +8,10 @@ from app.api.v1 import (
     clients,
     config,
     dashboard,
+    inventory,
+    invoicing,
     meta,
+    payments,
     reminders,
     search,
     services,
@@ -31,4 +34,8 @@ api_v1_router.include_router(reminders.router)
 api_v1_router.include_router(services.router)
 api_v1_router.include_router(services.boosters_router)
 api_v1_router.include_router(services.exams_router)
+api_v1_router.include_router(payments.router)
+api_v1_router.include_router(payments.methods_router)
+api_v1_router.include_router(invoicing.router)
+api_v1_router.include_router(inventory.router)
 api_v1_router.include_router(sync.router)

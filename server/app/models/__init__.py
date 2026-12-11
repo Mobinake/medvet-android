@@ -11,6 +11,22 @@ from app.models.catalog import Breed, Color, Specie
 from app.models.client import Client, ClientContact
 from app.models.clinic_config import ClinicConfig
 from app.models.idempotency import IdempotencyKey
+from app.models.inventory import (
+    INICIAL_LOT,
+    MOVEMENT_TYPES,
+    InventoryCategory,
+    InventoryUnit,
+    Product,
+    StockBatch,
+    StockMovement,
+)
+from app.models.invoicing import TIMBRADO_PLACEHOLDER, Invoice, InvoiceLine, InvoiceSerie
+from app.models.payment import (
+    INSTALLMENT_CHOICES,
+    Payment,
+    PaymentMethod,
+    PaymentRegister,
+)
 from app.models.security import LoginAttempt, RefreshToken
 from app.models.service import (
     BOOSTER_FREQUENCIES,
@@ -39,6 +55,13 @@ __all__ = [
     "Exam",
     "ExamCategory",
     "ExamName",
+    "INSTALLMENT_CHOICES",
+    "Invoice",
+    "InvoiceLine",
+    "InvoiceSerie",
+    "Payment",
+    "PaymentMethod",
+    "PaymentRegister",
     "ReminderLog",
     "SERVICE_TYPES",
     "Service",
@@ -56,9 +79,17 @@ __all__ = [
     "ClinicConfig",
     "Color",
     "IdempotencyKey",
+    "INICIAL_LOT",
+    "InventoryCategory",
+    "InventoryUnit",
     "LoginAttempt",
+    "MOVEMENT_TYPES",
+    "Product",
     "RefreshToken",
     "Specie",
+    "StockBatch",
+    "StockMovement",
+    "TIMBRADO_PLACEHOLDER",
     "User",
     "UserRole",
 ]

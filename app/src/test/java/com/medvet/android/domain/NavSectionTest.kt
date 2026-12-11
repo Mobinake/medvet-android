@@ -66,4 +66,44 @@ class NavSectionTest {
         assertFalse(labels.contains("INVOICING"))
         assertFalse(labels.contains("REPORTS"))
     }
+
+    @Test
+    fun `cobros aparece solo con el permiso del registro de cobros`() {
+        assertTrue(
+            NavSection.PAYMENTS.isVisibleFor(
+                user(UserRole.RECEPCION, setOf(Permissions.PAYMENT_VIEW)),
+            ),
+        )
+        assertFalse(
+            NavSection.PAYMENTS.isVisibleFor(
+                user(UserRole.RECEPCION, setOf(Permissions.CLIENT_VIEW, Permissions.ANIMAL_VIEW)),
+            ),
+        )
+        // why: el admin ve todas las secciones por rol, sin permisos explicitos — #14
+        assertTrue(NavSection.PAYMENTS.isVisibleFor(user(UserRole.ADMIN, emptySet())))
+    }
+
+    @Test
+    fun `las series de facturacion no son una seccion del menu`() {
+        val labels = NavSection.entries.map { it.name }
+
+        assertFalse(labels.contains("INVOICE_SERIES"))
+        assertFalse(labels.contains("INVOICING"))
+    }
+
+    @Test
+    fun `stock aparece solo con el permiso de lectura de productos`() {
+        assertTrue(
+            NavSection.STOCK.isVisibleFor(
+                user(UserRole.RECEPCION, setOf(Permissions.INVENTORY_VIEW)),
+            ),
+        )
+        assertFalse(
+            NavSection.STOCK.isVisibleFor(
+                user(UserRole.RECEPCION, setOf(Permissions.CLIENT_VIEW, Permissions.PAYMENT_VIEW)),
+            ),
+        )
+        // why: el admin ve todas las secciones por rol, sin permisos explicitos — #16
+        assertTrue(NavSection.STOCK.isVisibleFor(user(UserRole.ADMIN, emptySet())))
+    }
 }

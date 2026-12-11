@@ -1,0 +1,113 @@
+package com.medvet.android.core.notifications
+
+import android.Manifest
+import android.app.Notification
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import com.medvet.android.MainActivity
+import com.medvet.android.R
+import dagger.hilt.android.qualifiers.ApplicationContext
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/**
+ * Publica los avisos locales y degrada en silencio cuando el usuario rechazo el permiso.
+ *
+ * why: en API 33+ `POST_NOTIFICATIONS` es runtime; si se rechaza, la app sigue funcionando y los
+ * metodos devuelven `false` en vez de tirar `SecurityException` — #17
+ */
+@Singleton
+class LocalNotifier @Inject constructor(
+    @param:ApplicationContext private val context: Context,
+) {
+    fun canNotify(): Boolean = hasPermission() &&
+        NotificationManagerCompat.from(context).areNotificationsEnabled()
+
+    fun notifyAppointments(count: Int): Boolean = post(
+        channelId = NotificationChannels.APPOINTMENTS,
+        id = ID_APPOINTMENTS,
+        title = context.getString(R.string.notification_appointments_title),
+        text = context.getString(R.string.notification_appointments_text, count),
+    )
+
+    fun notifyBoosters(count: Int): Boolean = post(
+        channelId = NotificationChannels.BOOSTERS,
+        id = ID_BOOSTERS,
+        title = context.getString(R.string.notification_boosters_title),
+        text = context.getString(R.string.notification_boosters_text, count),
+    )
+
+    fun notifySyncIssues(count: Int): Boolean = post(
+        channelId = NotificationChannels.SYNC,
+        id = ID_SYNC,
+        title = context.getString(R.string.notification_sync_title),
+        text = context.getString(R.string.notification_sync_text, count),
+    )
+
+    fun notifySyncFailure(): Boolean = post(
+        channelId = NotificationChannels.SYNC,
+        id = ID_SYNC,
+        title = context.getString(R.string.notification_sync_title),
+        text = context.getString(R.string.notification_sync_failed_text),
+    )
+
+    private fun post(channelId: String, id: Int, title: String, text: String): Boolean =
+        runCatching {
+            if (!canNotify()) return false
+            NotificationManagerCompat.from(context).notify(id, build(channelId, title, text))
+            true
+        }.getOrDefault(false)
+
+    private fun build(channelId: String, title: String, text: String): Notification {
+        val open = Intent(context, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        }
+        val pending = PendingIntent.getActivity(
+            context,
+            0,
+            open,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        return NotificationCompat.Builder(context, channelId)
+            .setSmallIcon(R.drawable.ic_stat_medvet)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setContentIntent(pending)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .build()
+    }
+
+    private fun hasPermission(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.POST_NOTIFICATIONS,
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    companion object {
+        const val ID_APPOINTMENTS = 1701
+        const val ID_BOOSTERS = 1702
+        const val ID_SYNC = 1703
+    }
+}
+
+/**
+ * true cuando la app todavia no tiene el permiso runtime de notificaciones (API 33+).
+ * why: en API < 33 el permiso no existe y el boton debe abrir los ajustes del sistema — #17
+ */
+fun needsNotificationPermission(context: Context): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false
+    return ContextCompat.checkSelfPermission(
+        context,
+        Manifest.permission.POST_NOTIFICATIONS,
+    ) != PackageManager.PERMISSION_GRANTED
+}

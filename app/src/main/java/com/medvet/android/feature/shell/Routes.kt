@@ -57,4 +57,36 @@ data object RemindersRoute
 data object SettingsRoute
 
 @Serializable
+data class PaymentsRoute(val clientId: Int? = null, val clientName: String? = null)
+
+@Serializable
+data class ChargeRoute(
+    val serviceIds: String,
+    val total: String,
+    val clientId: Int,
+    val clientName: String,
+)
+
+@Serializable
+data class PaymentDetailRoute(val paymentId: Int)
+
+@Serializable
+data object InvoiceSeriesRoute
+
+@Serializable
+data object StockRoute
+
+@Serializable
+data class StockProductFormRoute(val productId: Int? = null)
+
+@Serializable
+data class StockDetailRoute(val productId: Int)
+
+@Serializable
+data class StockMovementRoute(val productId: Int, val movementType: String? = null)
+
+@Serializable
+data object StockAlertsRoute
+
+@Serializable
 data object ProfileRoute

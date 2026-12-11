@@ -1,0 +1,192 @@
+package com.medvet.android.feature.stock
+
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.medvet.android.R
+
+@Composable
+fun StockProductFormScreen(
+    onDone: () -> Unit,
+    viewModel: StockProductFormViewModel = hiltViewModel(),
+) {
+    val state by viewModel.state.collectAsStateWithLifecycle()
+
+    LaunchedEffect(state.saved) {
+        if (state.saved) onDone()
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = stringResource(
+                if (state.isEdit) R.string.stock_product_title_edit else R.string.stock_product_title_new,
+            ),
+            style = MaterialTheme.typography.titleMedium,
+        )
+        if (!state.catalogReady && !state.loading) {
+            Text(
+                text = stringResource(R.string.stock_catalog_empty),
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        OutlinedTextField(
+            value = state.name,
+            onValueChange = viewModel::onNameChange,
+            label = { Text(stringResource(R.string.stock_field_name)) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        Text(text = stringResource(R.string.stock_field_category), style = MaterialTheme.typography.labelLarge)
+        // why: el catalogo no tiene tope; en pantallas angostas la fila debe poder desplazarse
+        // para no dejar opciones inalcanzables — #16
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            state.categories.forEach { category ->
+                OutlinedButton(
+                    onClick = { viewModel.selectCategory(category.id) },
+                    enabled = state.categoryId != category.id,
+                ) {
+                    Text(category.name)
+                }
+            }
+        }
+
+        Text(text = stringResource(R.string.stock_field_unit), style = MaterialTheme.typography.labelLarge)
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            state.units.forEach { unit ->
+                OutlinedButton(
+                    onClick = { viewModel.selectUnit(unit.id) },
+                    enabled = state.unitId != unit.id,
+                ) {
+                    Text(unit.name)
+                }
+            }
+        }
+
+        OutlinedTextField(
+            value = state.description,
+            onValueChange = viewModel::onDescriptionChange,
+            label = { Text(stringResource(R.string.stock_field_description)) },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedTextField(
+                value = state.costPrice,
+                onValueChange = viewModel::onCostChange,
+                label = { Text(stringResource(R.string.stock_field_cost)) },
+                singleLine = true,
+                modifier = Modifier.weight(1f),
+            )
+            OutlinedTextField(
+                value = state.salePrice,
+                onValueChange = viewModel::onSaleChange,
+                label = { Text(stringResource(R.string.stock_field_sale)) },
+                singleLine = true,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedTextField(
+                value = state.minStock,
+                onValueChange = viewModel::onMinStockChange,
+                label = { Text(stringResource(R.string.stock_field_min_stock)) },
+                singleLine = true,
+                modifier = Modifier.weight(1f),
+            )
+            if (state.canEditStock) {
+                OutlinedTextField(
+                    value = state.initialStock,
+                    onValueChange = viewModel::onInitialStockChange,
+                    label = { Text(stringResource(R.string.stock_field_initial_stock)) },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+        if (!state.canEditStock) {
+            Text(
+                text = stringResource(R.string.stock_stock_readonly),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        OutlinedTextField(
+            value = state.barcode,
+            onValueChange = viewModel::onBarcodeChange,
+            label = { Text(stringResource(R.string.stock_field_barcode)) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Checkbox(checked = state.isMedication, onCheckedChange = viewModel::onMedicationChange)
+            Text(stringResource(R.string.stock_field_is_medication))
+        }
+
+        state.errorRes?.let { res ->
+            Text(text = stringResource(res), color = MaterialTheme.colorScheme.error)
+            state.errorDetail?.let { detail ->
+                Text(text = detail, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Button(onClick = viewModel::save, enabled = !state.saving) {
+                Text(
+                    stringResource(
+                        if (state.saving) R.string.stock_saving else R.string.stock_save,
+                    ),
+                )
+            }
+            TextButton(onClick = onDone) {
+                Text(stringResource(R.string.stock_cancel))
+            }
+        }
+    }
+}
+

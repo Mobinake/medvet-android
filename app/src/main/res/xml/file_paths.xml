@@ -2,4 +2,8 @@
 <paths>
     <!-- Los adjuntos clinicos viven en filesDir/attachments y se comparten por FileProvider. -->
     <files-path name="attachments" path="attachments/" />
+    <!-- PDFs clinicos generados localmente (#17). -->
+    <files-path name="pdfs" path="pdfs/" />
+    <!-- CSVs descargados del servidor (#17). -->
+    <files-path name="exports" path="exports/" />
 </paths>

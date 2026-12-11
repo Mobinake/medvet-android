@@ -49,10 +49,19 @@ import com.medvet.android.feature.clinical.ConsultationFormScreen
 import com.medvet.android.feature.clinical.ExamFormScreen
 import com.medvet.android.feature.clinical.VaccineFormScreen
 import com.medvet.android.feature.dashboard.DashboardScreen
+import com.medvet.android.feature.payments.ChargeScreen
+import com.medvet.android.feature.payments.PaymentDetailScreen
+import com.medvet.android.feature.payments.UnpaidScreen
 import com.medvet.android.feature.profile.ProfileScreen
 import com.medvet.android.feature.reminders.RemindersScreen
 import com.medvet.android.feature.search.SearchScreen
+import com.medvet.android.feature.settings.InvoiceSeriesScreen
 import com.medvet.android.feature.settings.SettingsScreen
+import com.medvet.android.feature.stock.StockAlertsScreen
+import com.medvet.android.feature.stock.StockCatalogScreen
+import com.medvet.android.feature.stock.StockDetailScreen
+import com.medvet.android.feature.stock.StockMovementScreen
+import com.medvet.android.feature.stock.StockProductFormScreen
 import com.medvet.android.feature.users.UsersScreen
 import com.medvet.android.ui.SessionViewModel
 import kotlinx.coroutines.launch
@@ -161,6 +170,9 @@ fun MainShell(
                             },
                             onOpenAnimal = { localId ->
                                 navController.navigate(AnimalDetailRoute(localId))
+                            },
+                            onOpenUnpaid = { serverId, clientName ->
+                                navController.navigate(PaymentsRoute(clientId = serverId, clientName = clientName))
                             },
                             onDeleted = { navController.popBackStack() },
                         )
@@ -322,6 +334,119 @@ fun MainShell(
                         ForbiddenScreen()
                     }
                 }
+                composable<PaymentsRoute> {
+                    if (user.hasPermission(Permissions.PAYMENT_VIEW)) {
+                        UnpaidScreen(
+                            canCharge = user.hasPermission(Permissions.PAYMENT_ADD),
+                            onCharge = { serviceIds, total, clientId, clientName ->
+                                navController.navigate(
+                                    ChargeRoute(
+                                        serviceIds = serviceIds,
+                                        total = total,
+                                        clientId = clientId,
+                                        clientName = clientName,
+                                    ),
+                                )
+                            },
+                            onOpenPayment = { paymentId ->
+                                navController.navigate(PaymentDetailRoute(paymentId))
+                            },
+                        )
+                    } else {
+                        ForbiddenScreen()
+                    }
+                }
+                composable<ChargeRoute> {
+                    if (user.hasPermission(Permissions.PAYMENT_ADD)) {
+                        ChargeScreen(
+                            canAddMethod = user.hasPermission(Permissions.PAYMENT_METHOD_ADD),
+                            onClose = { navController.popBackStack() },
+                            onOpenPayment = { paymentId ->
+                                navController.navigate(PaymentDetailRoute(paymentId)) {
+                                    popUpTo<PaymentsRoute> { inclusive = false }
+                                }
+                            },
+                        )
+                    } else {
+                        ForbiddenScreen()
+                    }
+                }
+                composable<PaymentDetailRoute> {
+                    if (user.hasPermission(Permissions.PAYMENT_VIEW)) {
+                        PaymentDetailScreen(canChange = user.hasPermission(Permissions.PAYMENT_CHANGE))
+                    } else {
+                        ForbiddenScreen()
+                    }
+                }
+                composable<InvoiceSeriesRoute> {
+                    if (user.hasPermission(Permissions.INVOICE_SERIE_VIEW)) {
+                        InvoiceSeriesScreen(
+                            canAdd = user.hasPermission(Permissions.INVOICE_SERIE_ADD),
+                            canChange = user.hasPermission(Permissions.INVOICE_SERIE_CHANGE),
+                            canDelete = user.hasPermission(Permissions.INVOICE_SERIE_DELETE),
+                        )
+                    } else {
+                        ForbiddenScreen()
+                    }
+                }
+                composable<StockRoute> {
+                    if (user.hasPermission(Permissions.INVENTORY_VIEW)) {
+                        StockCatalogScreen(
+                            canAdd = user.hasPermission(Permissions.INVENTORY_ADD),
+                            onOpenProduct = { productId ->
+                                navController.navigate(StockDetailRoute(productId))
+                            },
+                            onNewProduct = { navController.navigate(StockProductFormRoute()) },
+                            onOpenAlerts = { navController.navigate(StockAlertsRoute) },
+                        )
+                    } else {
+                        ForbiddenScreen()
+                    }
+                }
+                composable<StockDetailRoute> {
+                    if (user.hasPermission(Permissions.INVENTORY_VIEW)) {
+                        StockDetailScreen(
+                            canChange = user.hasPermission(Permissions.INVENTORY_CHANGE),
+                            canMove = user.hasPermission(Permissions.INVENTORY_MOVEMENT_ADD),
+                            onEdit = { productId ->
+                                navController.navigate(StockProductFormRoute(productId = productId))
+                            },
+                            onNewMovement = { productId ->
+                                navController.navigate(StockMovementRoute(productId = productId))
+                            },
+                            onDeactivated = { navController.popBackStack() },
+                        )
+                    } else {
+                        ForbiddenScreen()
+                    }
+                }
+                composable<StockProductFormRoute> {
+                    if (user.hasPermission(Permissions.INVENTORY_ADD) ||
+                        user.hasPermission(Permissions.INVENTORY_CHANGE)
+                    ) {
+                        StockProductFormScreen(onDone = { navController.popBackStack() })
+                    } else {
+                        ForbiddenScreen()
+                    }
+                }
+                composable<StockMovementRoute> {
+                    if (user.hasPermission(Permissions.INVENTORY_MOVEMENT_ADD)) {
+                        StockMovementScreen(onDone = { navController.popBackStack() })
+                    } else {
+                        ForbiddenScreen()
+                    }
+                }
+                composable<StockAlertsRoute> {
+                    if (user.hasPermission(Permissions.INVENTORY_VIEW)) {
+                        StockAlertsScreen(
+                            onOpenProduct = { productId ->
+                                navController.navigate(StockDetailRoute(productId))
+                            },
+                        )
+                    } else {
+                        ForbiddenScreen()
+                    }
+                }
                 composable<UsersRoute> {
                     if (user.hasPermission(Permissions.USER_VIEW)) {
                         UsersScreen(user = user)
@@ -329,7 +454,12 @@ fun MainShell(
                         ForbiddenScreen()
                     }
                 }
-                composable<SettingsRoute> { SettingsScreen(user = user) }
+                composable<SettingsRoute> {
+                    SettingsScreen(
+                        user = user,
+                        onOpenInvoiceSeries = { navController.navigate(InvoiceSeriesRoute) },
+                    )
+                }
                 composable<ProfileRoute> {
                     ProfileScreen(
                         user = user,
@@ -373,7 +503,16 @@ private fun NavBackStackEntry?.currentSection(): NavSection {
         entry.destination.hasRoute<UsersRoute>() -> NavSection.USERS
         entry.destination.hasRoute<SearchRoute>() -> NavSection.SEARCH
         entry.destination.hasRoute<RemindersRoute>() -> NavSection.REMINDERS
-        entry.destination.hasRoute<SettingsRoute>() -> NavSection.SETTINGS
+        entry.destination.hasRoute<PaymentsRoute>() ||
+            entry.destination.hasRoute<ChargeRoute>() ||
+            entry.destination.hasRoute<PaymentDetailRoute>() -> NavSection.PAYMENTS
+        entry.destination.hasRoute<StockRoute>() ||
+            entry.destination.hasRoute<StockDetailRoute>() ||
+            entry.destination.hasRoute<StockProductFormRoute>() ||
+            entry.destination.hasRoute<StockMovementRoute>() ||
+            entry.destination.hasRoute<StockAlertsRoute>() -> NavSection.STOCK
+        entry.destination.hasRoute<SettingsRoute>() ||
+            entry.destination.hasRoute<InvoiceSeriesRoute>() -> NavSection.SETTINGS
         else -> NavSection.PROFILE
     }
 }
@@ -385,6 +524,8 @@ private fun NavSection.route(): Any = when (this) {
     NavSection.AGENDA -> AgendaRoute
     NavSection.SEARCH -> SearchRoute
     NavSection.REMINDERS -> RemindersRoute
+    NavSection.PAYMENTS -> PaymentsRoute()
+    NavSection.STOCK -> StockRoute
     NavSection.USERS -> UsersRoute
     NavSection.SETTINGS -> SettingsRoute
     NavSection.PROFILE -> ProfileRoute

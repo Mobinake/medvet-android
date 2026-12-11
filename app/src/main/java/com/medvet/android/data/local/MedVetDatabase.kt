@@ -22,8 +22,18 @@ import androidx.room.TypeConverters
         VaccineEntity::class,
         ExamEntity::class,
         ExamNameRefEntity::class,
+        PaymentMethodEntity::class,
+        PaymentRegisterEntity::class,
+        PaymentInstallmentEntity::class,
+        PaymentServiceEntity::class,
+        UnpaidServiceEntity::class,
+        InventoryCategoryEntity::class,
+        InventoryUnitEntity::class,
+        ProductEntity::class,
+        StockBatchEntity::class,
+        StockMovementEntity::class,
     ],
-    version = 6,
+    version = 8,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -49,4 +59,8 @@ abstract class MedVetDatabase : RoomDatabase() {
     abstract fun examDao(): ExamDao
 
     abstract fun timelineDao(): TimelineDao
+
+    abstract fun paymentDao(): PaymentDao
+
+    abstract fun inventoryDao(): InventoryDao
 }

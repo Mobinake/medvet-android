@@ -1,0 +1,295 @@
+package com.medvet.android.data.repository
+
+import com.medvet.android.core.network.toApiFailure
+import com.medvet.android.data.local.PaymentDao
+import com.medvet.android.data.local.PaymentInstallmentEntity
+import com.medvet.android.data.local.PaymentMethodEntity
+import com.medvet.android.data.local.PaymentRegisterEntity
+import com.medvet.android.data.local.PaymentServiceEntity
+import com.medvet.android.data.local.UnpaidRules
+import com.medvet.android.data.local.UnpaidServiceEntity
+import com.medvet.android.data.remote.MedVetApi
+import com.medvet.android.data.remote.dto.PaymentCreateDto
+import com.medvet.android.data.remote.dto.PaymentMethodWriteDto
+import com.medvet.android.data.remote.dto.PaymentRegisterDto
+import com.medvet.android.data.remote.dto.PaymentRowWriteDto
+import com.medvet.android.data.remote.dto.PaymentUpdateDto
+import com.medvet.android.data.remote.dto.UnpaidServiceDto
+import com.medvet.android.di.IoDispatcher
+import java.math.BigDecimal
+import java.math.RoundingMode
+import java.util.UUID
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.withContext
+
+enum class AdjustmentProblem { EXCEEDS_TOTAL, NEGATIVE_TOTAL }
+
+/**
+ * Aritmetica pura del cobro, espejo de `app/core/billing.py` del servidor:
+ * cuotas 1..6 con el residuo en la ultima y limites de descuento/recargo — #14
+ */
+object PaymentMath {
+    const val MAX_INSTALLMENTS = 6
+    val INSTALLMENTS: List<Int> = (1..MAX_INSTALLMENTS).toList()
+
+    /** Convierte lo escrito a mano ("150", "-15,5", " 1000 ") en importe de 2 decimales. */
+    fun parseAdjustment(text: String): BigDecimal? {
+        val clean = text.trim().replace(',', '.')
+        if (clean.isBlank()) return null
+        return clean.toBigDecimalOrNull()?.setScale(2, RoundingMode.HALF_UP)
+    }
+
+    fun parseMoney(value: String?): BigDecimal =
+        value?.trim()?.replace(',', '.')?.toBigDecimalOrNull() ?: BigDecimal.ZERO
+
+    fun formatMoney(value: BigDecimal): String =
+        value.setScale(2, RoundingMode.HALF_UP).toPlainString()
+
+    fun totalFinal(total: BigDecimal, adjustment: BigDecimal?): BigDecimal =
+        total.setScale(2, RoundingMode.HALF_UP)
+            .add(adjustment ?: BigDecimal.ZERO)
+            .setScale(2, RoundingMode.HALF_UP)
+
+    /** Mismo limite que `build_payment`: |ajuste| <= total y total final no negativo. */
+    fun adjustmentProblem(total: BigDecimal, adjustment: BigDecimal?): AdjustmentProblem? {
+        val normalized = total.setScale(2, RoundingMode.HALF_UP)
+        val value = adjustment ?: return null
+        if (value.abs() > normalized) return AdjustmentProblem.EXCEEDS_TOTAL
+        if (normalized.add(value) < BigDecimal.ZERO) return AdjustmentProblem.NEGATIVE_TOTAL
+        return null
+    }
+
+    /**
+     * Cuotas que suman exactamente el total: la cuota regular es total/cuotas redondeada a centavos
+     * y la ultima absorbe el residuo (100 / 3 -> 33,33 + 33,33 + 33,34).
+     */
+    fun installmentValues(total: BigDecimal, installment: Int): List<String> {
+        require(installment in 1..MAX_INSTALLMENTS) { "Cuotas invalidas: $installment" }
+        val normalized = total.setScale(2, RoundingMode.HALF_UP)
+        val regular = normalized.divide(BigDecimal(installment), 2, RoundingMode.HALF_UP)
+        val values = MutableList(installment - 1) { regular }
+        values += normalized.subtract(regular.multiply(BigDecimal(installment - 1)))
+        return values.map { it.setScale(2, RoundingMode.HALF_UP).toPlainString() }
+    }
+}
+
+data class PaymentInstallmentDraft(
+    val paymentMethodId: Int,
+    val date: String,
+)
+
+data class PaymentDraft(
+    val serviceIds: List<Int>,
+    val installment: Int = 1,
+    val discountOrIncrease: String? = null,
+    val note: String = "",
+    val payments: List<PaymentInstallmentDraft> = emptyList(),
+    val idempotencyKey: String = UUID.randomUUID().toString(),
+) {
+    fun toDto(): PaymentCreateDto = PaymentCreateDto(
+        serviceIds = serviceIds,
+        installment = installment,
+        discountOrIncrease = discountOrIncrease,
+        note = note.trim(),
+        payments = payments.map { PaymentRowWriteDto(it.paymentMethodId, it.date) },
+    )
+}
+
+/**
+ * Lectura de cobros desde Room y escritura online-only por API.
+ *
+ * why: el cobro no pasa por SyncEngine ni `/sync/push` (regla §4 de ARCHITECTURE_ANDROID): si no
+ * hay red la operacion falla visible y no se encola, porque la numeracion fiscal la asigna el
+ * servidor — #14
+ */
+@Singleton
+class PaymentRepository @Inject constructor(
+    private val api: MedVetApi,
+    private val dao: PaymentDao,
+    @IoDispatcher private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
+) {
+    fun observeUnpaid(dateFrom: String?, dateTo: String?, clientId: Int?): Flow<List<UnpaidServiceEntity>> =
+        dao.observeUnpaid(dateFrom, dateTo, clientId)
+
+    fun observePaymentMethods(): Flow<List<PaymentMethodEntity>> = dao.observePaymentMethods()
+
+    fun observePayment(id: Int): Flow<PaymentRegisterEntity?> = dao.observePayment(id)
+
+    fun observeInstallments(paymentId: Int): Flow<List<PaymentInstallmentEntity>> =
+        dao.observeInstallments(paymentId)
+
+    fun observePaymentServices(paymentId: Int): Flow<List<PaymentServiceEntity>> =
+        dao.observePaymentServices(paymentId)
+
+    suspend fun refreshUnpaid(
+        dateFrom: String? = null,
+        dateTo: String? = null,
+        clientId: Int? = null,
+    ): Result<Int> = withContext(dispatcher) {
+        // why: fetch y escritura comparten boundary; un fallo de Room al cachear es failure visible,
+        // no una excepcion que escape del Result — #14
+        runApi {
+            val entities = api.unpaidServices(dateFrom, dateTo, clientId).toUnpaidEntities()
+            dao.replaceUnpaid(entities)
+            entities.size
+        }
+    }
+
+    suspend fun refreshPaymentMethods(): Result<List<PaymentMethodEntity>> = withContext(dispatcher) {
+        runApi {
+            val items = api.paymentMethods().map { PaymentMethodEntity(it.id, it.name) }
+            dao.replacePaymentMethods(items)
+            items
+        }
+    }
+
+    suspend fun createPaymentMethod(name: String): Result<PaymentMethodEntity> = withContext(dispatcher) {
+        runApi { api.createPaymentMethod(PaymentMethodWriteDto(name.trim())) }.map { dto ->
+            val entity = PaymentMethodEntity(dto.id, dto.name)
+            dao.upsertPaymentMethods(listOf(entity))
+            entity
+        }
+    }
+
+    suspend fun createPayment(draft: PaymentDraft): Result<PaymentRegisterDto> = withContext(dispatcher) {
+        try {
+            val dto = api.createPayment(draft.idempotencyKey, draft.toDto())
+            // why: el cobro ya quedo registrado en el servidor; un fallo de Room al cachearlo no
+            // debe reportarse como error — #14
+            cacheOrKeep(dto)
+            // why: el cobro ya quedo registrado; si el refresco de impagos falla se reintenta al
+            // abrir la pantalla y no debe convertir un cobro exitoso en error — #14
+            runCatching {
+                val rows = api.unpaidServices()
+                dao.replaceUnpaid(rows.toUnpaidEntities())
+            }.onFailure { error ->
+                if (error is CancellationException) throw error
+            }
+            Result.success(dto)
+        } catch (error: Throwable) {
+            if (error is CancellationException) throw error
+            Result.failure(error.toApiFailure())
+        }
+    }
+
+    suspend fun refreshPayment(id: Int): Result<PaymentRegisterDto> = withContext(dispatcher) {
+        runApi {
+            val dto = api.payment(id)
+            cache(dto)
+            dto
+        }
+    }
+
+    suspend fun addInstallments(
+        id: Int,
+        rows: List<PaymentInstallmentDraft>,
+    ): Result<PaymentRegisterDto> = withContext(dispatcher) {
+        val body = PaymentUpdateDto(
+            payments = rows.map { PaymentRowWriteDto(it.paymentMethodId, it.date) },
+        )
+        runApi { api.updatePayment(id, body) }.map { dto ->
+            cacheOrKeep(dto)
+            dto
+        }
+    }
+
+    suspend fun updateNote(id: Int, note: String): Result<PaymentRegisterDto> = withContext(dispatcher) {
+        runApi { api.updatePayment(id, PaymentUpdateDto(note = note.trim())) }.map { dto ->
+            cacheOrKeep(dto)
+            dto
+        }
+    }
+
+    /**
+     * why: el servidor ya aplicó el cambio; un fallo de Room al cachear no debe convertir una
+     * operación confirmada en excepción ni en failure, y la cancelación sí debe propagarse — #14
+     */
+    private suspend fun cacheOrKeep(dto: PaymentRegisterDto) {
+        try {
+            cache(dto)
+        } catch (error: Throwable) {
+            if (error is CancellationException) throw error
+        }
+    }
+
+    private suspend fun cache(dto: PaymentRegisterDto) {
+        dao.savePayment(
+            register = dto.toEntity(),
+            installments = dto.payments.mapIndexed { index, row ->
+                PaymentInstallmentEntity(
+                    id = row.id,
+                    paymentId = dto.id,
+                    paymentMethodId = row.paymentMethodId,
+                    paymentMethodName = row.paymentMethodName,
+                    date = row.date,
+                    position = index,
+                )
+            },
+            services = dto.services.map { service ->
+                PaymentServiceEntity(
+                    paymentId = dto.id,
+                    serviceId = service.id,
+                    serviceType = service.serviceType,
+                    date = service.date,
+                    animalId = service.animalId,
+                    animalName = service.animalName,
+                    serviceCost = service.serviceCost,
+                )
+            },
+        )
+    }
+
+    private inline fun <T> runApi(block: () -> T): Result<T> =
+        try {
+            Result.success(block())
+        } catch (error: Throwable) {
+            if (error is CancellationException) throw error
+            Result.failure(error.toApiFailure())
+        }
+}
+
+fun PaymentRegisterDto.toEntity(): PaymentRegisterEntity = PaymentRegisterEntity(
+    id = id,
+    clientId = clientId,
+    clientName = clientName,
+    installment = installment,
+    discountOrIncrease = discountOrIncrease,
+    total = total,
+    installmentValue = installmentValue,
+    installmentValues = PaymentRegisterEntity.joinInstallmentValues(installmentValues),
+    note = note,
+    fullyPaid = fullyPaid,
+    invoiceNumber = invoice?.number,
+    invoicePendingTimbrado = invoicePendingTimbrado,
+    createdAt = createdAt,
+    cachedAt = System.currentTimeMillis(),
+)
+
+/**
+ * Convierte la respuesta de impagos en filas de Room aplicando la misma regla del servidor.
+ * why: la pantalla lee solo Room; un servicio ya cubierto o sin costo no debe aparecer aunque el
+ * servidor lo hubiera listado por una carrera con otro cobro — #14
+ */
+fun List<UnpaidServiceDto>.toUnpaidEntities(): List<UnpaidServiceEntity> = mapNotNull { dto ->
+    val entity = UnpaidServiceEntity(
+        serviceId = dto.serviceId,
+        serviceType = dto.serviceType,
+        date = dto.date,
+        animalId = dto.animalId,
+        animalName = dto.animalName,
+        clientId = dto.clientId,
+        clientName = dto.clientName,
+        serviceCost = dto.serviceCost,
+        paymentId = dto.paymentId,
+        installment = dto.installment,
+        paidInstallments = dto.paidInstallments,
+    )
+    entity.takeIf {
+        UnpaidRules.isUnpaid(it.serviceCost, it.paidInstallments, it.installment)
+    }
+}

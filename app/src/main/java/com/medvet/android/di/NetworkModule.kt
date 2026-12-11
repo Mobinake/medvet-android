@@ -5,6 +5,7 @@ import com.medvet.android.core.network.ApiEndpoint
 import com.medvet.android.core.network.AuthInterceptor
 import com.medvet.android.core.network.BaseUrlInterceptor
 import com.medvet.android.core.network.TokenAuthenticator
+import com.medvet.android.data.remote.InventoryApi
 import com.medvet.android.data.remote.MedVetApi
 import dagger.Module
 import dagger.Provides
@@ -85,6 +86,12 @@ object NetworkModule {
     @Provides
     @Singleton
     fun provideApi(retrofit: Retrofit): MedVetApi = retrofit.create(MedVetApi::class.java)
+
+    /** Mismo Retrofit autenticado que [MedVetApi]; interfaz propia del modulo de stock — #16. */
+    @Provides
+    @Singleton
+    fun provideInventoryApi(retrofit: Retrofit): InventoryApi =
+        retrofit.create(InventoryApi::class.java)
 
     private fun retrofit(client: OkHttpClient, json: Json, endpoint: ApiEndpoint): Retrofit =
         Retrofit.Builder()

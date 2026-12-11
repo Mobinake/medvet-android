@@ -1,0 +1,537 @@
+from datetime import date
+from decimal import Decimal
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from fastapi.responses import JSONResponse
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.api.deps import require_permission
+from app.core import billing, idempotency
+from app.core.clinical import today_local
+from app.core.database import get_db
+from app.core.errors import (
+    InvoiceSerieMissingError,
+    PaymentAlreadySettledError,
+    PaymentValidationError,
+)
+from app.models.animal import Animal
+from app.models.client import Client
+from app.models.invoicing import Invoice, InvoiceLine, next_invoice_number
+from app.models.payment import Payment, PaymentMethod, PaymentRegister
+from app.models.service import Service
+from app.models.user import User
+from app.schemas.invoicing import InvoiceOut
+from app.schemas.payments import (
+    PaymentIn,
+    PaymentMethodIn,
+    PaymentMethodOut,
+    PaymentOut,
+    PaymentRegisterOut,
+    PaymentRowIn,
+    PaymentServiceOut,
+    PaymentUpdateIn,
+    UnpaidServiceOut,
+)
+
+router = APIRouter(prefix="/payments", tags=["payments"])
+methods_router = APIRouter(prefix="/payment-methods", tags=["payments"])
+
+READ = "payment.view_paymentregister"
+ADD = "payment.add_paymentregister"
+CHANGE = "payment.change_paymentregister"
+READ_METHOD = "payment.view_paymentmethod"
+ADD_METHOD = "payment.add_paymentmethod"
+
+# why: la descripción de cada línea de factura usa la etiqueta del tipo de
+# servicio del original (`payment_new`), no el código interno — #13.
+SERVICE_LABELS: dict[str, str] = {
+    "consultation": "Consulta",
+    "vaccine": "Vacuna",
+    "exam": "Examen",
+}
+MAX_UNPAID = 500
+
+
+def _invalid(detail: str) -> HTTPException:
+    return HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=detail)
+
+
+def _get_register(db: Session, payment_id: int, *, lock: bool = False) -> PaymentRegister:
+    stmt = select(PaymentRegister).where(PaymentRegister.id == payment_id)
+    if lock:
+        # why: el conteo de cuotas y los inserts deben serializarse; sin lock dos
+        # PATCH concurrentes leen el mismo conteo y superan el limite — #13
+        stmt = stmt.with_for_update()
+    register = db.scalar(stmt)
+    if register is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cobro inexistente.")
+    return register
+
+
+def _get_method(db: Session, method_id: int) -> PaymentMethod:
+    method = db.get(PaymentMethod, method_id)
+    if method is None:
+        raise _invalid("El método de pago indicado no existe.")
+    return method
+
+
+def _text(value: Decimal) -> str:
+    return f"{billing.money(value):.2f}"
+
+
+def _register_out(db: Session, register: PaymentRegister) -> PaymentRegisterOut:
+    """Arma la respuesta del cobro con servicios, cuotas y factura emitida."""
+    servicios = list(
+        db.scalars(
+            select(Service).where(Service.payment_id == register.id).order_by(Service.id)
+        ).all()
+    )
+    costos = billing.service_costs(db, servicios) if servicios else {}
+    animales = _animales(db, [servicio.animal_id for servicio in servicios])
+
+    invoice = db.get(Invoice, register.invoice_id) if register.invoice_id else None
+    cliente_id = animales[servicios[0].animal_id][1] if servicios else None
+    cliente_nombre = ""
+    if cliente_id is not None:
+        cliente = db.get(Client, cliente_id)
+        cliente_nombre = cliente.name if cliente is not None else ""
+    elif invoice is not None and invoice.client_id is not None:
+        cliente_id = invoice.client_id
+        cliente_nombre = invoice.client_name
+
+    return PaymentRegisterOut(
+        id=register.id,
+        client_id=cliente_id,
+        client_name=cliente_nombre,
+        installment=register.installment,
+        discount_or_increase=(
+            None
+            if register.discount_or_increase is None
+            else _text(register.discount_or_increase)
+        ),
+        total=_text(register.total),
+        installment_value=_text(register.installment_value),
+        installment_values=[_text(value) for value in register.installment_values],
+        note=register.note,
+        fully_paid=register.fully_paid,
+        invoice=InvoiceOut.model_validate(invoice) if invoice is not None else None,
+        invoice_pending_timbrado=register.invoice_id is None,
+        payments=[
+            PaymentOut(
+                id=pago.id,
+                payment_method_id=pago.payment_method_id,
+                payment_method_name=pago.payment_method.name,
+                date=pago.date,
+            )
+            for pago in register.payments
+        ],
+        services=[
+            PaymentServiceOut(
+                id=servicio.id,
+                service_type=servicio.service_type,
+                date=servicio.date,
+                animal_id=servicio.animal_id,
+                animal_name=animales[servicio.animal_id][0],
+                service_cost=_text(costos.get(servicio.id, Decimal("0.00"))),
+            )
+            for servicio in servicios
+        ],
+        created_at=register.created_at,
+    )
+
+
+def _animales(db: Session, animal_ids: list[int]) -> dict[int, tuple[str, int]]:
+    """Nombre y dueño por animal en una sola query (evita N+1)."""
+    if not animal_ids:
+        return {}
+    filas = db.execute(
+        select(Animal.id, Animal.name, Animal.owner_id).where(Animal.id.in_(animal_ids))
+    ).all()
+    return {fila.id: (fila.name, fila.owner_id) for fila in filas}
+
+
+def _registrar_pago(db: Session, register: PaymentRegister, fila: PaymentRowIn) -> Payment:
+    _get_method(db, fila.payment_method_id)
+    pago = Payment(
+        payment_register_id=register.id,
+        payment_method_id=fila.payment_method_id,
+        date=fila.date,
+    )
+    db.add(pago)
+    return pago
+
+
+def build_payment(db: Session, payload: PaymentIn) -> PaymentRegister:
+    """Registra el cobro completo en la transacción abierta por el caller.
+
+    Paridad `payment/views.py::payment_new`: bloquea los servicios, recalcula el
+    total en servidor, valida el descuento y emite factura con la serie vigente
+    (o deja el cobro sin factura si sólo hay timbrado placeholder).
+    """
+    ids = payload.service_ids
+    # why: el lock va sin joins — un FOR UPDATE sobre el lado nullable de un LEFT
+    # JOIN revienta en PostgreSQL — #13.
+    db.execute(select(Service.id).where(Service.id.in_(ids)).with_for_update()).all()
+
+    filas = db.execute(
+        select(Service, Animal.name, Animal.owner_id)
+        .join(Animal, Animal.id == Service.animal_id)
+        .where(Service.id.in_(ids))
+        .order_by(Service.id)
+    ).all()
+    servicios = [fila[0] for fila in filas]
+    if len(servicios) != len(ids):
+        raise PaymentValidationError("No se encontraron todos los servicios seleccionados.")
+    if len({fila[2] for fila in filas}) != 1:
+        raise PaymentValidationError("Los servicios deben pertenecer al mismo cliente.")
+    if any(
+        servicio.payment_id is not None or servicio.invoice_id is not None
+        for servicio in servicios
+    ):
+        raise PaymentAlreadySettledError("Alguno de los servicios ya fue cobrado.")
+
+    costos = billing.service_costs(db, servicios)
+    total = sum(costos.values(), Decimal("0.00"))
+    descuento = billing.money(payload.discount_or_increase or 0)
+    if abs(descuento) > total:
+        raise PaymentValidationError("El descuento/recargo no puede superar el total del cobro.")
+    total_final = total + descuento
+    if total_final < 0:
+        raise PaymentValidationError("El total del cobro no puede ser negativo.")
+    if len(payload.payments) > payload.installment:
+        raise PaymentValidationError(
+            "Las cuotas registradas no pueden superar las cuotas del cobro."
+        )
+    metodos = {
+        fila.payment_method_id: _get_method(db, fila.payment_method_id)
+        for fila in payload.payments
+    }
+
+    hoy = today_local()
+    serie, sin_timbrado = billing.select_serie(db, hoy)
+    if serie is None:
+        raise InvoiceSerieMissingError(
+            "No hay serie de facturación activa: configurá el timbrado antes de cobrar."
+        )
+
+    register = PaymentRegister(
+        installment=payload.installment,
+        discount_or_increase=None if payload.discount_or_increase is None else descuento,
+        total=total_final,
+        installment_value=billing.installment_value(total_final, payload.installment),
+        note=payload.note,
+    )
+    db.add(register)
+    db.flush()
+
+    invoice: Invoice | None = None
+    if not sin_timbrado:
+        invoice = next_invoice_number(db, serie.id, hoy)
+        cliente = db.get(Client, filas[0][2])
+        invoice.client_id = cliente.id if cliente is not None else None
+        invoice.client_name = cliente.name if cliente is not None else ""
+        invoice.client_cedula = (cliente.cedula or "")[:15] if cliente is not None else ""
+        invoice.client_address = (cliente.street or "")[:255] if cliente is not None else ""
+        invoice.total_amount = total_final
+        invoice.payment_method = billing.invoice_payment_method(
+            metodos[payload.payments[0].payment_method_id].name if payload.payments else None
+        )
+        db.add(invoice)
+        db.flush()
+        register.invoice_id = invoice.id
+
+        for servicio, nombre_animal, _owner in filas:
+            costo = costos[servicio.id]
+            db.add(
+                InvoiceLine(
+                    invoice_id=invoice.id,
+                    description=(
+                        f"{SERVICE_LABELS.get(servicio.service_type, servicio.service_type)}"
+                        f" - {nombre_animal} - {servicio.date.isoformat()}"
+                    ),
+                    quantity=Decimal("1.00"),
+                    unit_price=costo,
+                    total_price=costo,
+                )
+            )
+        if descuento != 0:
+            db.add(
+                InvoiceLine(
+                    invoice_id=invoice.id,
+                    description="Descuento/Recargo",
+                    quantity=Decimal("1.00"),
+                    unit_price=descuento,
+                    total_price=descuento,
+                )
+            )
+
+    for servicio, _nombre, _owner in filas:
+        servicio.service_cost = costos[servicio.id]
+        servicio.payment_id = register.id
+        servicio.invoice_id = invoice.id if invoice is not None else None
+
+    for fila in payload.payments:
+        _registrar_pago(db, register, fila)
+
+    db.flush()
+    return register
+
+
+@router.get("/unpaid", response_model=list[UnpaidServiceOut])
+def list_unpaid(
+    db: Annotated[Session, Depends(get_db)],
+    _: Annotated[User, Depends(require_permission(READ))],
+    date_from: Annotated[date | None, Query()] = None,
+    date_to: Annotated[date | None, Query()] = None,
+    client_id: Annotated[int | None, Query(ge=1)] = None,
+    limit: Annotated[int, Query(ge=1, le=MAX_UNPAID)] = MAX_UNPAID,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> list[UnpaidServiceOut]:
+    """Servicios impagos, con la misma regla que `Service.unpaid_qs()`."""
+    stmt = Service.unpaid_qs()
+    if date_from is not None:
+        stmt = stmt.where(Service.date >= date_from)
+    if date_to is not None:
+        stmt = stmt.where(Service.date <= date_to)
+    if client_id is not None:
+        stmt = stmt.where(
+            Service.animal_id.in_(select(Animal.id).where(Animal.owner_id == client_id))
+        )
+    stmt = stmt.order_by(Service.date, Service.id).offset(offset).limit(limit)
+
+    servicios = list(db.scalars(stmt).all())
+    if not servicios:
+        return []
+
+    costos = billing.service_costs(db, servicios)
+    animales = _animales(db, [servicio.animal_id for servicio in servicios])
+    nombres_cliente = _clientes(db, [owner for _nombre, owner in animales.values()])
+
+    register_ids = {servicio.payment_id for servicio in servicios if servicio.payment_id}
+    cuotas = _cuotas(db, register_ids)
+
+    return [
+        UnpaidServiceOut(
+            service_id=servicio.id,
+            service_type=servicio.service_type,
+            date=servicio.date,
+            animal_id=servicio.animal_id,
+            animal_name=animales[servicio.animal_id][0],
+            client_id=animales[servicio.animal_id][1],
+            client_name=nombres_cliente.get(animales[servicio.animal_id][1], ""),
+            service_cost=_text(costos.get(servicio.id, Decimal("0.00"))),
+            payment_id=servicio.payment_id,
+            installment=cuotas.get(servicio.payment_id, (None, 0))[0],
+            paid_installments=cuotas.get(servicio.payment_id, (None, 0))[1],
+        )
+        for servicio in servicios
+    ]
+
+
+def _clientes(db: Session, client_ids: list[int]) -> dict[int, str]:
+    if not client_ids:
+        return {}
+    filas = db.execute(
+        select(Client.id, Client.name).where(Client.id.in_(set(client_ids)))
+    ).all()
+    return {fila.id: fila.name for fila in filas}
+
+
+def _cuotas(
+    db: Session, register_ids: set[int]
+) -> dict[int, tuple[int | None, int]]:
+    """(cuotas del cobro, cuotas ya registradas) por registro de pago."""
+    if not register_ids:
+        return {}
+    cuotas = {
+        fila.id: fila.installment
+        for fila in db.execute(
+            select(PaymentRegister.id, PaymentRegister.installment).where(
+                PaymentRegister.id.in_(register_ids)
+            )
+        ).all()
+    }
+    pagadas = dict(
+        db.execute(
+            select(Payment.payment_register_id, func.count())
+            .where(Payment.payment_register_id.in_(register_ids))
+            .group_by(Payment.payment_register_id)
+        ).all()
+    )
+    return {
+        register_id: (cuotas.get(register_id), pagadas.get(register_id, 0))
+        for register_id in register_ids
+    }
+
+
+@router.post("", response_model=PaymentRegisterOut, status_code=status.HTTP_201_CREATED)
+def create_payment(
+    payload: PaymentIn,
+    request: Request,
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(require_permission(ADD))],
+) -> Response:
+    key = request.headers.get("Idempotency-Key")
+    request_hash = idempotency.fingerprint(payload.model_dump(mode="json"))
+    if key:
+        cached = idempotency.replay(
+            db,
+            key=key,
+            user_id=user.id,
+            method=request.method,
+            path=request.url.path,
+            request_hash=request_hash,
+        )
+        if cached is not None:
+            return JSONResponse(status_code=cached.status_code, content=cached.body)
+
+    register = build_payment(db, payload)
+    body = _register_out(db, register).model_dump(mode="json")
+
+    if key:
+        # why: commit=False para que el cobro y la clave idempotente entren en la
+        # misma transacción: o se registran los dos o ninguno — #13.
+        idempotency.remember(
+            db,
+            key=key,
+            user_id=user.id,
+            method=request.method,
+            path=request.url.path,
+            request_hash=request_hash,
+            status_code=status.HTTP_201_CREATED,
+            body=body,
+            commit=False,
+        )
+
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="No se pudo registrar el cobro: datos en conflicto.",
+        ) from exc
+    return JSONResponse(status_code=status.HTTP_201_CREATED, content=body)
+
+
+@router.get("/{payment_id}", response_model=PaymentRegisterOut)
+def get_payment(
+    payment_id: int,
+    db: Annotated[Session, Depends(get_db)],
+    _: Annotated[User, Depends(require_permission(READ))],
+) -> PaymentRegisterOut:
+    return _register_out(db, _get_register(db, payment_id))
+
+
+@router.patch("/{payment_id}", response_model=PaymentRegisterOut)
+def update_payment(
+    payment_id: int,
+    payload: PaymentUpdateIn,
+    request: Request,
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(require_permission(CHANGE))],
+) -> Response:
+    """Registra cuotas pendientes y edita la nota; los importes son inmutables.
+
+    Con `Idempotency-Key` el PATCH es seguro de reintentar: la clave y las
+    cuotas se confirman en la misma transacción y un reintento devuelve la
+    respuesta original en vez de agregar otra fila. Una cuota nueva (otro cobro)
+    necesita una clave nueva — #13.
+    """
+    key = request.headers.get("Idempotency-Key")
+    request_hash = idempotency.fingerprint(payload.model_dump(mode="json"))
+    if key:
+        cached = idempotency.replay(
+            db,
+            key=key,
+            user_id=user.id,
+            method=request.method,
+            path=request.url.path,
+            request_hash=request_hash,
+        )
+        if cached is not None:
+            return JSONResponse(status_code=cached.status_code, content=cached.body)
+
+    register = _get_register(db, payment_id, lock=True)
+
+    if payload.note is not None:
+        register.note = payload.note
+
+    if payload.payments is not None:
+        existentes = len(register.payments)
+        if existentes + len(payload.payments) > register.installment:
+            raise PaymentValidationError(
+                "Las cuotas registradas no pueden superar las cuotas del cobro."
+            )
+        for fila in payload.payments:
+            _registrar_pago(db, register, fila)
+
+    try:
+        # why: el flush asigna los ids de las cuotas y el refresh recarga la
+        # relación para armar la respuesta; el commit cierra cuotas + clave
+        # idempotente juntas — #13.
+        db.flush()
+        db.refresh(register)
+        body = _register_out(db, register).model_dump(mode="json")
+        if key:
+            idempotency.remember(
+                db,
+                key=key,
+                user_id=user.id,
+                method=request.method,
+                path=request.url.path,
+                request_hash=request_hash,
+                status_code=status.HTTP_200_OK,
+                body=body,
+                commit=False,
+            )
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        if key:
+            cached = idempotency.replay(
+                db,
+                key=key,
+                user_id=user.id,
+                method=request.method,
+                path=request.url.path,
+                request_hash=request_hash,
+            )
+            if cached is not None:
+                return JSONResponse(status_code=cached.status_code, content=cached.body)
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="No se pudo actualizar el cobro: datos en conflicto.",
+        ) from exc
+    return JSONResponse(status_code=status.HTTP_200_OK, content=body)
+
+
+@methods_router.get("", response_model=list[PaymentMethodOut])
+def list_payment_methods(
+    db: Annotated[Session, Depends(get_db)],
+    _: Annotated[User, Depends(require_permission(READ_METHOD))],
+) -> list[PaymentMethod]:
+    return list(db.scalars(select(PaymentMethod).order_by(PaymentMethod.name)).all())
+
+
+@methods_router.post("", response_model=PaymentMethodOut, status_code=status.HTTP_201_CREATED)
+def create_payment_method(
+    payload: PaymentMethodIn,
+    db: Annotated[Session, Depends(get_db)],
+    _: Annotated[User, Depends(require_permission(ADD_METHOD))],
+) -> PaymentMethod:
+    method = PaymentMethod(name=payload.name)
+    db.add(method)
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="No se pudo crear el método de pago.",
+        ) from exc
+    db.refresh(method)
+    return method

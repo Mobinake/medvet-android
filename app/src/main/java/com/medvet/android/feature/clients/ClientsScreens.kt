@@ -715,6 +715,7 @@ fun ClientDetailScreen(
     onEdit: (String) -> Unit,
     onNewAnimal: (String) -> Unit,
     onOpenAnimal: (String) -> Unit,
+    onOpenUnpaid: (Int, String) -> Unit,
     onDeleted: () -> Unit,
     viewModel: ClientDetailViewModel = hiltViewModel(),
 ) {
@@ -804,6 +805,15 @@ fun ClientDetailScreen(
                 }
             } else {
                 Text("Los servicios se mostrarán en el próximo bloque.")
+                // why: acceso directo a los impagos del cliente desde su pestaña Servicios — #14
+                it.serverId?.let { serverId ->
+                    Button(
+                        onClick = { onOpenUnpaid(serverId, it.name) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(stringResource(R.string.payment_title))
+                    }
+                }
             }
             if (canDelete) {
                 TextButton(onClick = viewModel::requestDelete) {

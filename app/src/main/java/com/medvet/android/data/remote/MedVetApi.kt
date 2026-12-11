@@ -33,12 +33,21 @@ import com.medvet.android.data.remote.dto.SyncPullResponseDto
 import com.medvet.android.data.remote.dto.SyncPushRequestDto
 import com.medvet.android.data.remote.dto.SyncPushResponseDto
 import com.medvet.android.data.remote.dto.VaccineTypeDto
+import com.medvet.android.data.remote.dto.InvoiceSerieDto
+import com.medvet.android.data.remote.dto.InvoiceSeriePatchDto
+import com.medvet.android.data.remote.dto.InvoiceSerieWriteDto
 import com.medvet.android.data.remote.dto.LoginRequestDto
 import com.medvet.android.data.remote.dto.MeDto
+import com.medvet.android.data.remote.dto.PaymentCreateDto
+import com.medvet.android.data.remote.dto.PaymentMethodDto
+import com.medvet.android.data.remote.dto.PaymentMethodWriteDto
+import com.medvet.android.data.remote.dto.PaymentRegisterDto
+import com.medvet.android.data.remote.dto.PaymentUpdateDto
 import com.medvet.android.data.remote.dto.PulseDto
 import com.medvet.android.data.remote.dto.RefreshRequestDto
 import com.medvet.android.data.remote.dto.SearchResultDto
 import com.medvet.android.data.remote.dto.TokenResponseDto
+import com.medvet.android.data.remote.dto.UnpaidServiceDto
 import com.medvet.android.data.remote.dto.WhatsAppRemindersDto
 import com.medvet.android.data.remote.dto.UserCreateDto
 import com.medvet.android.data.remote.dto.UserDto
@@ -268,4 +277,51 @@ interface MedVetApi {
         @Query("booster_days") boosterDays: Int,
         @Query("unpaid_days") unpaidDays: Int,
     ): WhatsAppRemindersDto
+
+    // --- Cobros y facturacion (contrato 2.13, online-only) — #14 ---
+
+    @GET("api/v1/payments/unpaid")
+    suspend fun unpaidServices(
+        @Query("date_from") dateFrom: String? = null,
+        @Query("date_to") dateTo: String? = null,
+        @Query("client_id") clientId: Int? = null,
+        @Query("limit") limit: Int = 100,
+        @Query("offset") offset: Int = 0,
+    ): List<UnpaidServiceDto>
+
+    @POST("api/v1/payments")
+    suspend fun createPayment(
+        @Header("Idempotency-Key") idempotencyKey: String?,
+        @Body body: PaymentCreateDto,
+    ): PaymentRegisterDto
+
+    @GET("api/v1/payments/{id}")
+    suspend fun payment(@Path("id") id: Int): PaymentRegisterDto
+
+    @PATCH("api/v1/payments/{id}")
+    suspend fun updatePayment(@Path("id") id: Int, @Body body: PaymentUpdateDto): PaymentRegisterDto
+
+    @GET("api/v1/payment-methods")
+    suspend fun paymentMethods(): List<PaymentMethodDto>
+
+    @POST("api/v1/payment-methods")
+    suspend fun createPaymentMethod(@Body body: PaymentMethodWriteDto): PaymentMethodDto
+
+    @GET("api/v1/invoicing/series")
+    suspend fun invoiceSeries(): List<InvoiceSerieDto>
+
+    @GET("api/v1/invoicing/series/{id}")
+    suspend fun invoiceSerie(@Path("id") id: Int): InvoiceSerieDto
+
+    @POST("api/v1/invoicing/series")
+    suspend fun createInvoiceSerie(@Body body: InvoiceSerieWriteDto): InvoiceSerieDto
+
+    @PATCH("api/v1/invoicing/series/{id}")
+    suspend fun updateInvoiceSerie(
+        @Path("id") id: Int,
+        @Body body: InvoiceSeriePatchDto,
+    ): InvoiceSerieDto
+
+    @DELETE("api/v1/invoicing/series/{id}")
+    suspend fun deleteInvoiceSerie(@Path("id") id: Int)
 }

@@ -380,3 +380,230 @@ val MIGRATION_5_6 = object : Migration(5, 6) {
         db.execSQL("ALTER TABLE pending_sync_ops ADD COLUMN terminal INTEGER NOT NULL DEFAULT 0")
     }
 }
+
+/**
+ * 6 -> 7: cache de lectura de cobros (#14). El cobro es online-only: estas tablas solo se
+ * reemplazan con la respuesta del servidor, nunca desde la cola de sync.
+ */
+val MIGRATION_6_7 = object : Migration(6, 7) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `payment_methods` (
+                `id` INTEGER NOT NULL,
+                `name` TEXT NOT NULL,
+                PRIMARY KEY(`id`)
+            )
+            """.trimIndent(),
+        )
+
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `payment_registers` (
+                `id` INTEGER NOT NULL,
+                `clientId` INTEGER,
+                `clientName` TEXT NOT NULL,
+                `installment` INTEGER NOT NULL,
+                `discountOrIncrease` TEXT,
+                `total` TEXT NOT NULL,
+                `installmentValue` TEXT NOT NULL,
+                `installmentValues` TEXT NOT NULL,
+                `note` TEXT NOT NULL,
+                `fullyPaid` INTEGER NOT NULL,
+                `invoiceNumber` TEXT,
+                `invoicePendingTimbrado` INTEGER NOT NULL,
+                `createdAt` TEXT NOT NULL,
+                `cachedAt` INTEGER NOT NULL,
+                PRIMARY KEY(`id`)
+            )
+            """.trimIndent(),
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_payment_registers_clientId` " +
+                "ON `payment_registers` (`clientId`)",
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_payment_registers_createdAt` " +
+                "ON `payment_registers` (`createdAt`)",
+        )
+
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `payment_installments` (
+                `id` INTEGER NOT NULL,
+                `paymentId` INTEGER NOT NULL,
+                `paymentMethodId` INTEGER NOT NULL,
+                `paymentMethodName` TEXT NOT NULL,
+                `date` TEXT NOT NULL,
+                `position` INTEGER NOT NULL,
+                PRIMARY KEY(`id`),
+                FOREIGN KEY(`paymentId`) REFERENCES `payment_registers`(`id`)
+                    ON UPDATE NO ACTION ON DELETE CASCADE
+            )
+            """.trimIndent(),
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_payment_installments_paymentId` " +
+                "ON `payment_installments` (`paymentId`)",
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_payment_installments_paymentMethodId` " +
+                "ON `payment_installments` (`paymentMethodId`)",
+        )
+
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `payment_services` (
+                `paymentId` INTEGER NOT NULL,
+                `serviceId` INTEGER NOT NULL,
+                `serviceType` TEXT NOT NULL,
+                `date` TEXT NOT NULL,
+                `animalId` INTEGER NOT NULL,
+                `animalName` TEXT NOT NULL,
+                `serviceCost` TEXT NOT NULL,
+                PRIMARY KEY(`paymentId`, `serviceId`),
+                FOREIGN KEY(`paymentId`) REFERENCES `payment_registers`(`id`)
+                    ON UPDATE NO ACTION ON DELETE CASCADE
+            )
+            """.trimIndent(),
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_payment_services_paymentId` " +
+                "ON `payment_services` (`paymentId`)",
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_payment_services_serviceId` " +
+                "ON `payment_services` (`serviceId`)",
+        )
+
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `unpaid_services` (
+                `serviceId` INTEGER NOT NULL,
+                `serviceType` TEXT NOT NULL,
+                `date` TEXT NOT NULL,
+                `animalId` INTEGER NOT NULL,
+                `animalName` TEXT NOT NULL,
+                `clientId` INTEGER NOT NULL,
+                `clientName` TEXT NOT NULL,
+                `serviceCost` TEXT NOT NULL,
+                `paymentId` INTEGER,
+                `installment` INTEGER,
+                `paidInstallments` INTEGER NOT NULL,
+                PRIMARY KEY(`serviceId`)
+            )
+            """.trimIndent(),
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_unpaid_services_clientId` " +
+                "ON `unpaid_services` (`clientId`)",
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_unpaid_services_date` " +
+                "ON `unpaid_services` (`date`)",
+        )
+    }
+}
+
+/**
+ * 7 -> 8: cache de lectura del modulo de stock (#16). Mismo criterio que los cobros: estas tablas
+ * solo se reemplazan con la respuesta del servidor, nunca desde la cola de sync.
+ *
+ * why: los movimientos se cachean porque el detalle muestra los ultimos 50 y tiene que abrirse sin
+ * red; los lotes cuelgan del producto con CASCADE para no dejar huerfanos al refrescar.
+ */
+val MIGRATION_7_8 = object : Migration(7, 8) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `inventory_categories` (
+                `id` INTEGER NOT NULL,
+                `name` TEXT NOT NULL,
+                `cachedAt` INTEGER NOT NULL,
+                PRIMARY KEY(`id`)
+            )
+            """.trimIndent(),
+        )
+
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `inventory_units` (
+                `id` INTEGER NOT NULL,
+                `name` TEXT NOT NULL,
+                `cachedAt` INTEGER NOT NULL,
+                PRIMARY KEY(`id`)
+            )
+            """.trimIndent(),
+        )
+
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `inventory_products` (
+                `id` INTEGER NOT NULL,
+                `name` TEXT NOT NULL,
+                `categoryId` INTEGER NOT NULL,
+                `categoryName` TEXT NOT NULL,
+                `unitId` INTEGER NOT NULL,
+                `unitName` TEXT NOT NULL,
+                `description` TEXT,
+                `costPrice` TEXT NOT NULL,
+                `salePrice` TEXT NOT NULL,
+                `stockQuantity` TEXT NOT NULL,
+                `minStock` TEXT NOT NULL,
+                `barcode` TEXT,
+                `isMedication` INTEGER NOT NULL,
+                `active` INTEGER NOT NULL,
+                `createdAt` TEXT NOT NULL,
+                `updatedAt` TEXT NOT NULL,
+                `cachedAt` INTEGER NOT NULL,
+                PRIMARY KEY(`id`)
+            )
+            """.trimIndent(),
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_inventory_products_categoryId` ON `inventory_products` (`categoryId`)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_inventory_products_name` ON `inventory_products` (`name`)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_inventory_products_barcode` ON `inventory_products` (`barcode`)")
+
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `inventory_batches` (
+                `id` INTEGER NOT NULL,
+                `productId` INTEGER NOT NULL,
+                `lotNumber` TEXT NOT NULL,
+                `expiryDate` TEXT,
+                `quantity` TEXT NOT NULL,
+                `createdAt` TEXT NOT NULL,
+                `isExpired` INTEGER NOT NULL,
+                `cachedAt` INTEGER NOT NULL,
+                PRIMARY KEY(`id`),
+                FOREIGN KEY(`productId`) REFERENCES `inventory_products`(`id`)
+                    ON UPDATE NO ACTION ON DELETE CASCADE
+            )
+            """.trimIndent(),
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_inventory_batches_productId` ON `inventory_batches` (`productId`)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_inventory_batches_expiryDate` ON `inventory_batches` (`expiryDate`)")
+
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `inventory_movements` (
+                `id` INTEGER NOT NULL,
+                `productId` INTEGER NOT NULL,
+                `quantity` TEXT NOT NULL,
+                `movementType` TEXT NOT NULL,
+                `reference` TEXT,
+                `note` TEXT,
+                `date` TEXT NOT NULL,
+                `userId` INTEGER,
+                `stockAfter` TEXT,
+                `cachedAt` INTEGER NOT NULL,
+                PRIMARY KEY(`id`),
+                FOREIGN KEY(`productId`) REFERENCES `inventory_products`(`id`)
+                    ON UPDATE NO ACTION ON DELETE CASCADE
+            )
+            """.trimIndent(),
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_inventory_movements_productId` ON `inventory_movements` (`productId`)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_inventory_movements_date` ON `inventory_movements` (`date`)")
+    }
+}
