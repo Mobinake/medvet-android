@@ -79,6 +79,56 @@ def _reconstruir(nombre: str, unica: sa.UniqueConstraint) -> None:
         op.create_index(f"ix_invoices_{columna}", "invoices", [columna])
 
 
+def _numeros_repetidos() -> list[tuple[str, list[int]]]:
+    """Números emitidos en más de una serie, con los ids que colisionan.
+
+    El UNIQUE por serie de 0011 permite que dos series compartan número; el
+    global que restaura el downgrade no. Se consulta antes de tocar el esquema,
+    en SQLite y en PostgreSQL — #13.
+    """
+    bind = op.get_bind()
+    numeros = (
+        bind.execute(
+            sa.text(
+                "SELECT number FROM invoices GROUP BY number "
+                "HAVING COUNT(*) > 1 ORDER BY number"
+            )
+        )
+        .scalars()
+        .all()
+    )
+    colisiones: list[tuple[str, list[int]]] = []
+    for numero in numeros:
+        ids = (
+            bind.execute(
+                sa.text("SELECT id FROM invoices WHERE number = :numero ORDER BY id"),
+                {"numero": numero},
+            )
+            .scalars()
+            .all()
+        )
+        colisiones.append((numero, list(ids)))
+    return colisiones
+
+
+def _abortar_si_hay_duplicados() -> None:
+    """Frena el downgrade si números de distintas series chocan en el UNIQUE global."""
+    colisiones = _numeros_repetidos()
+    if not colisiones:
+        return
+    detalle = "; ".join(
+        f"{numero} (facturas {', '.join(str(fila_id) for fila_id in ids)})"
+        for numero, ids in colisiones
+    )
+    raise RuntimeError(
+        "No se puede volver al número de factura único global: hay números "
+        f"repetidos entre series: {detalle}. La revisión 0011 los permite a "
+        "propósito (unicidad por serie); para bajar de revisión hay que resolver "
+        "esas facturas a mano (forward-fix). La migración no borra ni renumera "
+        "facturas emitidas."
+    )
+
+
 def upgrade() -> None:
     if op.get_bind().dialect.name == "postgresql":
         op.drop_constraint("invoices_number_key", "invoices", type_="unique")
@@ -98,6 +148,11 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # why: el chequeo va antes de cualquier cambio de esquema (incluido el
+    # PRAGMA de SQLite): si hay colisiones la migración aborta sin dejar la
+    # tabla a medio reconstruir — #13.
+    _abortar_si_hay_duplicados()
+
     if op.get_bind().dialect.name == "postgresql":
         op.drop_constraint("uq_invoices_serie_number", "invoices", type_="unique")
         op.create_unique_constraint("invoices_number_key", "invoices", ["number"])
