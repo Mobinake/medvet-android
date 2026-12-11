@@ -10,8 +10,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -21,6 +23,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.medvet.android.R
 import com.medvet.android.core.attachments.attachmentMimeType
+import com.medvet.android.core.documents.shareDocument
 import com.medvet.android.data.local.TimelineRow
 import com.medvet.android.data.repository.ClinicalRepository
 import com.medvet.android.data.repository.ExamAttachmentRepository
@@ -126,6 +129,7 @@ class AnimalHistoryViewModel @Inject constructor(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AnimalHistorySection(
+    animalLocalId: String,
     canAddConsultation: Boolean,
     canAddVaccine: Boolean,
     canAddExam: Boolean,
@@ -134,9 +138,22 @@ fun AnimalHistorySection(
     onNewExam: () -> Unit,
     onOpenBoosters: () -> Unit,
     viewModel: AnimalHistoryViewModel = hiltViewModel(),
+    shareViewModel: DocumentShareViewModel = hiltViewModel(),
 ) {
     val timeline by viewModel.timeline.collectAsStateWithLifecycle()
     val detail by viewModel.detail.collectAsStateWithLifecycle()
+    val shareState by shareViewModel.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+
+    // why: el PDF se genera en background y, apenas está listo, se abre el chooser del sistema — #17
+    LaunchedEffect(shareState.file) {
+        val file = shareState.file ?: return@LaunchedEffect
+        if (shareDocument(context, file, "application/pdf", subject = file.name)) {
+            shareViewModel.consume()
+        } else {
+            shareViewModel.shareFailed()
+        }
+    }
 
     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         FlowRow(
@@ -158,6 +175,21 @@ fun AnimalHistorySection(
                     Text(stringResource(R.string.clinical_new_exam_short))
                 }
             }
+            OutlinedButton(
+                onClick = { shareViewModel.shareHistory(animalLocalId) },
+                enabled = !shareState.loading,
+            ) {
+                Text(stringResource(R.string.document_history_share))
+            }
+        }
+        if (shareState.loading) {
+            Text(
+                stringResource(R.string.document_generating),
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        shareState.errorRes?.let { errorRes ->
+            Text(stringResource(errorRes), color = MaterialTheme.colorScheme.error)
         }
         OutlinedButton(onClick = onOpenBoosters, modifier = Modifier.fillMaxWidth()) {
             Text(stringResource(R.string.clinical_boosters_title))
@@ -185,6 +217,8 @@ fun AnimalHistorySection(
             state = detail,
             onDismiss = viewModel::closeDetail,
             onDownload = viewModel::downloadAttachment,
+            onSharePrescription = shareViewModel::sharePrescription,
+            onShareExamRequest = shareViewModel::shareExamRequest,
         )
     }
 }
