@@ -65,4 +65,23 @@ class PermissionsTest {
         assertTrue(admin.hasPermission(Permissions.CONSULTATION_ADD))
         assertTrue(admin.hasPermission(Permissions.EXAM_VIEW))
     }
+
+    @Test
+    fun `los permisos de inventario usan los codenames del contrato 2_14`() {
+        assertEquals("inventory.view_product", Permissions.INVENTORY_VIEW)
+        assertEquals("inventory.add_product", Permissions.INVENTORY_ADD)
+        assertEquals("inventory.change_product", Permissions.INVENTORY_CHANGE)
+        assertEquals("inventory.delete_product", Permissions.INVENTORY_DELETE)
+        assertEquals("inventory.add_stockmovement", Permissions.INVENTORY_MOVEMENT_ADD)
+    }
+
+    @Test
+    fun `ver productos no habilita editar ni mover stock`() {
+        val recepcion = user(Permissions.INVENTORY_VIEW)
+
+        assertTrue(recepcion.hasPermission(Permissions.INVENTORY_VIEW))
+        assertFalse(recepcion.hasPermission(Permissions.INVENTORY_ADD))
+        assertFalse(recepcion.hasPermission(Permissions.INVENTORY_MOVEMENT_ADD))
+        assertTrue(user(Permissions.INVENTORY_MOVEMENT_ADD).hasPermission(Permissions.INVENTORY_MOVEMENT_ADD))
+    }
 }

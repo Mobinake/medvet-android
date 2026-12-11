@@ -57,6 +57,11 @@ import com.medvet.android.feature.reminders.RemindersScreen
 import com.medvet.android.feature.search.SearchScreen
 import com.medvet.android.feature.settings.InvoiceSeriesScreen
 import com.medvet.android.feature.settings.SettingsScreen
+import com.medvet.android.feature.stock.StockAlertsScreen
+import com.medvet.android.feature.stock.StockCatalogScreen
+import com.medvet.android.feature.stock.StockDetailScreen
+import com.medvet.android.feature.stock.StockMovementScreen
+import com.medvet.android.feature.stock.StockProductFormScreen
 import com.medvet.android.feature.users.UsersScreen
 import com.medvet.android.ui.SessionViewModel
 import kotlinx.coroutines.launch
@@ -384,6 +389,64 @@ fun MainShell(
                         ForbiddenScreen()
                     }
                 }
+                composable<StockRoute> {
+                    if (user.hasPermission(Permissions.INVENTORY_VIEW)) {
+                        StockCatalogScreen(
+                            canAdd = user.hasPermission(Permissions.INVENTORY_ADD),
+                            onOpenProduct = { productId ->
+                                navController.navigate(StockDetailRoute(productId))
+                            },
+                            onNewProduct = { navController.navigate(StockProductFormRoute()) },
+                            onOpenAlerts = { navController.navigate(StockAlertsRoute) },
+                        )
+                    } else {
+                        ForbiddenScreen()
+                    }
+                }
+                composable<StockDetailRoute> {
+                    if (user.hasPermission(Permissions.INVENTORY_VIEW)) {
+                        StockDetailScreen(
+                            canChange = user.hasPermission(Permissions.INVENTORY_CHANGE),
+                            canMove = user.hasPermission(Permissions.INVENTORY_MOVEMENT_ADD),
+                            onEdit = { productId ->
+                                navController.navigate(StockProductFormRoute(productId = productId))
+                            },
+                            onNewMovement = { productId ->
+                                navController.navigate(StockMovementRoute(productId = productId))
+                            },
+                            onDeactivated = { navController.popBackStack() },
+                        )
+                    } else {
+                        ForbiddenScreen()
+                    }
+                }
+                composable<StockProductFormRoute> {
+                    if (user.hasPermission(Permissions.INVENTORY_ADD) ||
+                        user.hasPermission(Permissions.INVENTORY_CHANGE)
+                    ) {
+                        StockProductFormScreen(onDone = { navController.popBackStack() })
+                    } else {
+                        ForbiddenScreen()
+                    }
+                }
+                composable<StockMovementRoute> {
+                    if (user.hasPermission(Permissions.INVENTORY_MOVEMENT_ADD)) {
+                        StockMovementScreen(onDone = { navController.popBackStack() })
+                    } else {
+                        ForbiddenScreen()
+                    }
+                }
+                composable<StockAlertsRoute> {
+                    if (user.hasPermission(Permissions.INVENTORY_VIEW)) {
+                        StockAlertsScreen(
+                            onOpenProduct = { productId ->
+                                navController.navigate(StockDetailRoute(productId))
+                            },
+                        )
+                    } else {
+                        ForbiddenScreen()
+                    }
+                }
                 composable<UsersRoute> {
                     if (user.hasPermission(Permissions.USER_VIEW)) {
                         UsersScreen(user = user)
@@ -443,6 +506,11 @@ private fun NavBackStackEntry?.currentSection(): NavSection {
         entry.destination.hasRoute<PaymentsRoute>() ||
             entry.destination.hasRoute<ChargeRoute>() ||
             entry.destination.hasRoute<PaymentDetailRoute>() -> NavSection.PAYMENTS
+        entry.destination.hasRoute<StockRoute>() ||
+            entry.destination.hasRoute<StockDetailRoute>() ||
+            entry.destination.hasRoute<StockProductFormRoute>() ||
+            entry.destination.hasRoute<StockMovementRoute>() ||
+            entry.destination.hasRoute<StockAlertsRoute>() -> NavSection.STOCK
         entry.destination.hasRoute<SettingsRoute>() ||
             entry.destination.hasRoute<InvoiceSeriesRoute>() -> NavSection.SETTINGS
         else -> NavSection.PROFILE
@@ -457,6 +525,7 @@ private fun NavSection.route(): Any = when (this) {
     NavSection.SEARCH -> SearchRoute
     NavSection.REMINDERS -> RemindersRoute
     NavSection.PAYMENTS -> PaymentsRoute()
+    NavSection.STOCK -> StockRoute
     NavSection.USERS -> UsersRoute
     NavSection.SETTINGS -> SettingsRoute
     NavSection.PROFILE -> ProfileRoute

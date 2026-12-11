@@ -74,6 +74,14 @@ object Permissions {
     const val INVOICE_SERIE_CHANGE = "invoicing.change_invoiceserie"
     const val INVOICE_SERIE_DELETE = "invoicing.delete_invoiceserie"
 
+    // why: el inventario vive en su propia app del servidor (`inventory`), con codenames por
+    // modelo (`product`, `stockmovement`) — contrato 2.14, #16
+    const val INVENTORY_VIEW = "inventory.view_product"
+    const val INVENTORY_ADD = "inventory.add_product"
+    const val INVENTORY_CHANGE = "inventory.change_product"
+    const val INVENTORY_DELETE = "inventory.delete_product"
+    const val INVENTORY_MOVEMENT_ADD = "inventory.add_stockmovement"
+
     /** Permisos clinicos de lectura: el pull clinico se habilita si el usuario tiene alguno. */
     val CLINICAL_VIEW = setOf(CONSULTATION_VIEW, VACCINE_VIEW, EXAM_VIEW)
 

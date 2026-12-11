@@ -1,0 +1,400 @@
+package com.medvet.android.data.repository
+
+import com.medvet.android.core.network.toApiFailure
+import com.medvet.android.data.local.ExpiringBatchRow
+import com.medvet.android.data.local.InventoryCategoryEntity
+import com.medvet.android.data.local.InventoryDao
+import com.medvet.android.data.local.InventoryUnitEntity
+import com.medvet.android.data.local.ProductEntity
+import com.medvet.android.data.local.StockBatchEntity
+import com.medvet.android.data.local.StockMovementEntity
+import com.medvet.android.data.local.StockRules
+import com.medvet.android.data.remote.InventoryApi
+import com.medvet.android.data.remote.dto.BatchDto
+import com.medvet.android.data.remote.dto.InventoryAlertsDto
+import com.medvet.android.data.remote.dto.InventoryCategoryDto
+import com.medvet.android.data.remote.dto.InventoryUnitDto
+import com.medvet.android.data.remote.dto.MovementDto
+import com.medvet.android.data.remote.dto.MovementInDto
+import com.medvet.android.data.remote.dto.ProductDetailDto
+import com.medvet.android.data.remote.dto.ProductDto
+import com.medvet.android.data.remote.dto.ProductInDto
+import com.medvet.android.data.remote.dto.ProductPatchDto
+import com.medvet.android.data.remote.dto.ProductUpdateDto
+import com.medvet.android.di.IoDispatcher
+import java.math.BigDecimal
+import java.math.RoundingMode
+import java.util.UUID
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.withContext
+
+/** Tipos de movimiento del contrato 2.14, con el signo que exige el servidor. */
+enum class MovementType(val wire: String) {
+    ENTRY("entry"),
+    SALE("sale"),
+    ADJUSTMENT("adjustment"),
+    LOSS("loss"),
+    ;
+
+    val isEntry: Boolean get() = this == ENTRY
+    val isExit: Boolean get() = this == SALE || this == LOSS
+
+    companion object {
+        fun fromWire(value: String): MovementType? = entries.firstOrNull { it.wire == value }
+    }
+}
+
+/** Problemas de signo/cantidad que el servidor rechaza con `422 INVALID_STOCK_MOVEMENT`. */
+enum class MovementProblem {
+    ENTRY_NOT_POSITIVE,
+    EXIT_NOT_NEGATIVE,
+    ADJUSTMENT_ZERO,
+    INVALID_NUMBER,
+}
+
+/**
+ * Reglas de signo espejo de `server/app/core/inventory.py::validar_movimiento`:
+ * entrada positiva, salida negativa y ajuste distinto de cero — #16
+ *
+ * why: validar en la app evita un viaje al servidor por un error evidente y deja el mismo mensaje
+ * que el contrato; el servidor sigue siendo la autoridad final.
+ */
+object MovementRules {
+    fun problem(type: MovementType, quantity: BigDecimal): MovementProblem? = when (type) {
+        MovementType.ENTRY -> if (quantity <= BigDecimal.ZERO) MovementProblem.ENTRY_NOT_POSITIVE else null
+        MovementType.SALE, MovementType.LOSS ->
+            if (quantity >= BigDecimal.ZERO) MovementProblem.EXIT_NOT_NEGATIVE else null
+        MovementType.ADJUSTMENT ->
+            if (quantity.signum() == 0) MovementProblem.ADJUSTMENT_ZERO else null
+    }
+
+    /**
+     * Convierte lo que escribe el usuario en la cantidad firmada del contrato: la salida
+     * (venta/perdida) se registra negativa aunque el formulario pida la cantidad en positivo.
+     */
+    fun signedQuantity(type: MovementType, typed: BigDecimal): BigDecimal = when (type) {
+        MovementType.SALE, MovementType.LOSS -> typed.abs().negate()
+        MovementType.ENTRY, MovementType.ADJUSTMENT -> typed
+    }.setScale(2, RoundingMode.HALF_UP)
+
+    fun parseQuantity(text: String): BigDecimal? {
+        val clean = text.trim().replace(',', '.')
+        if (clean.isBlank()) return null
+        return clean.toBigDecimalOrNull()?.setScale(2, RoundingMode.HALF_UP)
+    }
+}
+
+/** Alta de producto tal como la escribe el formulario (stock inicial solo en el alta). */
+data class ProductDraft(
+    val name: String,
+    val categoryId: Int,
+    val unitId: Int,
+    val description: String? = null,
+    val costPrice: String = "0.00",
+    val salePrice: String = "0.00",
+    val stockQuantity: String = "0.00",
+    val minStock: String = "0.00",
+    val barcode: String? = null,
+    val isMedication: Boolean = false,
+    val active: Boolean = true,
+) {
+    fun toInDto(): ProductInDto = ProductInDto(
+        name = name.trim(),
+        categoryId = categoryId,
+        unitId = unitId,
+        description = description?.trim()?.takeIf { it.isNotBlank() },
+        costPrice = costPrice,
+        salePrice = salePrice,
+        stockQuantity = stockQuantity,
+        minStock = minStock,
+        barcode = barcode?.trim()?.takeIf { it.isNotBlank() },
+        isMedication = isMedication,
+        active = active,
+    )
+
+    /**
+     * why: el PATCH no incluye `stock_quantity` nunca; el stock solo cambia por movimientos y el
+     * servidor responde 422 INVALID_STOCK_MOVEMENT si se intenta — #16
+     */
+    fun toUpdateDto(): ProductUpdateDto = ProductUpdateDto(
+        name = name.trim(),
+        categoryId = categoryId,
+        unitId = unitId,
+        description = description?.trim()?.takeIf { it.isNotBlank() },
+        costPrice = costPrice,
+        salePrice = salePrice,
+        minStock = minStock,
+        barcode = barcode?.trim()?.takeIf { it.isNotBlank() },
+        isMedication = isMedication,
+    )
+}
+
+data class MovementDraft(
+    val productId: Int,
+    val type: MovementType,
+    /** Cantidad ya firmada por [MovementRules.signedQuantity]. */
+    val quantity: BigDecimal,
+    val reference: String? = null,
+    val note: String? = null,
+    val lotNumber: String? = null,
+    val expiryDate: String? = null,
+    val idempotencyKey: String = UUID.randomUUID().toString(),
+) {
+    fun toDto(): MovementInDto = MovementInDto(
+        productId = productId,
+        quantity = StockRules.formatQuantity(quantity),
+        movementType = type.wire,
+        reference = reference?.trim()?.takeIf { it.isNotBlank() },
+        note = note?.trim()?.takeIf { it.isNotBlank() },
+        lotNumber = lotNumber?.trim()?.takeIf { it.isNotBlank() },
+        expiryDate = expiryDate?.trim()?.takeIf { it.isNotBlank() },
+    )
+}
+
+/**
+ * Lectura del stock desde Room (SSOT, funciona sin red) y escrituras online-only por API.
+ *
+ * why: igual que el cobro de #14, el alta/edicion y los movimientos no pasan por SyncEngine ni
+ * `/sync/push`. El servidor calcula FIFO, lotes y alertas; encolar un movimiento sin red daria un
+ * stock local que el servidor rechazaria despues — #16
+ */
+@Singleton
+class InventoryRepository @Inject constructor(
+    private val api: InventoryApi,
+    private val dao: InventoryDao,
+    @IoDispatcher private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
+) {
+    fun observeProducts(query: String, categoryId: Int?): Flow<List<ProductEntity>> =
+        dao.observeProducts(query.trim(), categoryId)
+
+    fun observeCategories(): Flow<List<InventoryCategoryEntity>> = dao.observeCategories()
+
+    fun observeUnits(): Flow<List<InventoryUnitEntity>> = dao.observeUnits()
+
+    fun observeProduct(id: Int): Flow<ProductEntity?> = dao.observeProduct(id)
+
+    fun observeBatches(productId: Int): Flow<List<StockBatchEntity>> = dao.observeBatches(productId)
+
+    fun observeMovements(productId: Int): Flow<List<StockMovementEntity>> =
+        dao.observeMovements(productId)
+
+    fun observeLowStock(): Flow<List<ProductEntity>> = dao.observeLowStock()
+
+    fun observeExpiringBatches(limit: String): Flow<List<ExpiringBatchRow>> =
+        dao.observeExpiringBatches(limit)
+
+    suspend fun refreshCategories(): Result<Int> = withContext(dispatcher) {
+        runApi { api.inventoryCategories() }.map { dtos ->
+            val entities = dtos.toCategoryEntities()
+            dao.replaceCategories(entities)
+            entities.size
+        }
+    }
+
+    suspend fun refreshUnits(): Result<Int> = withContext(dispatcher) {
+        runApi { api.inventoryUnits() }.map { dtos ->
+            val entities = dtos.toUnitEntities()
+            dao.replaceUnits(entities)
+            entities.size
+        }
+    }
+
+    /**
+     * Refresca el catalogo activo: marca todo inactivo y reactiva lo que devuelve el servidor, asi
+     * una baja hecha en otro dispositivo desaparece sin borrar filas (y sin CASCADE de lotes).
+     */
+    suspend fun refreshProducts(query: String? = null, categoryId: Int? = null): Result<Int> =
+        withContext(dispatcher) {
+            runApi { api.inventoryProducts(query = query, active = true, categoryId = categoryId) }
+                .map { dtos ->
+                    val entities = dtos.toProductEntities()
+                    dao.replaceActiveCatalog(entities)
+                    entities.size
+                }
+        }
+
+    suspend fun refreshProductDetail(id: Int): Result<ProductDetailDto> = withContext(dispatcher) {
+        runApi { api.productDetail(id) }.map { dto ->
+            cacheDetail(dto)
+            dto
+        }
+    }
+
+    /**
+     * Alertas del servidor. Se cachean como snapshot: el stock de los productos ya cacheados y los
+     * lotes por vencer; la pantalla siempre lee de Room para poder abrirse sin red.
+     */
+    suspend fun refreshAlerts(): Result<InventoryAlertsDto> = withContext(dispatcher) {
+        runApi { api.inventoryAlerts() }.map { dto ->
+            dto.lowStock.forEach { row ->
+                dao.updateStockSnapshot(row.productId, row.stockQuantity, row.minStock)
+            }
+            // why: si el lote ya esta cacheado se actualiza el snapshot sin pisar `createdAt`; si no,
+            // se inserta con los datos de la alerta y el detalle lo completa despues — #16
+            dto.allExpiring().forEach { row ->
+                val entity = row.toBatchEntity()
+                val updated = dao.updateBatchSnapshot(
+                    id = entity.id,
+                    quantity = entity.quantity,
+                    expiryDate = entity.expiryDate,
+                    isExpired = entity.isExpired,
+                )
+                if (updated == 0) dao.upsertBatches(listOf(entity))
+            }
+            dto
+        }
+    }
+
+    suspend fun createProduct(draft: ProductDraft): Result<ProductEntity> = withContext(dispatcher) {
+        runApi {
+            api.createProduct(UUID.randomUUID().toString(), draft.toInDto())
+        }.map { dto ->
+            val entity = dto.toEntity()
+            dao.upsertProducts(listOf(entity))
+            entity
+        }
+    }
+
+    suspend fun updateProduct(id: Int, draft: ProductDraft): Result<ProductEntity> =
+        withContext(dispatcher) {
+            runApi { api.updateProduct(id, draft.toUpdateDto()) }.map { dto ->
+                val entity = dto.toEntity()
+                dao.upsertProducts(listOf(entity))
+                entity
+            }
+        }
+
+    /** Baja logica: el servidor rechaza DELETE con historial, asi que la UI usa `active=false`. */
+    suspend fun deactivateProduct(id: Int): Result<ProductEntity> = withContext(dispatcher) {
+        runApi { api.deactivateProduct(id, ProductPatchDto(active = false)) }.map { dto ->
+            val entity = dto.toEntity()
+            dao.upsertProducts(listOf(entity))
+            entity
+        }
+    }
+
+    suspend fun deleteProduct(id: Int): Result<Unit> = withContext(dispatcher) {
+        runApi { api.deleteProduct(id) }.map {
+            dao.deleteProducts(listOf(id))
+        }
+    }
+
+    /**
+     * Registra el movimiento en el servidor y deja Room al dia de inmediato: refresca el detalle
+     * (lotes FIFO y ultimos movimientos) y despues aplica el movimiento devuelto con su
+     * `stock_after`, para que el movimiento recien creado no se pierda si la respuesta del detalle
+     * viene desfasada — #16
+     */
+    suspend fun registerMovement(draft: MovementDraft): Result<MovementDto> = withContext(dispatcher) {
+        runApi { api.createStockMovement(draft.idempotencyKey, draft.toDto()) }.map { dto ->
+            // why: el movimiento ya quedo registrado; si el refresco del detalle falla no debe
+            // convertir un movimiento exitoso en error — #16
+            runCatching { api.productDetail(dto.productId) }
+                .onSuccess { cacheDetail(it) }
+            dao.insertMovement(dto.toEntity())
+            dto.stockAfter?.let { after -> dao.updateStock(dto.productId, after) }
+            dto
+        }
+    }
+
+    /** CSV UTF-8 con BOM que devuelve el servidor (sin parsear: se guarda/comparte tal cual). */
+    suspend fun exportProductsCsv(query: String? = null, categoryId: Int? = null): Result<String> =
+        withContext(dispatcher) {
+            runApi { api.exportProductsCsv(query = query, categoryId = categoryId).string() }
+        }
+
+    private suspend fun cacheDetail(dto: ProductDetailDto) {
+        dao.saveDetail(
+            product = dto.product.toEntity(),
+            batches = dto.batches.map { it.toEntity() },
+            movements = dto.movements.map { it.toEntity() },
+        )
+    }
+
+    private inline fun <T> runApi(block: () -> T): Result<T> =
+        try {
+            Result.success(block())
+        } catch (error: Throwable) {
+            if (error is CancellationException) throw error
+            Result.failure(error.toApiFailure())
+        }
+}
+
+fun ProductDto.toEntity(cachedAt: Long = System.currentTimeMillis()): ProductEntity = ProductEntity(
+    id = id,
+    name = name,
+    categoryId = categoryId,
+    categoryName = categoryName,
+    unitId = unitId,
+    unitName = unitName,
+    description = description,
+    costPrice = costPrice,
+    salePrice = salePrice,
+    stockQuantity = stockQuantity,
+    minStock = minStock,
+    barcode = barcode,
+    isMedication = isMedication,
+    active = active,
+    createdAt = createdAt,
+    updatedAt = updatedAt,
+    cachedAt = cachedAt,
+)
+
+fun BatchDto.toEntity(cachedAt: Long = System.currentTimeMillis()): StockBatchEntity = StockBatchEntity(
+    id = id,
+    productId = productId,
+    lotNumber = lotNumber,
+    expiryDate = expiryDate,
+    quantity = quantity,
+    createdAt = createdAt,
+    isExpired = isExpired,
+    cachedAt = cachedAt,
+)
+
+fun MovementDto.toEntity(cachedAt: Long = System.currentTimeMillis()): StockMovementEntity =
+    StockMovementEntity(
+        id = id,
+        productId = productId,
+        quantity = quantity,
+        movementType = movementType,
+        reference = reference,
+        note = note,
+        date = date,
+        userId = userId,
+        stockAfter = stockAfter,
+        cachedAt = cachedAt,
+    )
+
+fun List<InventoryCategoryDto>.toCategoryEntities(
+    cachedAt: Long = System.currentTimeMillis(),
+): List<InventoryCategoryEntity> = map { InventoryCategoryEntity(it.id, it.name, cachedAt) }
+
+fun List<InventoryUnitDto>.toUnitEntities(
+    cachedAt: Long = System.currentTimeMillis(),
+): List<InventoryUnitEntity> = map { InventoryUnitEntity(it.id, it.name, cachedAt) }
+
+fun List<ProductDto>.toProductEntities(
+    cachedAt: Long = System.currentTimeMillis(),
+): List<ProductEntity> = map { it.toEntity(cachedAt) }
+
+/**
+ * Lote que solo viene en `/inventory/alerts` (sin `created_at`): alcanza para la pantalla de
+ * vencimientos y el detalle lo reemplaza con la fila completa cuando se abre — #16
+ */
+private fun com.medvet.android.data.remote.dto.ExpiringBatchDto.toBatchEntity(
+    cachedAt: Long = System.currentTimeMillis(),
+): StockBatchEntity = StockBatchEntity(
+    id = batchId,
+    productId = productId,
+    lotNumber = lotNumber,
+    expiryDate = expiryDate,
+    quantity = quantity,
+    createdAt = "",
+    isExpired = expiredDays > 0 || daysRemaining < 0,
+    cachedAt = cachedAt,
+)

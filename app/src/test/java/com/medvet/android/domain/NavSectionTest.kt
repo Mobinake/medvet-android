@@ -90,4 +90,20 @@ class NavSectionTest {
         assertFalse(labels.contains("INVOICE_SERIES"))
         assertFalse(labels.contains("INVOICING"))
     }
+
+    @Test
+    fun `stock aparece solo con el permiso de lectura de productos`() {
+        assertTrue(
+            NavSection.STOCK.isVisibleFor(
+                user(UserRole.RECEPCION, setOf(Permissions.INVENTORY_VIEW)),
+            ),
+        )
+        assertFalse(
+            NavSection.STOCK.isVisibleFor(
+                user(UserRole.RECEPCION, setOf(Permissions.CLIENT_VIEW, Permissions.PAYMENT_VIEW)),
+            ),
+        )
+        // why: el admin ve todas las secciones por rol, sin permisos explicitos — #16
+        assertTrue(NavSection.STOCK.isVisibleFor(user(UserRole.ADMIN, emptySet())))
+    }
 }

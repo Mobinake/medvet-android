@@ -228,6 +228,80 @@ class RoomSchemaTest {
         assertTrue("se perdieron tablas al migrar: ${previous - current}", current.containsAll(previous))
     }
 
+    @Test
+    fun `la migracion 7 a 8 existe con el salto correcto`() {
+        assertEquals(7, MIGRATION_7_8.startVersion)
+        assertEquals(8, MIGRATION_7_8.endVersion)
+    }
+
+    @Test
+    fun `el esquema 8 agrega el cache de stock`() {
+        val tables = listOf(
+            "inventory_categories",
+            "inventory_units",
+            "inventory_products",
+            "inventory_batches",
+            "inventory_movements",
+        )
+        tables.forEach { table ->
+            assertTrue("la tabla $table quedo vacia", columns(schema(8), table).isNotEmpty())
+        }
+
+        val product = columns(schema(8), "inventory_products")
+        listOf(
+            "id",
+            "name",
+            "categoryId",
+            "categoryName",
+            "unitId",
+            "unitName",
+            "costPrice",
+            "salePrice",
+            "stockQuantity",
+            "minStock",
+            "barcode",
+            "isMedication",
+            "active",
+            "createdAt",
+            "updatedAt",
+            "cachedAt",
+        ).forEach { column ->
+            assertTrue("falta la columna $column en inventory_products", column in product)
+        }
+
+        val batch = columns(schema(8), "inventory_batches")
+        listOf("id", "productId", "lotNumber", "expiryDate", "quantity", "isExpired").forEach { column ->
+            assertTrue("falta la columna $column en inventory_batches", column in batch)
+        }
+
+        val movement = columns(schema(8), "inventory_movements")
+        listOf("id", "productId", "quantity", "movementType", "reference", "note", "date", "stockAfter")
+            .forEach { column ->
+                assertTrue("falta la columna $column en inventory_movements", column in movement)
+            }
+    }
+
+    @Test
+    fun `lotes y movimientos declaran fk al producto con borrado en cascada`() {
+        listOf("inventory_batches", "inventory_movements").forEach { table ->
+            val key = entity(schema(8), table)["foreignKeys"]?.jsonArray.orEmpty()
+                .map { it.jsonObject }
+                .firstOrNull { it["table"]?.jsonPrimitive?.content == "inventory_products" }
+            assertTrue("$table no declara FK a inventory_products", key != null)
+            assertEquals(listOf("productId"), key!!.stringList("columns"))
+            assertEquals(listOf("id"), key.stringList("referencedColumns"))
+            assertEquals("CASCADE", key["onDelete"]?.jsonPrimitive?.content)
+        }
+    }
+
+    @Test
+    fun `el esquema 8 conserva las tablas del esquema 7`() {
+        val previous = entityNames(schema(7))
+        val current = entityNames(schema(8))
+
+        assertTrue("se perdieron tablas al migrar: ${previous - current}", current.containsAll(previous))
+    }
+
     private fun entityNames(schema: JsonObject): Set<String> =
         schema["database"]?.jsonObject?.get("entities")?.jsonArray.orEmpty()
             .map { it.jsonObject["tableName"]?.jsonPrimitive?.content.orEmpty() }

@@ -74,4 +74,19 @@ data class PaymentDetailRoute(val paymentId: Int)
 data object InvoiceSeriesRoute
 
 @Serializable
+data object StockRoute
+
+@Serializable
+data class StockProductFormRoute(val productId: Int? = null)
+
+@Serializable
+data class StockDetailRoute(val productId: Int)
+
+@Serializable
+data class StockMovementRoute(val productId: Int, val movementType: String? = null)
+
+@Serializable
+data object StockAlertsRoute
+
+@Serializable
 data object ProfileRoute
