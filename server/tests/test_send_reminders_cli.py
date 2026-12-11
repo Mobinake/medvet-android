@@ -310,6 +310,43 @@ def test_claim_de_corrida_caida_se_reemite_y_se_marca(
     assert de_nuevo == []
 
 
+def test_dos_recuperaciones_del_mismo_claim_solo_una_lo_adquiere(
+    db_session: Session, catalog_refs: dict[str, int]
+) -> None:
+    """Dos corridas que ven el mismo claim vencido no lo re-emiten las dos."""
+    hoy = _hoy()
+    dueno = _cliente(db_session, "Nora Carrera", email="nora@example.com")
+    animal = _animal(db_session, dueno.id, catalog_refs, "Bruma")
+    vacuna = _vacuna(db_session, animal.id, booster=hoy)
+    db_session.add(
+        ReminderLog(
+            kind=ReminderLog.KIND_BOOSTER,
+            subject_id=vacuna.id,
+            target_date=vacuna.booster,
+            created_at=datetime.now(UTC) - timedelta(hours=1),
+        )
+    )
+    db_session.commit()
+    fila = db_session.scalar(select(ReminderLog))
+    assert fila is not None
+    viejo = fila.created_at
+
+    # Las dos corridas arman la lista con el mismo claim ya vencido.
+    eventos_a, _ = send_reminders.collect_events(db_session, hoy=hoy)
+    eventos_b, _ = send_reminders.collect_events(db_session, hoy=hoy)
+    assert len(eventos_a) == len(eventos_b) == 1
+
+    out = io.StringIO()
+    primera = send_reminders._emitir(db_session, eventos_a[0], out)
+    segunda = send_reminders._emitir(db_session, eventos_b[0], out)
+
+    assert primera is True
+    assert segunda is False
+    assert len(_lineas(out)) == 1
+    # El UPDATE condicional con el created_at viejo ya no matchea.
+    assert send_reminders._adquirir_claim_vencido(db_session, fila.id, viejo) is False
+
+
 def test_claim_fresco_de_otra_corrida_no_se_reemite(
     db_session: Session, catalog_refs: dict[str, int]
 ) -> None:
