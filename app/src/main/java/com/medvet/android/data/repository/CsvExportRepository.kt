@@ -9,6 +9,7 @@ import com.medvet.android.data.remote.ExportApi
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -42,14 +43,24 @@ class CsvExportRepository(
             val body = response.body() ?: error("El servidor devolvió un archivo vacío.")
             val directory = root.apply { mkdirs() }
             val target = File(directory, name)
+            // why: se descarga a un temporal y recien se reemplaza el destino al terminar; si la
+            // descarga falla, la exportacion anterior sigue disponible para reenviar — #17
+            val temp = File.createTempFile("export-", ".tmp", directory)
             try {
-                body.byteStream().use { source -> writeLimited(source, target) }
+                body.byteStream().use { source -> writeLimited(source, temp) }
+                if (!temp.renameTo(target)) {
+                    temp.copyTo(target, overwrite = true)
+                }
                 Result.success(target)
             } catch (error: Throwable) {
-                target.delete()
+                temp.delete()
+                if (error is CancellationException) throw error
                 throw error
+            } finally {
+                if (temp.exists()) temp.delete()
             }
         } catch (error: Throwable) {
+            if (error is CancellationException) throw error
             Result.failure(error.toApiFailure())
         }
     }

@@ -8,6 +8,7 @@ import com.medvet.android.core.notifications.SyncIssueNotifier
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import java.io.IOException
+import kotlinx.coroutines.CancellationException
 import retrofit2.HttpException
 
 @HiltWorker
@@ -22,7 +23,7 @@ class SyncWorker @AssistedInject constructor(
             engine.sync()
             // why: un sync exitoso puede dejar operaciones terminales (409/422) que el usuario
             // tiene que revisar; se avisa una vez por dia — #17
-            issues.afterSync()
+            isolateNotificationFailure { issues.afterSync() }
             Result.success()
         } catch (_: IOException) {
             Result.retry()
@@ -30,7 +31,7 @@ class SyncWorker @AssistedInject constructor(
             if (error.code() in RETRYABLE_CODES) {
                 Result.retry()
             } else {
-                issues.failed()
+                isolateNotificationFailure { issues.failed() }
                 Result.failure()
             }
         }
@@ -38,5 +39,19 @@ class SyncWorker @AssistedInject constructor(
 
     private companion object {
         val RETRYABLE_CODES = setOf(408, 425, 429, 500, 502, 503, 504)
+    }
+}
+
+/**
+ * Ejecuta un aviso de notificaciones sin dejar que sus fallos (DataStore/Room) cambien el resultado
+ * del sync: el trabajo de datos ya termino bien o mal por su cuenta. La cancelacion si se propaga.
+ */
+internal suspend fun isolateNotificationFailure(block: suspend () -> Unit) {
+    try {
+        block()
+    } catch (error: Throwable) {
+        if (error is CancellationException) throw error
+        // why: un aviso fallido no debe convertir un sync exitoso en fallo ni un fallo definitivo
+        // en uno reintentable — #17
     }
 }

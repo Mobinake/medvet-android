@@ -116,6 +116,44 @@ class CsvExportTest {
         assertTrue(root.listFiles().orEmpty().isEmpty())
     }
 
+    @Test
+    fun `una descarga exitosa reemplaza la exportacion anterior`() = runTest(dispatcher) {
+        val previous = File(root, "clientes.csv")
+        previous.writeText("exportacion anterior")
+        val api = FakeExportApi(
+            clients = Response.success(
+                "nombre\nnueva\n".toByteArray().toResponseBody("text/csv".toMediaType()),
+            ),
+        )
+
+        val file = CsvExportRepository(api, root, dispatcher).exportClients().getOrThrow()
+
+        assertEquals("nombre\nnueva\n", file.readText())
+        assertEquals(listOf("clientes.csv"), root.list().orEmpty().toList())
+    }
+
+    @Test
+    fun `si la descarga falla preserva la exportacion anterior`() = runTest(dispatcher) {
+        val previous = File(root, "clientes.csv")
+        previous.writeText("exportacion anterior")
+        // why: se supera el tope a mitad de la escritura; el destino anterior no debe truncarse
+        // ni borrarse — #17
+        val oversized = ByteArray(MAX_EXPORT_BYTES.toInt() + 1)
+        val api = FakeExportApi(
+            clients = Response.success(oversized.toResponseBody("text/csv".toMediaType())),
+        )
+
+        val result = CsvExportRepository(api, root, dispatcher).exportClients()
+
+        assertTrue(result.isFailure)
+        assertEquals("exportacion anterior", previous.readText())
+        assertEquals(
+            "no debe quedar el temporal",
+            listOf("clientes.csv"),
+            root.list().orEmpty().toList(),
+        )
+    }
+
     private class FakeExportApi(
         var clients: Response<ResponseBody> = Response.success(
             "".toByteArray().toResponseBody("text/csv".toMediaType()),
