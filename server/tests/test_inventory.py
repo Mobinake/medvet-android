@@ -97,7 +97,6 @@ def admin(
     return _headers(auth_headers, admin_user.username, admin_password)
 
 
-# --- Catálogos -------------------------------------------------------------
 
 
 def test_catalogo_categorias_y_unidades_crud(client: TestClient, admin: dict[str, str]) -> None:
@@ -129,7 +128,7 @@ def test_catalogo_categorias_y_unidades_crud(client: TestClient, admin: dict[str
     )
     assert r.status_code == 201, r.text
 
-    # why: borrar un catálogo en uso dejaría productos huérfanos (#15).
+    # why: borrar un catálogo en uso dejaría productos huérfanos — #15.
     assert client.delete(f"{API}/categories/{categoria['id']}", headers=admin).status_code == 409
     assert client.delete(f"{API}/units/{unidad['id']}", headers=admin).status_code == 409
 
@@ -151,7 +150,6 @@ def test_categoria_inexistente_al_crear_producto(
     assert r.status_code == 404
 
 
-# --- Productos -------------------------------------------------------------
 
 
 def test_producto_crud_y_stock_no_editable_por_patch(
@@ -181,7 +179,7 @@ def test_producto_crud_y_stock_no_editable_por_patch(
     assert producto["category_name"] == "Medicamentos"
     assert producto["unit_name"] == "Unidad"
 
-    # why: el stock solo cambia por movimientos; PATCH debe rechazarlo (#15).
+    # why: el stock solo cambia por movimientos; PATCH debe rechazarlo — #15.
     r = client.patch(
         f"{API}/products/{producto['id']}",
         json={"stock_quantity": "99"},
@@ -237,7 +235,7 @@ def test_barcode_unico_solo_entre_activos(
     assert r.status_code == 201, r.text
     segundo = r.json()
 
-    # Reactivar el primero con el código ya ocupado también debe fallar.
+    # why: reactivar el barcode que otro producto activo ya ocupa debe fallar — #15.
     r = client.patch(
         f"{API}/products/{primero['id']}", json={"active": True}, headers=admin
     )
@@ -267,7 +265,6 @@ def test_borrar_producto_con_historial_se_bloquea(
     assert "desactivalo" in r.json()["detail"]
 
 
-# --- Movimientos: entradas y conversión INICIAL-SIN-LOTE -------------------
 
 
 def test_entrada_sin_lote_usa_via_clasica(
@@ -301,18 +298,18 @@ def test_entrada_con_lote_convierte_stock_previo_en_inicial(
     lotes = _lotes(db_session, producto.id)
     assert lotes == {"L-1": Decimal("5"), INICIAL_LOT: Decimal("10")}
 
-    # La ficha muestra los lotes activos en orden FIFO (vencimiento primero).
+    # why: la ficha ordena lotes por vencimiento, igual que el consumo FIFO — #15.
     detalle = client.get(f"{API}/products/{producto.id}", headers=admin).json()
     assert [b["lot_number"] for b in detalle["batches"]] == ["L-1", INICIAL_LOT]
     assert detalle["batches"][0]["expiry_date"] == vencimiento.isoformat()
 
     # why: con trazabilidad por lotes, una entrada sin lote dejaría stock
-    # fuera de los lotes y rompería el invariante (#15).
+    # fuera de los lotes y rompería el invariante — #15.
     r = _movimiento(client, admin, producto.id, "1")
     assert r.status_code == 422
     assert r.json()["code"] == "LOT_REQUIRED"
 
-    # Volver a entrar el mismo lote acumula cantidad y actualiza vencimiento.
+    # why: el mismo lote acumula cantidad y toma el último vencimiento informado — #15.
     nuevo_vencimiento = today_local() + timedelta(days=400)
     r = _movimiento(
         client,
@@ -345,7 +342,6 @@ def test_entrada_sin_lote_sobre_producto_sin_lotes_no_crea_lotes(
     assert Decimal(producto.stock_quantity) == Decimal("3")
 
 
-# --- FIFO ------------------------------------------------------------------
 
 
 def test_fifo_multilote_consume_por_vencimiento_y_deja_sin_fecha_al_final(
@@ -373,7 +369,7 @@ def test_fifo_multilote_consume_por_vencimiento_y_deja_sin_fecha_al_final(
         "SIN-FECHA": Decimal("3"),
     }
 
-    # El lote sin vencimiento va al final: 3 restantes del VENCE-60 cubren la venta.
+    # why: sin vencimiento va al final del FIFO; VENCE-60 cubre la venta — #15.
     r = _movimiento(client, admin, producto.id, "-3", "sale")
     assert r.status_code == 201, r.text
     assert _lotes(db_session, producto.id) == {
@@ -411,7 +407,7 @@ def test_venta_excluye_lotes_vencidos_y_perdida_los_consume(
     )
     assert r.status_code == 201, r.text
 
-    # Una venta no despacha vencidos: consume solo el lote fresco.
+    # why: una venta no despacha vencidos, solo consume el lote fresco — #15.
     r = _movimiento(client, admin, producto.id, "-2", "sale")
     assert r.status_code == 201, r.text
     assert r.json()["stock_after"] == "6.00"
@@ -420,7 +416,7 @@ def test_venta_excluye_lotes_vencidos_y_perdida_los_consume(
         "FRESCO": Decimal("3"),
     }
 
-    # Hay stock total (6) pero solo 3 frescos: la venta de 4 debe rechazarse.
+    # why: hay stock total (6) pero solo 3 frescos; la venta de 4 debe rechazarse — #15.
     r = _movimiento(client, admin, producto.id, "-4", "sale")
     assert r.status_code == 409
     assert r.json()["code"] == "INSUFFICIENT_STOCK"
@@ -435,7 +431,7 @@ def test_venta_excluye_lotes_vencidos_y_perdida_los_consume(
     ).all()
     assert len(movimientos) == 3
 
-    # Una pérdida sí puede retirar el lote vencido (FIFO original).
+    # why: la pérdida sí puede retirar el lote vencido con el FIFO original — #15.
     r = _movimiento(client, admin, producto.id, "-2", "loss")
     assert r.status_code == 201, r.text
     assert _lotes(db_session, producto.id) == {
@@ -527,7 +523,6 @@ def test_idempotencia_de_movimiento(
     assert Decimal(producto.stock_quantity) == Decimal("4")
 
 
-# --- Ficha y alertas -------------------------------------------------------
 
 
 def test_ficha_devuelve_solo_ultimos_50_movimientos_y_lotes_activos(
@@ -587,7 +582,7 @@ def test_alertas_stock_bajo_y_proximos_a_vencer(
         expiry_date=(hoy + timedelta(days=10)).isoformat(),
     )
     assert r.status_code == 201, r.text
-    # El lote por vencer vive en otro producto activo, sin alerta de stock bajo.
+    # why: el lote por vencer vive en otro producto activo sin stock bajo — #15.
     otro = _producto(db_session, category_id, unit_id, name="Otro", stock="10")
     for lote, dias, cantidad in (
         ("VENCIDO", -3, "1"),
@@ -610,7 +605,6 @@ def test_alertas_stock_bajo_y_proximos_a_vencer(
     assert lotes_alerta["POR-VENCER"]["quantity"] == "2.00"
 
 
-# --- Export CSV ------------------------------------------------------------
 
 
 def test_export_csv_utf8_bom_y_filtros(
@@ -644,7 +638,6 @@ def test_export_csv_utf8_bom_y_filtros(
     assert "Amoxicilina" not in r.text
 
 
-# --- RBAC ------------------------------------------------------------------
 
 
 def test_inventario_requiere_permiso(

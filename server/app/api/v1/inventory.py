@@ -137,7 +137,6 @@ def _aplicar_campos(product: Product, payload: ProductUpdate) -> None:
         setattr(product, campo, valor)
 
 
-# --- Catálogos: categorías -------------------------------------------------
 
 
 @router.get("/categories", response_model=list[CategoryOut])
@@ -196,7 +195,6 @@ def delete_category(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-# --- Catálogos: unidades ---------------------------------------------------
 
 
 @router.get("/units", response_model=list[UnitOut])
@@ -254,7 +252,6 @@ def delete_unit(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-# --- Productos -------------------------------------------------------------
 
 
 def _productos_filtrados(db: Session, q: str | None, active: bool, category_id: int | None):
@@ -395,7 +392,7 @@ def get_product(
 ) -> ProductDetailOut:
     product = _get_product(db, product_id)
     # why: "lotes activos" de la ficha = los que todavía tienen cantidad; los
-    # agotados quedan en el historial de movimientos (#15).
+    # agotados quedan en el historial de movimientos — #15.
     batches = [
         BatchOut.model_validate(batch)
         for batch in batches_fifo(db, product.id)
@@ -425,7 +422,7 @@ def update_product(
 ) -> Product:
     product = _get_product(db, product_id)
     # why: el stock es la suma de lotes/movimientos; editarlo por PATCH salta
-    # el ledger de inventario y deja la trazabilidad inconsistente (#15).
+    # el ledger de inventario y deja la trazabilidad inconsistente — #15.
     if "stock_quantity" in payload.model_fields_set:
         raise _invalid(
             "El stock no se modifica directamente: registrá un movimiento "
@@ -458,7 +455,7 @@ def delete_product(
 ) -> Response:
     product = _get_product(db, product_id)
     # why: borrar un producto con historial rompería el ledger; con movimientos
-    # o lotes la baja es lógica (PATCH active=false) (#15).
+    # o lotes la baja es lógica (PATCH active=false) — #15.
     movimientos = db.scalar(
         select(func.count()).select_from(StockMovement).where(
             StockMovement.product_id == product.id
@@ -477,7 +474,6 @@ def delete_product(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-# --- Movimientos -----------------------------------------------------------
 
 
 def _movement_body(movement: StockMovement, stock_after: Decimal) -> dict:
@@ -519,7 +515,7 @@ def create_movement(
 
     try:
         # why: sin el lock dos movimientos concurrentes leen el mismo stock
-        # (lost update) o lo dejan negativo; el FIFO también se serializa (#15).
+        # (lost update) o lo dejan negativo; el FIFO también se serializa — #15.
         product = lock_product(db, payload.product_id)
         if product is None:
             raise HTTPException(
@@ -583,7 +579,6 @@ def create_movement(
     return JSONResponse(status_code=status.HTTP_201_CREATED, content=body)
 
 
-# --- Alertas ---------------------------------------------------------------
 
 
 @router.get("/alerts", response_model=AlertsOut)
@@ -601,7 +596,7 @@ def inventory_alerts(
     hoy = today_local()
     corte = hoy + timedelta(days=EXPIRING_DAYS)
     # why: se incluyen los ya vencidos (expiry_date < corte) porque siguen en
-    # depósito y hay que retirarlos; los lotes sin fecha nunca vencen (#15).
+    # depósito y hay que retirarlos; los lotes sin fecha nunca vencen — #15.
     batch_rows = db.scalars(
         select(StockBatch)
         .join(Product, Product.id == StockBatch.product_id)

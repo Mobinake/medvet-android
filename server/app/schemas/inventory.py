@@ -73,7 +73,7 @@ class ProductIn(BaseModel):
     cost_price: Decimal = Field(default=Decimal("0"), ge=0, max_digits=10, decimal_places=2)
     sale_price: Decimal = Field(default=Decimal("0"), ge=0, max_digits=10, decimal_places=2)
     # why: el stock inicial se carga con el alta; luego solo cambia por
-    # movimientos (PATCH rechaza stock_quantity) (#15).
+    # movimientos (PATCH rechaza stock_quantity) — #15.
     stock_quantity: Decimal = Field(
         default=Decimal("0"), ge=0, max_digits=10, decimal_places=2
     )
@@ -101,7 +101,7 @@ class ProductUpdate(BaseModel):
     cost_price: Decimal | None = Field(default=None, ge=0, max_digits=10, decimal_places=2)
     sale_price: Decimal | None = Field(default=None, ge=0, max_digits=10, decimal_places=2)
     # why: se declara solo para poder rechazarlo con un mensaje claro; el stock
-    # se modifica exclusivamente vía /inventory/movements (#15).
+    # se modifica exclusivamente vía /inventory/movements — #15.
     stock_quantity: Decimal | None = Field(
         default=None, ge=0, max_digits=10, decimal_places=2
     )
