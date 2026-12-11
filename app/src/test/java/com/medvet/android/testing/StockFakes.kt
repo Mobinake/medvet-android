@@ -152,6 +152,13 @@ class FakeInventoryApi : InventoryApi {
 
 class FakeInventoryDao : InventoryDao {
     var failInsertMovement: Boolean = false
+
+    // why: permiten simular un fallo de Room en las escrituras de cache de los refrescos de
+    // lectura, que tienen que volver como failure y no como excepcion — #16
+    var failReplaceCategories: Boolean = false
+    var failReplaceUnits: Boolean = false
+    var failReplaceCatalog: Boolean = false
+    var failSaveDetail: Boolean = false
     val categories = mutableMapOf<Int, InventoryCategoryEntity>()
     val units = mutableMapOf<Int, InventoryUnitEntity>()
     val products = mutableMapOf<Int, ProductEntity>()
@@ -187,6 +194,12 @@ class FakeInventoryDao : InventoryDao {
 
     override fun observeCategories(): Flow<List<InventoryCategoryEntity>> = categoriesFlow
 
+    override suspend fun replaceCategories(items: List<InventoryCategoryEntity>) {
+        if (failReplaceCategories) throw IllegalStateException("fallo de Room simulado")
+        clearCategories()
+        upsertCategories(items)
+    }
+
     override suspend fun upsertCategories(items: List<InventoryCategoryEntity>) {
         items.forEach { categories[it.id] = it }
         publishCategories()
@@ -198,6 +211,12 @@ class FakeInventoryDao : InventoryDao {
     }
 
     override fun observeUnits(): Flow<List<InventoryUnitEntity>> = unitsFlow
+
+    override suspend fun replaceUnits(items: List<InventoryUnitEntity>) {
+        if (failReplaceUnits) throw IllegalStateException("fallo de Room simulado")
+        clearUnits()
+        upsertUnits(items)
+    }
 
     override suspend fun upsertUnits(items: List<InventoryUnitEntity>) {
         items.forEach { units[it.id] = it }
@@ -257,6 +276,12 @@ class FakeInventoryDao : InventoryDao {
         markAllInactiveCalls += 1
         products.replaceAll { _, value -> value.copy(active = false) }
         publishProducts()
+    }
+
+    override suspend fun replaceActiveCatalog(items: List<ProductEntity>) {
+        if (failReplaceCatalog) throw IllegalStateException("fallo de Room simulado")
+        markAllInactive()
+        if (items.isNotEmpty()) upsertProducts(items)
     }
 
     override fun observeBatches(productId: Int): Flow<List<StockBatchEntity>> =
@@ -326,6 +351,7 @@ class FakeInventoryDao : InventoryDao {
         batches: List<StockBatchEntity>,
         movements: List<StockMovementEntity>,
     ) {
+        if (failSaveDetail) throw IllegalStateException("fallo de Room simulado")
         products[product.id] = product
         publishProducts()
         this.batches.entries.removeAll { it.value.productId == product.id }

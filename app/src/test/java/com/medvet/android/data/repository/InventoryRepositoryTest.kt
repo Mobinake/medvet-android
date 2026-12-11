@@ -171,6 +171,66 @@ class InventoryRepositoryTest {
     }
 
     @Test
+    fun `un fallo de room al cachear categorias es failure y no escapa como excepcion`() = runBlocking {
+        server.enqueue(MockResponse(code = 200, body = """[{"id":1,"name":"Antibióticos"}]"""))
+        dao.failReplaceCategories = true
+
+        // why: `Result.map` re-lanza lo que tira el transform; la escritura de cache tiene que caer
+        // dentro del mismo boundary que el fetch — #16
+        val result = repository.refreshCategories()
+
+        assertTrue(result.isFailure)
+        val failure = result.exceptionOrNull() as ApiFailure.Server
+        assertEquals("fallo de Room simulado", failure.message)
+        assertTrue(dao.categories.isEmpty())
+        dao.failReplaceCategories = false
+    }
+
+    @Test
+    fun `un fallo de room al cachear unidades es failure y no escapa como excepcion`() = runBlocking {
+        server.enqueue(MockResponse(code = 200, body = """[{"id":1,"name":"Caja"}]"""))
+        dao.failReplaceUnits = true
+
+        val result = repository.refreshUnits()
+
+        assertTrue(result.isFailure)
+        val failure = result.exceptionOrNull() as ApiFailure.Server
+        assertEquals("fallo de Room simulado", failure.message)
+        assertTrue(dao.units.isEmpty())
+        dao.failReplaceUnits = false
+    }
+
+    @Test
+    fun `un fallo de room al cachear el catalogo es failure y no escapa como excepcion`() = runBlocking {
+        server.enqueue(MockResponse(code = 200, body = "[$PRODUCT_JSON]"))
+        dao.failReplaceCatalog = true
+
+        val result = repository.refreshProducts()
+
+        assertTrue(result.isFailure)
+        val failure = result.exceptionOrNull() as ApiFailure.Server
+        assertEquals("fallo de Room simulado", failure.message)
+        assertTrue(dao.products.isEmpty())
+        dao.failReplaceCatalog = false
+    }
+
+    @Test
+    fun `un fallo de room al cachear el detalle es failure y no escapa como excepcion`() = runBlocking {
+        server.enqueue(
+            MockResponse(code = 200, body = """{"product": $PRODUCT_JSON, "batches": [], "movements": []}"""),
+        )
+        dao.failSaveDetail = true
+
+        val result = repository.refreshProductDetail(1)
+
+        assertTrue(result.isFailure)
+        val failure = result.exceptionOrNull() as ApiFailure.Server
+        assertEquals("fallo de Room simulado", failure.message)
+        assertTrue(dao.products.isEmpty())
+        dao.failSaveDetail = false
+    }
+
+    @Test
     fun `un 422 INVALID_STOCK_MOVEMENT por editar el stock no escribe room`() = runBlocking {
         server.enqueue(
             MockResponse(
