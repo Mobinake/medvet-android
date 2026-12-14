@@ -24,6 +24,7 @@ import com.medvet.android.data.remote.dto.ProductUpdateDto
 import com.medvet.android.di.IoDispatcher
 import java.math.BigDecimal
 import java.math.RoundingMode
+import java.time.LocalDate
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -156,6 +157,14 @@ data class MovementDraft(
     )
 }
 
+/** Resultado de asegurar en Room los productos referenciados por las alertas del servidor (#76). */
+private data class AlertProducts(
+    /** Productos cuyo detalle se cacheo en este refresco. */
+    val refreshed: Set<Int>,
+    /** Productos sin fila padre: escribir sus lotes violaria la FK de `inventory_batches`. */
+    val unresolved: Set<Int>,
+)
+
 /**
  * Lectura del stock desde Room (SSOT, funciona sin red) y escrituras online-only por API.
  *
@@ -188,6 +197,14 @@ class InventoryRepository @Inject constructor(
     fun observeExpiringBatches(limit: String): Flow<List<ExpiringBatchRow>> =
         dao.observeExpiringBatches(limit)
 
+    /**
+     * why: el listado del servidor acepta `limit` hasta 500; 200 es el tamano de pagina que ya usaba
+     * la app y con el que se recorre `offset` hasta la ultima pagina — #76
+     */
+    private companion object {
+        const val PRODUCTS_PAGE_SIZE = 200
+    }
+
     suspend fun refreshCategories(): Result<Int> = withContext(dispatcher) {
         // why: el fetch y la escritura en Room van dentro del mismo boundary; si `replaceCategories`
         // falla, el refresco es un failure visible y no una excepcion que escape del Result — #16
@@ -209,16 +226,44 @@ class InventoryRepository @Inject constructor(
     /**
      * Refresca el catalogo activo: marca todo inactivo y reactiva lo que devuelve el servidor, asi
      * una baja hecha en otro dispositivo desaparece sin borrar filas (y sin CASCADE de lotes).
+     *
+     * why: el listado del servidor esta paginado y `replaceActiveCatalog` da de baja todo lo que no
+     * venga en la lista; pedir una sola pagina dejaba inactivos los productos de la segunda en
+     * adelante. Se recorren todas las paginas antes de reemplazar el catalogo — #76
      */
     suspend fun refreshProducts(query: String? = null, categoryId: Int? = null): Result<Int> =
         withContext(dispatcher) {
             runApi {
-                val entities = api.inventoryProducts(query = query, active = true, categoryId = categoryId)
-                    .toProductEntities()
+                val entities = fetchAllProducts(query, categoryId).toProductEntities()
                 dao.replaceActiveCatalog(entities)
                 entities.size
             }
         }
+
+    /** Recorre `limit`/`offset` hasta la ultima pagina y deduplica por id (el orden es del server). */
+    private suspend fun fetchAllProducts(query: String?, categoryId: Int?): List<ProductDto> {
+        val collected = LinkedHashMap<Int, ProductDto>()
+        val seen = mutableSetOf<Int>()
+        var offset = 0
+        while (true) {
+            val page = api.inventoryProducts(
+                query = query,
+                active = true,
+                categoryId = categoryId,
+                limit = PRODUCTS_PAGE_SIZE,
+                offset = offset,
+            )
+            val nuevos = page.filterNot { it.id in seen }
+            seen += nuevos.map { it.id }
+            nuevos.forEach { collected[it.id] = it }
+            if (page.size < PRODUCTS_PAGE_SIZE) break
+            // why: si el servidor ignorara `offset` y repitiera la misma pagina, cortar evita un
+            // recorrido infinito — #76
+            if (nuevos.isEmpty()) break
+            offset += page.size
+        }
+        return collected.values.toList()
+    }
 
     suspend fun refreshProductDetail(id: Int): Result<ProductDetailDto> = withContext(dispatcher) {
         runApi {
@@ -231,16 +276,32 @@ class InventoryRepository @Inject constructor(
     /**
      * Alertas del servidor. Se cachean como snapshot: el stock de los productos ya cacheados y los
      * lotes por vencer; la pantalla siempre lee de Room para poder abrirse sin red.
+     *
+     * why: `StockBatchEntity` tiene FK a `inventory_products`, asi que un lote por vencer de un
+     * producto que todavia no estaba cacheado hacia fallar el upsert con `SQLiteConstraintException`
+     * y la pantalla quedaba vacia. Antes de escribir sus lotes se cachea el detalle del producto que
+     * falta — #76
+     *
+     * why: el snapshot tambien tiene que limpiar lo obsoleto; un lote agotado o eliminado en otro
+     * dispositivo ya no viene en `/alerts`, y un producto que dejo de estar bajo minimo tampoco,
+     * pero las filas cacheadas seguirian mostrandose en la pantalla — #76
      */
     suspend fun refreshAlerts(): Result<InventoryAlertsDto> = withContext(dispatcher) {
         runApi {
             val dto = api.inventoryAlerts()
-            dto.lowStock.forEach { row ->
-                dao.updateStockSnapshot(row.productId, row.stockQuantity, row.minStock)
-            }
+            val expiring = dto.allExpiring()
+            val alertProducts = cacheAlertProducts(expiring.map { it.productId }.distinct())
+            refreshReplenishedLowStock(dto, alertProducts.refreshed)
+            // why: el producto recien cacheado desde el detalle ya trae el stock fresco del servidor;
+            // pisarlo con el valor del snapshot de alertas solo puede atrasarlo — #76
+            dto.lowStock
+                .filterNot { it.productId in alertProducts.refreshed }
+                .forEach { row ->
+                    dao.updateStockSnapshot(row.productId, row.stockQuantity, row.minStock)
+                }
             // why: si el lote ya esta cacheado se actualiza el snapshot sin pisar `createdAt`; si no,
             // se inserta con los datos de la alerta y el detalle lo completa despues — #16
-            dto.allExpiring().forEach { row ->
+            expiring.filterNot { it.productId in alertProducts.unresolved }.forEach { row ->
                 val entity = row.toBatchEntity()
                 val updated = dao.updateBatchSnapshot(
                     id = entity.id,
@@ -250,8 +311,63 @@ class InventoryRepository @Inject constructor(
                 )
                 if (updated == 0) dao.upsertBatches(listOf(entity))
             }
+            pruneStaleExpiringBatches(expiring.map { it.batchId })
             dto
         }
+    }
+
+    /**
+     * Asegura la fila padre de los lotes de la alerta: sin producto cacheado el `upsert` de
+     * `inventory_batches` viola la FK. El detalle trae ademas los lotes reales del producto, mejor
+     * que el recorte de 30 dias del snapshot.
+     */
+    private suspend fun cacheAlertProducts(productIds: Collection<Int>): AlertProducts {
+        if (productIds.isEmpty()) return AlertProducts(emptySet(), emptySet())
+        val cachedIds = dao.productsByIds(productIds.toList()).map { it.id }.toSet()
+        val refreshed = mutableSetOf<Int>()
+        val unresolved = mutableSetOf<Int>()
+        productIds.filterNot { it in cachedIds }.forEach { productId ->
+            try {
+                cacheDetail(api.productDetail(productId))
+                refreshed += productId
+            } catch (error: Throwable) {
+                if (error is CancellationException) throw error
+                // why: sin fila padre no se puede escribir el lote; se saltea ese producto en vez
+                // de perder el resto de las alertas por un detalle que fallo — #76
+                unresolved += productId
+            }
+        }
+        return AlertProducts(refreshed, unresolved)
+    }
+
+    /**
+     * why: la pantalla de bajo minimo se deriva del stock cacheado; si el stock se repuso en otro
+     * dispositivo el producto ya no viene en `low_stock` y su fila vieja seguiria marcada. Se
+     * refresca solo la diferencia, no todo el catalogo — #76
+     */
+    private suspend fun refreshReplenishedLowStock(
+        dto: InventoryAlertsDto,
+        alreadyRefreshed: Set<Int>,
+    ) {
+        val serverLowIds = dto.lowStock.mapTo(mutableSetOf()) { it.productId }
+        dao.lowStockProductIds()
+            .filterNot { it in serverLowIds || it in alreadyRefreshed }
+            .forEach { productId ->
+                try {
+                    cacheDetail(api.productDetail(productId))
+                } catch (error: Throwable) {
+                    if (error is CancellationException) throw error
+                    // why: dejar una fila vieja es mejor que abortar el refresco de alertas; el
+                    // proximo refresco lo vuelve a intentar — #76
+                }
+            }
+    }
+
+    /** Borra los lotes por vencer cacheados que el servidor ya no reporta como alerta. */
+    private suspend fun pruneStaleExpiringBatches(keepIds: List<Int>) {
+        val limit = LocalDate.now().plusDays(StockRules.EXPIRING_DAYS).toString()
+        if (keepIds.isEmpty()) dao.deleteExpiringBatches(limit)
+        else dao.deleteExpiringBatchesNotIn(limit, keepIds)
     }
 
     suspend fun createProduct(draft: ProductDraft): Result<ProductEntity> = withContext(dispatcher) {
