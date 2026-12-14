@@ -550,6 +550,20 @@ def create_movement(
         # why: sin el lock dos movimientos concurrentes leen el mismo stock
         # (lost update) o lo dejan negativo; el FIFO también se serializa — #15.
         product = lock_product(db, payload.product_id)
+        if key:
+            # why: el replay va después del lock: si otra corrida con la misma
+            # clave ya confirmó su movimiento, acá se lee su 201 original en vez
+            # de validar el stock contra un estado previo al commit — #74
+            cached = idempotency.replay(
+                db,
+                key=key,
+                user_id=user.id,
+                method=request.method,
+                path=request.url.path,
+                request_hash=request_hash,
+            )
+            if cached is not None:
+                return JSONResponse(status_code=cached.status_code, content=cached.body)
         if product is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
