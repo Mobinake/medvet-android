@@ -15,7 +15,7 @@ Especificación de la API HTTP JSON expuesta por `server/` (FastAPI + PostgreSQL
 - **Formato de payloads**: JSON `snake_case`, UTF-8. Los adjuntos usan `multipart/form-data` y la descarga devuelve el archivo binario.
 - **Fechas y horas**:
   - Campos `date` (día clínico): `YYYY-MM-DD` (`2026-12-09`).
-  - Timestamps: UTC. La base guarda UTC; la clínica opera por defecto en `America/Asuncion`. Los timestamps de servicios clínicos (`ServiceOut.created_at`/`updated_at`, `server_time`, versiones de sync) se serializan con sufijo `Z` (`2026-12-09T18:00:00.123456Z`); en PostgreSQL el resto de recursos devuelve el offset (`+00:00`).
+  - Timestamps: UTC. La base guarda UTC; la clínica opera por defecto en `America/Asuncion`. Todos los timestamps expuestos (`ServiceOut.created_at`/`updated_at`, `ProductOut`, `BatchOut`, `MovementOut.date`, `PaymentRegisterOut.created_at`, `server_time`, versiones de sync) se serializan con sufijo `Z` (`2026-12-09T18:00:00.123456Z`), normalizados a UTC naive.
 - **Moneda**: `NUMERIC(10, 2)` en precios de catálogo y `service_cost`; los importes salen como **string** con dos decimales (`"150000.00"`), también cuando el campo es nullable (`service_cost` puede ser `null`).
 - **Autenticación**: `Authorization: Bearer <access_token>` (JWT HS256). Un token revocado (`token_version`) o un usuario inactivo devuelve `401`.
 - **Idempotencia**:
@@ -367,20 +367,20 @@ Rechazos:
 
 | Método | Ruta | Permiso | Notas |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/api/v1/payments/unpaid` | `payment.view_paymentregister` | `date_from`, `date_to`, `client_id`, `limit` (100, 1–500), `offset` → `[UnpaidServiceOut]`. |
-| `POST` | `/api/v1/payments` | `payment.add_paymentregister` | `PaymentIn {service_ids[], installment 1..6, discount_or_increase?, note, payments[{payment_method_id, date?}]}`; `Idempotency-Key` opcional; `201 PaymentRegisterOut`. |
+| `GET` | `/api/v1/payments/unpaid` | `payment.view_paymentregister` | `date_from`, `date_to`, `client_id`, `limit` (500, 1–500), `offset` → `[UnpaidServiceOut]`. |
+| `POST` | `/api/v1/payments` | `payment.add_paymentregister` | `PaymentIn {service_ids[], installment 1..6, discount_or_increase?, note, payments[{payment_method_id, date}]}`; `Idempotency-Key` opcional; `201 PaymentRegisterOut`. |
 | `GET` | `/api/v1/payments/{id}` | `payment.view_paymentregister` | `PaymentRegisterOut`. |
-| `PATCH` | `/api/v1/payments/{id}` | `payment.change_paymentregister` | Sólo `note` y cuotas pendientes (`payments[]`); cualquier intento de cambiar importes o cuotas → `422 PAYMENT_INVALID`. |
+| `PATCH` | `/api/v1/payments/{id}` | `payment.change_paymentregister` | Sólo `note` y cuotas pendientes (`payments[]`); cualquier campo extra (`total`, `installment`, …) → `422 PAYMENT_INVALID`. |
 | `GET` | `/api/v1/payment-methods` | `payment.view_paymentmethod` | `[PaymentMethodOut]`. |
 | `POST` | `/api/v1/payment-methods` | `payment.add_paymentmethod` | `{name}`; `201`. |
 | `GET` | `/api/v1/invoicing/series` | `invoicing.view_invoiceserie` | `[InvoiceSerieOut]`. |
-| `POST` | `/api/v1/invoicing/series` | `invoicing.add_invoiceserie` | `InvoiceSerieIn {timbrado, serie, name, start_number, current_number?, valid_from, valid_until, active?, created_by_id?}`. |
+| `POST` | `/api/v1/invoicing/series` | `invoicing.add_invoiceserie` | `InvoiceSerieIn {timbrado, serie, name, start_number, current_number?, valid_from, valid_until, active?}`; `created_by_id` lo pone el servidor con el usuario autenticado. |
 | `GET` | `/api/v1/invoicing/series/{id}` | `invoicing.view_invoiceserie` | `InvoiceSerieOut`. |
 | `PATCH` | `/api/v1/invoicing/series/{id}` | `invoicing.change_invoiceserie` | Retroceder `current_number` → `422 INVOICING_NUMBER_REGRESSION`. |
 | `DELETE` | `/api/v1/invoicing/series/{id}` | `invoicing.delete_invoiceserie` | `204`; con facturas emitidas → `409 INVOICING_SERIE_IN_USE`. |
 | `GET` | `/api/v1/invoicing/invoices` | `invoicing.view_invoice` | `client_id`, `serie_id`, `date_from`, `date_to`, `search`, `limit`, `offset` → `[InvoiceOut]`. |
 | `GET` | `/api/v1/invoicing/invoices/{id}` | `invoicing.view_invoice` | `InvoiceOut {…, lines[]}`. |
-| `GET` | `/api/v1/invoicing/invoices/export` | `invoicing.view_invoice` | CSV UTF-8 con BOM, mismos filtros. |
+| `GET` | `/api/v1/invoicing/invoices/export` | `invoicing.view_invoice` | CSV UTF-8 con BOM, mismos filtros; celdas con prefijo de fórmula se escapan (`'`). |
 
 Reglas de cobro (paridad `payment/views.py::payment_new`):
 
@@ -396,9 +396,9 @@ Reglas de cobro (paridad `payment/views.py::payment_new`):
 
 | Método | Ruta | Permiso | Notas |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/api/v1/inventory/categories` | `inventory.view_category` | `[CategoryOut {id, name}]`. |
-| `POST` | `/api/v1/inventory/categories` | `inventory.add_category` | `{name}`; `201`. |
-| `PATCH` | `/api/v1/inventory/categories/{id}` | `inventory.change_category` | `{name}`. |
+| `GET` | `/api/v1/inventory/categories` | `inventory.view_category` | `[CategoryOut {id, name, description}]`. |
+| `POST` | `/api/v1/inventory/categories` | `inventory.add_category` | `{name, description?}`; `201`. |
+| `PATCH` | `/api/v1/inventory/categories/{id}` | `inventory.change_category` | `{name, description?}` (PATCH reemplaza ambos). |
 | `DELETE` | `/api/v1/inventory/categories/{id}` | `inventory.delete_category` | `204`; con productos → `409`. |
 | `GET` | `/api/v1/inventory/units` | `inventory.view_unit` | `[UnitOut {id, name}]`. |
 | `POST` | `/api/v1/inventory/units` | `inventory.add_unit` | `{name}`; `201`. |
@@ -417,7 +417,7 @@ Reglas de movimientos (paridad `inventory/models.py::StockBatch.apply_movement`)
 
 - El signo se valida contra el tipo: `entry` positivo, `sale`/`loss` negativo, `adjustment` distinto de cero → `422 INVALID_STOCK_MOVEMENT`.
 - **FIFO**: el consumo ordena los lotes por `(expiry_date NULLS LAST, created_at, id)`. En `sale` los lotes vencidos no se despachan; si los consumibles no alcanzan → `409 INSUFFICIENT_STOCK`.
-- **Trazabilidad**: un producto con lotes exige `lot_number` en las entradas (`422 LOT_REQUIRED`). Al adoptar lotes, el stock previo se conserva como lote `INICIAL-SIN-LOTE` sin vencimiento.
+- **Trazabilidad**: un producto con lotes exige `lot_number` en las entradas (`422 LOT_REQUIRED`). Al adoptar lotes, el stock previo se conserva como lote `INICIAL-SIN-LOTE` sin vencimiento; si la entrada ya usa ese lote, el stock previo se suma al mismo lote (nunca se crean dos). Ese lote sintético no admite `expiry_date` (`422 INVALID_STOCK_MOVEMENT`).
 - `stock_quantity` se reescribe como suma de lotes cuando el producto está trazado; con `CheckConstraint stock_quantity >= 0` como backstop.
 - `POST /movements` es atómico y bloquea el producto con `SELECT FOR UPDATE` antes de calcular el FIFO.
 

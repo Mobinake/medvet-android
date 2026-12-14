@@ -12,6 +12,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.clinical import today_local
+from app.core.datetimes import naive_utc
 from app.core.errors import InsufficientStockError, InvalidMovementError, LotTraceabilityError
 from app.models.inventory import INICIAL_LOT, Product, StockBatch
 
@@ -54,7 +55,9 @@ def _clave_fifo(batch: StockBatch) -> tuple[bool, bool, date, object, int]:
         batch.lot_number == INICIAL_LOT,
         batch.expiry_date is None,
         batch.expiry_date or date.max,
-        batch.created_at,
+        # why: un lote releído de SQLite llega naive y uno flusheado en memoria
+        # aware; sin normalizar, ordenar o comparar revienta — #79
+        naive_utc(batch.created_at),
         batch.id,
     )
 
@@ -107,12 +110,27 @@ def aplicar_movimiento(
                     "indicá el número de lote en las entradas.",
                 )
             return False
+        if lote == INICIAL_LOT and expiry_date is not None:
+            # why: el lote sintético es el stock previo sin vencimiento; darle
+            # una fecha volvería vencidas unidades que hoy son vendibles — #79
+            raise InvalidMovementError(
+                f"El lote {INICIAL_LOT} no admite vencimiento: "
+                "es el stock previo cargado sin lote.",
+            )
         batch = next((row for row in batches if row.lot_number == lote), None)
+        # why: el stock previo sin lote se conserva junto al primer lote que se
+        # crea. Si ese primer lote ya es `INICIAL-SIN-LOTE`, se suma al mismo
+        # batch: crear un segundo viola uq_stock_batches_product_lot — #79
+        previo = (
+            _decimal(product.stock_quantity)
+            if not batches and _decimal(product.stock_quantity) > ZERO
+            else ZERO
+        )
         if batch is None:
             batch = StockBatch(
                 product_id=product.id,
                 lot_number=lote,
-                quantity=ZERO,
+                quantity=previo if lote == INICIAL_LOT else ZERO,
                 expiry_date=expiry_date,
             )
             db.add(batch)
@@ -135,7 +153,7 @@ def aplicar_movimiento(
             batch.expiry_date = expiry_date
         batch.quantity = _decimal(batch.quantity) + quantity
         db.flush()
-        if not batches and _decimal(product.stock_quantity) > ZERO:
+        if previo and lote != INICIAL_LOT:
             # why: el stock previo (cargado sin lote) se conserva como lote
             # inicial sin vencimiento; así la suma de lotes sigue siendo el
             # stock completo y nada se pierde — #15.
@@ -143,7 +161,7 @@ def aplicar_movimiento(
                 StockBatch(
                     product_id=product.id,
                     lot_number=INICIAL_LOT,
-                    quantity=_decimal(product.stock_quantity),
+                    quantity=previo,
                 )
             )
             db.flush()

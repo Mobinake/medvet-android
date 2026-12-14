@@ -440,7 +440,17 @@ def update_payment(
     cuotas se confirman en la misma transacción y un reintento devuelve la
     respuesta original en vez de agregar otra fila. Una cuota nueva (otro cobro)
     necesita una clave nueva — #13.
+
+    Cualquier campo fuera de `note`/`payments` se rechaza con
+    `422 PAYMENT_INVALID`: el cliente distingue ese `code` del 422 de esquema — #79.
     """
+    extra = sorted(payload.model_extra or {})
+    if extra:
+        raise PaymentValidationError(
+            "El cobro sólo admite note y payments: "
+            f"campos no editables {', '.join(extra)}."
+        )
+
     key = request.headers.get("Idempotency-Key")
     request_hash = idempotency.fingerprint(payload.model_dump(mode="json"))
     if key:

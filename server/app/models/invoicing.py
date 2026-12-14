@@ -14,6 +14,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, Session, mapped_column, relationship
 
+from app.core.clinical import today_local
 from app.core.database import Base
 from app.models.base import TimestampMixin
 
@@ -58,7 +59,9 @@ class InvoiceSerie(TimestampMixin, Base):
 
     @property
     def vigente(self) -> bool:
-        hoy = date.today()
+        # why: la vigencia se evalúa con el día de la clínica; `date.today()` en
+        # el server UTC adelanta un día pasada la medianoche local — #79
+        hoy = today_local()
         return self.active and self.valid_from <= hoy <= self.valid_until
 
 

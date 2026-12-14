@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.core import idempotency
 from app.core.clinical import today_local
+from app.core.inventory import _clave_fifo
 from app.models.inventory import (
     INICIAL_LOT,
     InventoryCategory,
@@ -842,3 +843,131 @@ def test_inventario_requiere_permiso(
     assert client.get(f"{API}/products", headers=oficina).status_code == 200
     assert client.get(f"{API}/alerts", headers=vet).status_code == 403
     assert client.get(f"{API}/alerts", headers=oficina).status_code == 200
+
+
+def test_entrada_con_lote_inicial_no_duplica_el_lote_sintetico(
+    client: TestClient, db_session: Session, admin: dict[str, str]
+) -> None:
+    """El stock previo se suma al lote `INICIAL-SIN-LOTE`, no crea un segundo (#79)."""
+    category_id, unit_id = _catalogo(db_session)
+    producto = _producto(db_session, category_id, unit_id, stock="10")
+
+    r = _movimiento(client, admin, producto.id, "5", lot_number=INICIAL_LOT)
+    assert r.status_code == 201, r.text
+    assert r.json()["stock_after"] == "15.00"
+
+    # why: dos filas con el mismo `lot_number` violan
+    # uq_stock_batches_product_lot y la entrada terminaba en 409 — #79.
+    assert _lotes(db_session, producto.id) == {INICIAL_LOT: Decimal("15")}
+    db_session.refresh(producto)
+    assert Decimal(producto.stock_quantity) == Decimal("15")
+
+
+def test_lote_inicial_no_acepta_vencimiento(
+    client: TestClient, db_session: Session, admin: dict[str, str]
+) -> None:
+    """El lote sintético representa stock sin vencimiento: darle fecha lo vencería."""
+    category_id, unit_id = _catalogo(db_session)
+    producto = _producto(db_session, category_id, unit_id, stock="2")
+
+    r = _movimiento(
+        client,
+        admin,
+        producto.id,
+        "1",
+        lot_number=INICIAL_LOT,
+        expiry_date=(today_local() + timedelta(days=30)).isoformat(),
+    )
+    assert r.status_code == 422, r.text
+    assert r.json()["code"] == "INVALID_STOCK_MOVEMENT"
+    assert _lotes(db_session, producto.id) == {}
+
+
+def test_borrados_devuelven_409_si_el_commit_choca_con_una_fk(
+    client: TestClient,
+    db_session: Session,
+    admin: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Un producto/lote concurrente entre el COUNT y el commit es 409, no 500 (#79)."""
+    category_id, unit_id = _catalogo(db_session)
+    producto = _producto(db_session, category_id, unit_id)
+
+    def _choque(_self: Session) -> None:
+        raise IntegrityError("DELETE", {}, Exception("FOREIGN KEY constraint failed"))
+
+    monkeypatch.setattr(Session, "commit", _choque)
+    try:
+        for url in (
+            f"{API}/categories/{category_id}",
+            f"{API}/units/{unit_id}",
+            f"{API}/products/{producto.id}",
+        ):
+            r = client.delete(url, headers=admin)
+            assert r.status_code == 409, r.text
+    finally:
+        monkeypatch.undo()
+
+    # why: el rollback no puede dejar el catálogo borrado a medias — #79.
+    assert db_session.get(InventoryCategory, category_id) is not None
+    assert db_session.get(InventoryUnit, unit_id) is not None
+    assert db_session.get(Product, producto.id) is not None
+
+
+def test_stock_por_patch_devuelve_code_invalid_stock_movement(
+    client: TestClient, db_session: Session, admin: dict[str, str]
+) -> None:
+    """El cliente Android discrimina por `code`, no por el detalle (#79)."""
+    category_id, unit_id = _catalogo(db_session)
+    producto = _producto(db_session, category_id, unit_id, stock="3")
+
+    r = client.patch(
+        f"{API}/products/{producto.id}", json={"stock_quantity": "99"}, headers=admin
+    )
+    assert r.status_code == 422, r.text
+    assert r.json()["code"] == "INVALID_STOCK_MOVEMENT"
+
+    db_session.refresh(producto)
+    assert Decimal(producto.stock_quantity) == Decimal("3")
+
+
+def test_timestamps_de_inventario_salen_en_iso_utc(
+    client: TestClient, db_session: Session, admin: dict[str, str]
+) -> None:
+    """Room ordena por string ISO: sin sufijo `Z` el orden cambia entre motores (#79)."""
+    category_id, unit_id = _catalogo(db_session)
+    producto = _producto(db_session, category_id, unit_id, stock="4")
+
+    r = _movimiento(client, admin, producto.id, "2", lot_number="L-ISO")
+    assert r.status_code == 201, r.text
+    assert r.json()["date"].endswith("Z")
+    assert "+00:00" not in r.json()["date"]
+
+    detalle = client.get(f"{API}/products/{producto.id}", headers=admin).json()
+    for valor in (
+        detalle["product"]["created_at"],
+        detalle["product"]["updated_at"],
+        detalle["batches"][0]["created_at"],
+        detalle["movements"][0]["date"],
+    ):
+        assert valor.endswith("Z"), valor
+        assert "+00:00" not in valor
+
+
+def test_clave_fifo_normaliza_naive_y_aware() -> None:
+    """Un lote releído de SQLite (naive) y uno en memoria (aware) deben ordenarse."""
+    naive = StockBatch(
+        product_id=1,
+        lot_number="L-NAIVE",
+        quantity=Decimal("1"),
+        created_at=datetime(2026, 1, 1, 12, 0),
+    )
+    aware = StockBatch(
+        product_id=1,
+        lot_number="L-AWARE",
+        quantity=Decimal("1"),
+        created_at=datetime(2026, 1, 1, 15, 0, tzinfo=UTC),
+    )
+
+    ordenados = sorted([aware, naive], key=_clave_fifo)
+    assert [row.lot_number for row in ordenados] == ["L-NAIVE", "L-AWARE"]
