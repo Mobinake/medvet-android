@@ -1,8 +1,9 @@
 from datetime import date, datetime
 from decimal import Decimal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator
 
+from app.core.datetimes import iso_utc
 from app.models.payment import INSTALLMENT_CHOICES
 from app.schemas.invoicing import InvoiceOut
 
@@ -54,7 +55,9 @@ class PaymentIn(BaseModel):
 class PaymentUpdateIn(BaseModel):
     """Sólo nota y cuotas pendientes: importes y cuotas del cobro son inmutables."""
 
-    model_config = ConfigDict(extra="forbid")
+    # why: el endpoint convierte los campos extra en `422 PAYMENT_INVALID` (con
+    # `code`), no en el 422 de esquema de Pydantic — #79
+    model_config = ConfigDict(extra="allow")
 
     note: str | None = Field(default=None, max_length=2000)
     payments: list[PaymentRowIn] | None = None
@@ -94,6 +97,10 @@ class PaymentRegisterOut(BaseModel):
     payments: list[PaymentOut]
     services: list[PaymentServiceOut]
     created_at: datetime
+
+    @field_serializer("created_at")
+    def _serialize_timestamp(self, value: datetime) -> str:
+        return iso_utc(value)
 
 
 class UnpaidServiceOut(BaseModel):

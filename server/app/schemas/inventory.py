@@ -6,6 +6,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator
 
+from app.core.datetimes import iso_utc
+
 MovementType = Literal["entry", "sale", "adjustment", "loss"]
 
 _DECIMAL_FIELDS = (
@@ -150,6 +152,12 @@ class ProductOut(DecimalOut):
     created_at: datetime
     updated_at: datetime
 
+    @field_serializer("created_at", "updated_at")
+    def _serialize_timestamp(self, value: datetime) -> str:
+        # why: el delta sync y Room comparan strings ISO; sin sufijo `Z` un
+        # timestamp de PostgreSQL y uno de SQLite no se ordenan igual — #79
+        return iso_utc(value)
+
 
 class BatchOut(DecimalOut):
     model_config = ConfigDict(from_attributes=True)
@@ -161,6 +169,10 @@ class BatchOut(DecimalOut):
     quantity: Decimal
     created_at: datetime
     is_expired: bool
+
+    @field_serializer("created_at")
+    def _serialize_timestamp(self, value: datetime) -> str:
+        return iso_utc(value)
 
 
 class MovementIn(BaseModel):
@@ -190,6 +202,10 @@ class MovementOut(DecimalOut):
     date: datetime
     user_id: int | None = None
     stock_after: Decimal | None = None
+
+    @field_serializer("date")
+    def _serialize_timestamp(self, value: datetime) -> str:
+        return iso_utc(value)
 
 
 class ProductDetailOut(BaseModel):

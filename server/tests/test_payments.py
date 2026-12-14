@@ -957,3 +957,115 @@ def test_payment_methods_listado_y_alta(
 
     vacio = client.post(f"{API}/payment-methods", json={"name": "   "}, headers=headers)
     assert vacio.status_code == 422, vacio.text
+
+
+def test_created_at_del_cobro_sale_en_iso_utc(
+    client: TestClient,
+    auth_headers: Callable[[str, str], dict[str, str]],
+    admin_user,
+    admin_password: str,
+    escenario: dict[str, int],
+    db_session: Session,
+) -> None:
+    """Un timestamp sin `Z` se mezcla con los de PostgreSQL al sincronizar (#79)."""
+    headers = _headers(auth_headers, admin_user.username, admin_password)
+    vacuna = _vacuna(
+        db_session, escenario["animal_id"], escenario["vaccine_type_id"], costo="100.00"
+    )
+
+    r = _post_pago(client, headers, [vacuna.id])
+    assert r.status_code == 201, r.text
+
+    # why: al releerlo de la base el timestamp de SQLite vuelve naive; sin
+    # serializer no lleva `Z` y Room lo ordena distinto que el de PostgreSQL — #79.
+    detalle = client.get(f"{API}/payments/{r.json()['id']}", headers=headers)
+    assert detalle.status_code == 200, detalle.text
+    assert detalle.json()["created_at"].endswith("Z")
+    assert "+00:00" not in detalle.json()["created_at"]
+
+
+def test_patch_con_campo_extra_devuelve_payment_invalid(
+    client: TestClient,
+    db_session: Session,
+    auth_headers: Callable[[str, str], dict[str, str]],
+    admin_user,
+    admin_password: str,
+    escenario: dict[str, int],
+) -> None:
+    """El 422 de esquema no trae `code`; el cliente necesita distinguirlo (#79)."""
+    headers = _headers(auth_headers, admin_user.username, admin_password)
+    vacuna = _vacuna(
+        db_session, escenario["animal_id"], escenario["vaccine_type_id"], costo="100.00"
+    )
+    creado = _post_pago(client, headers, [vacuna.id])
+    assert creado.status_code == 201, creado.text
+
+    r = client.patch(
+        f"{API}/payments/{creado.json()['id']}",
+        json={"total": "1.00", "installment": 6},
+        headers=headers,
+    )
+    assert r.status_code == 422, r.text
+    assert r.json()["code"] == "PAYMENT_INVALID"
+    assert "total" in r.json()["detail"] and "installment" in r.json()["detail"]
+
+    # why: el rechazo no puede haber tocado el cobro — #79.
+    detalle = client.get(f"{API}/payments/{creado.json()['id']}", headers=headers)
+    assert detalle.status_code == 200, detalle.text
+    assert detalle.json()["total"] == "100.00"
+    assert detalle.json()["installment"] == 1
+
+
+def test_export_de_facturas_neutraliza_formulas(
+    client: TestClient,
+    db_session: Session,
+    auth_headers: Callable[[str, str], dict[str, str]],
+    admin_user,
+    admin_password: str,
+    escenario: dict[str, int],
+) -> None:
+    """Nombre, cédula y notas son texto libre: Excel no debe ejecutarlos (#79)."""
+    headers = _headers(auth_headers, admin_user.username, admin_password)
+    factura = Invoice(
+        serie_id=escenario["serie_id"],
+        number="=001-001-0000001",
+        date=today_local(),
+        client_id=escenario["client_id"],
+        client_name="=HYPERLINK(\"http://malicio.so\")",
+        client_cedula="+595981000000",
+        total_amount=Decimal("10.00"),
+        tax_amount=Decimal("0.00"),
+        exempt_amount=Decimal("10.00"),
+        notes="@SUM(1+1)",
+    )
+    db_session.add(factura)
+    db_session.commit()
+
+    export = client.get(f"{API}/invoicing/invoices/export", headers=headers)
+    assert export.status_code == 200, export.text
+    texto = export.content.decode("utf-8-sig")
+
+    assert "'=001-001-0000001" in texto
+    assert "'=HYPERLINK" in texto
+    assert "'+595981000000" in texto
+    assert "'@SUM(1+1)" in texto
+
+
+def test_serie_vigente_usa_el_dia_de_la_clinica(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`date.today()` en el server UTC adelanta un día pasada la medianoche local (#79)."""
+    serie = InvoiceSerie(
+        timbrado="99999999",
+        serie="001-009",
+        name="Vigencia",
+        start_number=1,
+        current_number=1,
+        valid_from=date(2026, 12, 13),
+        valid_until=date(2026, 12, 13),
+        active=True,
+    )
+
+    monkeypatch.setattr("app.models.invoicing.today_local", lambda: date(2026, 12, 13))
+    assert serie.vigente is True
+
+    monkeypatch.setattr("app.models.invoicing.today_local", lambda: date(2026, 12, 14))
+    assert serie.vigente is False
