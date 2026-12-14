@@ -1,5 +1,4 @@
 from datetime import date, datetime, timedelta
-from decimal import Decimal
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
@@ -10,8 +9,6 @@ from app.core.config import get_settings
 from app.models.animal import Animal
 from app.models.client import Client
 from app.models.service import Service, Vaccine
-
-_SIN_COSTO = Decimal("0")
 
 
 def normalize_phone(raw: str | None) -> str:
@@ -117,20 +114,20 @@ def _impagos(
     grupos: dict[int, dict],
     totales: dict[str, int],
 ) -> None:
-    """Servicios clínicos de Fase 3 con costo pendiente, no citas viejas (#47).
+    """Servicios impagos según `Service.unpaid_qs()`, no citas viejas (#47).
 
-    `Service.paid` es `service_cost == 0`; un servicio sin costo (`None`) no se
-    cobra y por eso tampoco se reclama.
+    La regla de cobro es la de Fase 4: un servicio con cobro completo o con
+    factura emitida no se reclama, aunque conserve su `service_cost` (#75).
     """
+    impagos = Service.unpaid_qs().with_only_columns(Service.id)
     filas = db.execute(
         select(Service.date, Animal, Client)
         .join(Animal, Service.animal_id == Animal.id)
         .join(Client, Animal.owner_id == Client.id)
         .where(
             Animal.is_deceased.is_(False),
-            Service.service_cost.is_not(None),
-            Service.service_cost > _SIN_COSTO,
             Service.date <= fin_impago,
+            Service.id.in_(impagos),
         )
         .options(selectinload(Client.contacts))
         .order_by(Client.name, Service.date, Service.id)
