@@ -80,7 +80,10 @@ fun SettingsScreen(
         )
 
         HorizontalDivider()
-        SettingsToolsSection()
+        SettingsToolsSection(
+            canExportClients = user.hasPermission(Permissions.CLIENT_VIEW),
+            canExportProducts = user.hasPermission(Permissions.INVENTORY_VIEW),
+        )
 
         if (user.hasPermission(Permissions.CONFIG_CLINIC_CHANGE)) {
             HorizontalDivider()
