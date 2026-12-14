@@ -139,9 +139,7 @@ def _crear_impago(
     return consulta
 
 
-@pytest.mark.parametrize("costo", ["0", None])
 def test_recordatorios_ignoran_servicios_sin_deuda(
-    costo: str | None,
     client: TestClient,
     db_session: Session,
     catalog_refs: dict[str, int],
@@ -150,9 +148,9 @@ def test_recordatorios_ignoran_servicios_sin_deuda(
     auth_headers: Callable[[str, str], dict[str, str]],
 ) -> None:
     headers = auth_headers(admin_user.username, admin_password)
-    owner = _crear_cliente(db_session, f"Dueno {costo}", cellphone="0981 111 111")
-    animal = _crear_animal(db_session, owner.id, catalog_refs, f"Mascota {costo}")
-    _crear_impago(db_session, animal.id, dia=_hoy() - timedelta(days=40), costo=costo)
+    owner = _crear_cliente(db_session, "Dueno 0", cellphone="0981 111 111")
+    animal = _crear_animal(db_session, owner.id, catalog_refs, "Mascota 0")
+    _crear_impago(db_session, animal.id, dia=_hoy() - timedelta(days=40), costo="0")
 
     respuesta = client.get(REMINDERS, headers=headers)
 
@@ -162,6 +160,29 @@ def test_recordatorios_ignoran_servicios_sin_deuda(
     assert cuerpo["boosters"] == 0
     assert cuerpo["unpaid"] == 0
     assert cuerpo["clients"] == 0
+
+
+def test_recordatorios_incluyen_servicio_sin_costo_no_facturado(
+    client: TestClient,
+    db_session: Session,
+    catalog_refs: dict[str, int],
+    admin_user: User,
+    admin_password: str,
+    auth_headers: Callable[[str, str], dict[str, str]],
+) -> None:
+    """Costo nulo sin cobro ni factura es impago, igual que `/payments/unpaid` (#75)."""
+    headers = auth_headers(admin_user.username, admin_password)
+    owner = _crear_cliente(db_session, "Dueno Sin Costo", cellphone="0981 111 111")
+    animal = _crear_animal(db_session, owner.id, catalog_refs, "Mascota Sin Costo")
+    _crear_impago(db_session, animal.id, dia=_hoy() - timedelta(days=40), costo=None)
+
+    respuesta = client.get(REMINDERS, headers=headers)
+
+    assert respuesta.status_code == 200, respuesta.text
+    cuerpo = respuesta.json()
+    assert cuerpo["unpaid"] == 1
+    assert cuerpo["clients"] == 1
+    assert "sigue impago" in cuerpo["items"][0]["message"]
 
 
 def test_recordatorios_respetan_ventanas_y_no_usan_catch_all(

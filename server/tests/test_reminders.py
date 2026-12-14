@@ -13,6 +13,8 @@ from app.core.whatsapp import normalize_phone
 from app.models.animal import Animal
 from app.models.appointment import Appointment
 from app.models.client import Client, ClientContact
+from app.models.invoicing import InvoiceSerie
+from app.models.payment import PaymentMethod
 from app.models.service import Consultation, ConsultationType, Vaccine, VaccineType
 from app.models.user import User
 
@@ -445,3 +447,56 @@ def test_impago_cubre_cualquier_servicio_clinico_sin_cobrar(
     cuerpo = respuesta.json()
     assert cuerpo["boosters"] == 0
     assert cuerpo["unpaid"] == 1
+
+
+def test_servicio_cobrado_y_facturado_deja_de_ser_impago(
+    client: TestClient,
+    db_session: Session,
+    catalog_refs: dict[str, int],
+    admin_user: User,
+    admin_password: str,
+    auth_headers: Callable[[str, str], dict[str, str]],
+) -> None:
+    """Regresión #75: cobrar y facturar saca el servicio de los recordatorios."""
+    headers = auth_headers(admin_user.username, admin_password)
+    owner = _crear_cliente(db_session, "Dueno Cobrado", cellphone="0981 111 111")
+    animal = _crear_animal(db_session, owner.id, catalog_refs, "Firulais")
+    consulta = _crear_impago(db_session, animal.id, dia=_hoy() - timedelta(days=35))
+    metodo = PaymentMethod(name="Efectivo")
+    serie = InvoiceSerie(
+        timbrado="12345678",
+        serie="001-001",
+        name="Principal",
+        start_number=1,
+        current_number=1,
+        valid_from=_hoy() - timedelta(days=30),
+        valid_until=_hoy() + timedelta(days=30),
+        active=True,
+    )
+    db_session.add_all([metodo, serie])
+    db_session.commit()
+
+    cobro = client.post(
+        "/api/v1/payments",
+        json={
+            "service_ids": [consulta.id],
+            "installment": 1,
+            "payments": [
+                {"payment_method_id": metodo.id, "date": _hoy().isoformat()}
+            ],
+        },
+        headers=headers,
+    )
+    assert cobro.status_code == 201, cobro.text
+    assert cobro.json()["fully_paid"] is True
+    db_session.refresh(consulta)
+    assert consulta.paid is True
+
+    respuesta = client.get(
+        API, params={"booster_days": 0, "unpaid_days": 30}, headers=headers
+    )
+
+    assert respuesta.status_code == 200, respuesta.text
+    cuerpo = respuesta.json()
+    assert cuerpo["unpaid"] == 0
+    assert cuerpo["items"] == []
