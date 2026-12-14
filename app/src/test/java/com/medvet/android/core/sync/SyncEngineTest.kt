@@ -1087,6 +1087,7 @@ private class FakeApi : MedVetApi {
 
     override suspend fun updatePayment(
         id: Int,
+        idempotencyKey: String?,
         body: com.medvet.android.data.remote.dto.PaymentUpdateDto,
     ): com.medvet.android.data.remote.dto.PaymentRegisterDto =
         throw UnsupportedOperationException("no usado")

@@ -207,3 +207,31 @@ def invitado_user(db_session: Session, invitado_password: str) -> User:
     db_session.commit()
     db_session.refresh(user)
     return user
+
+
+@pytest.fixture()
+def replay_ciego(monkeypatch: pytest.MonkeyPatch) -> Callable[[int], None]:
+    """Deja ciegas las primeras N lecturas de `idempotency.replay` del request.
+
+    why: la carrera entre el replay y el `SELECT ... FOR UPDATE` sólo ocurre con
+    READ COMMITTED de PostgreSQL y los tests corren en SQLite; leer el replay
+    como si la otra transacción todavía no hubiera confirmado la clave permite
+    verificar de forma determinista que el endpoint la re-evalúa tras el lock — #74
+    """
+    from app.core import idempotency
+
+    real = idempotency.replay
+
+    def _configurar(llamadas: int = 1) -> None:
+        contador = {"lecturas": 0}
+
+        def _replay(*args, **kwargs):
+            contador["lecturas"] += 1
+            if contador["lecturas"] <= llamadas:
+                return None
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(idempotency, "replay", _replay)
+
+    return _configurar
+

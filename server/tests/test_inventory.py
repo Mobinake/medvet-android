@@ -636,6 +636,36 @@ def test_idempotencia_de_movimiento(
     assert Decimal(producto.stock_quantity) == Decimal("4")
 
 
+def test_movimiento_con_la_clave_confirmada_por_otro_hilo_devuelve_el_201_original(
+    client: TestClient,
+    db_session: Session,
+    admin: dict[str, str],
+    replay_ciego: Callable[[int], None],
+) -> None:
+    """Carrera de la #74: el hilo que pierde no revalida el stock con datos viejos.
+
+    Sin el replay posterior a `lock_product`, el reintento de una venta de 6
+    sobre stock 10 lo validaba contra el stock que el otro hilo todavía no había
+    descontado y respondía 409 INSUFFICIENT_STOCK.
+    """
+    category_id, unit_id = _catalogo(db_session)
+    producto = _producto(db_session, category_id, unit_id, stock="10")
+    headers = {**admin, "Idempotency-Key": "mov-carrera-1"}
+
+    primero = _movimiento(client, headers, producto.id, "-6", "sale")
+    assert primero.status_code == 201, primero.text
+
+    replay_ciego(1)
+    reintento = _movimiento(client, headers, producto.id, "-6", "sale")
+
+    assert reintento.status_code == 201, reintento.text
+    assert reintento.json() == primero.json()
+    movimientos = db_session.scalars(
+        select(StockMovement).where(StockMovement.product_id == producto.id)
+    ).all()
+    assert len(movimientos) == 1
+    db_session.refresh(producto)
+    assert Decimal(producto.stock_quantity) == Decimal("4")
 
 
 def test_alta_de_producto_reintentable_con_la_misma_clave(

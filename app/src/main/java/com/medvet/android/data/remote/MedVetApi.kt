@@ -299,7 +299,11 @@ interface MedVetApi {
     suspend fun payment(@Path("id") id: Int): PaymentRegisterDto
 
     @PATCH("api/v1/payments/{id}")
-    suspend fun updatePayment(@Path("id") id: Int, @Body body: PaymentUpdateDto): PaymentRegisterDto
+    suspend fun updatePayment(
+        @Path("id") id: Int,
+        @Header("Idempotency-Key") idempotencyKey: String?,
+        @Body body: PaymentUpdateDto,
+    ): PaymentRegisterDto
 
     @GET("api/v1/payment-methods")
     suspend fun paymentMethods(): List<PaymentMethodDto>
