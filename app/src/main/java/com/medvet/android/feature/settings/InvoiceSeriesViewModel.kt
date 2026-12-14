@@ -57,7 +57,7 @@ class InvoiceSeriesViewModel @Inject constructor(
     }
 
     fun save(existingId: Int?, draft: InvoiceSerieDraft) {
-        val invalid = validate(draft)
+        val invalid = validate(existingId, draft)
         if (invalid != null) {
             _state.update { it.copy(errorRes = invalid) }
             return
@@ -106,7 +106,7 @@ class InvoiceSeriesViewModel @Inject constructor(
         _state.update { it.copy(errorRes = null) }
     }
 
-    private fun validate(draft: InvoiceSerieDraft): Int? {
+    private fun validate(existingId: Int?, draft: InvoiceSerieDraft): Int? {
         if (draft.timbrado.isBlank() || draft.serie.isBlank() || draft.name.isBlank()) {
             return R.string.invoicing_series_invalid
         }
@@ -114,6 +114,11 @@ class InvoiceSeriesViewModel @Inject constructor(
         val until = parseDate(draft.validUntil) ?: return R.string.invoicing_series_invalid
         if (from > until) return R.string.invoicing_series_invalid
         if (draft.startNumber < 0) return R.string.invoicing_series_invalid
+        // why: al editar, un currentNumber vacio viajaria como `"current_number": null`
+        // (Json con explicitNulls) y el PATCH no tiene de donde inferirlo — #73
+        if (existingId != null && draft.currentNumber == null) {
+            return R.string.invoicing_series_current_required
+        }
         if (draft.currentNumber != null && draft.currentNumber < draft.startNumber) {
             return R.string.invoicing_series_invalid
         }

@@ -106,6 +106,19 @@ class InvoiceSeriesViewModelTest {
     }
 
     @Test
+    fun `editar sin numero actual no manda el PATCH`() = runTest {
+        val viewModel = InvoiceSeriesViewModel(repository)
+        advanceUntilIdle()
+
+        viewModel.save(existingId = 7, draft = draft().copy(currentNumber = null))
+        advanceUntilIdle()
+
+        assertEquals(R.string.invoicing_series_current_required, viewModel.state.value.errorRes)
+        assertTrue(api.updatedInvoiceSeries.isEmpty())
+        assertFalse(viewModel.state.value.saving)
+    }
+
+    @Test
     fun `eliminar una serie la borra en el servidor`() = runTest {
         val viewModel = InvoiceSeriesViewModel(repository)
         advanceUntilIdle()

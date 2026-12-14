@@ -138,6 +138,11 @@ data class InvoiceSerieWriteDto(
     val active: Boolean = true,
 )
 
+/**
+ * why: el Json de la app serializa `explicitNulls`, y el PATCH de serie rechaza con 422 un `null`
+ * en las columnas `nullable=False` del servidor; el ViewModel exige `currentNumber` al editar para
+ * que el cuerpo nunca lo lleve nulo — #73
+ */
 @Serializable
 data class InvoiceSeriePatchDto(
     val timbrado: String? = null,

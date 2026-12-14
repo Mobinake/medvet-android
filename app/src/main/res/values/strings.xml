@@ -313,6 +313,7 @@
     <string name="invoicing_series_inactive">Inactiva</string>
     <string name="invoicing_series_saved">Serie guardada.</string>
     <string name="invoicing_series_invalid">Completá timbrado, serie, nombre y vigencia.</string>
+    <string name="invoicing_series_current_required">Indicá el número actual: al editar una serie no puede quedar vacío.</string>
     <string name="invoicing_error_number_regression">El número actual no puede retroceder.</string>
     <string name="invoicing_error_serie_in_use">La serie tiene facturas emitidas y no se puede eliminar.</string>
     <string name="settings_invoicing_series">Series de facturación (timbrado)</string>
