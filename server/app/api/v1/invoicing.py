@@ -45,13 +45,46 @@ CSV_HEADERS = (
     "Notas",
 )
 
+# why: todas las columnas editables de InvoiceSerie son `nullable=False`; un null
+# explícito no significa "vaciar el campo" sino un error del cliente que antes
+# terminaba en un 500 por TypeError o en un 409 de timbrado duplicado — #73
+SERIE_NO_NULLABLES = frozenset(
+    {
+        "timbrado",
+        "serie",
+        "name",
+        "start_number",
+        "current_number",
+        "valid_from",
+        "valid_until",
+        "active",
+    }
+)
+
 
 def _invalid(detail: str) -> HTTPException:
     return HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=detail)
 
 
-def _get_serie(db: Session, serie_id: int) -> InvoiceSerie:
-    serie = db.get(InvoiceSerie, serie_id)
+def _get_serie(db: Session, serie_id: int, *, lock: bool = False) -> InvoiceSerie:
+    if lock:
+        # why: el PATCH valida `current_number` contra el número confirmado y
+        # next_invoice_number lo incrementa en paralelo; sin el lock las dos
+        # transacciones leen el mismo valor y el PATCH pisa el avance con un
+        # número ya emitido. `populate_existing` descarta la copia cacheada en
+        # la sesión — #73
+        serie = (
+            db.execute(
+                select(InvoiceSerie)
+                .where(InvoiceSerie.id == serie_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+            .scalars()
+            .first()
+        )
+    else:
+        serie = db.get(InvoiceSerie, serie_id)
     if serie is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Serie de facturación inexistente."
@@ -152,8 +185,12 @@ def update_serie(
     db: Annotated[Session, Depends(get_db)],
     _: Annotated[User, Depends(require_permission(CHANGE_SERIE))],
 ) -> InvoiceSerie:
-    serie = _get_serie(db, serie_id)
     datos = payload.model_dump(exclude_unset=True)
+    for campo, valor in datos.items():
+        if valor is None and campo in SERIE_NO_NULLABLES:
+            raise _invalid(f"El campo {campo} no puede ser nulo.")
+
+    serie = _get_serie(db, serie_id, lock=True)
 
     if "current_number" in datos and datos["current_number"] < serie.current_number:
         # why: rebobinar el correlativo reutiliza números de factura ya emitidos
