@@ -82,13 +82,7 @@ class ChargeViewModel @Inject constructor(
 
     fun setInstallment(value: Int) {
         if (value !in PaymentMath.INSTALLMENTS) return
-        _state.update {
-            it.copy(
-                installment = value,
-                installmentValues = PaymentMath.installmentValues(total, value),
-                errorRes = null,
-            )
-        }
+        _state.update { it.copy(installment = value, errorRes = null) }
         recalculate()
     }
 
@@ -207,11 +201,23 @@ class ChargeViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Recalcula el total final y el desglose de cuotas sobre ese total.
+     *
+     * why: las cuotas se cobran sobre el total con descuento/recargo aplicado; calcularlas con el
+     * `total` base dejaba un desglose que no sumaba lo que se registra — #77
+     */
     private fun recalculate() {
         _state.update { current ->
             val parsed = parseAdjustment(current)
             if (parsed is ParsedAdjustment.Invalid) {
-                current.copy(adjustmentErrorRes = R.string.payment_adjustment_invalid)
+                current.copy(
+                    adjustmentErrorRes = R.string.payment_adjustment_invalid,
+                    installmentValues = PaymentMath.installmentValues(
+                        PaymentMath.parseMoney(current.totalFinal),
+                        current.installment,
+                    ),
+                )
             } else {
                 val value = (parsed as? ParsedAdjustment.Value)?.amount
                 val problem = PaymentMath.adjustmentProblem(total, value)
@@ -220,9 +226,17 @@ class ChargeViewModel @Inject constructor(
                     AdjustmentProblem.NEGATIVE_TOTAL -> R.string.payment_adjustment_negative
                     null -> null
                 }
+                // why: con un ajuste rechazado se conserva el ultimo total final valido para que
+                // el desglose siga cerrando contra lo que se va a cobrar — #77
+                val totalFinal = if (errorRes == null) {
+                    PaymentMath.totalFinal(total, value)
+                } else {
+                    PaymentMath.parseMoney(current.totalFinal)
+                }
                 current.copy(
                     adjustmentErrorRes = errorRes,
-                    totalFinal = PaymentMath.formatMoney(PaymentMath.totalFinal(total, value)),
+                    totalFinal = PaymentMath.formatMoney(totalFinal),
+                    installmentValues = PaymentMath.installmentValues(totalFinal, current.installment),
                 )
             }
         }

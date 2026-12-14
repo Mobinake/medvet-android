@@ -65,13 +65,28 @@ object PaymentMath {
     }
 
     /**
+     * Cuota regular del cobro: total / cuotas a centavos.
+     *
+     * why: con HALF_UP una cuota chica (0.03 en 6) redondeaba a 0.01 y la ultima quedaba en
+     * negativo; si la cuota redondeada no deja lugar a las restantes se trunca, igual que
+     * `installment_value` de `app/core/billing.py` — #77
+     */
+    private fun regularInstallment(total: BigDecimal, installment: Int): BigDecimal {
+        val regular = total.divide(BigDecimal(installment), 2, RoundingMode.HALF_UP)
+        if (regular.multiply(BigDecimal(installment - 1)) > total) {
+            return total.divide(BigDecimal(installment), 2, RoundingMode.DOWN)
+        }
+        return regular
+    }
+
+    /**
      * Cuotas que suman exactamente el total: la cuota regular es total/cuotas redondeada a centavos
      * y la ultima absorbe el residuo (100 / 3 -> 33,33 + 33,33 + 33,34).
      */
     fun installmentValues(total: BigDecimal, installment: Int): List<String> {
         require(installment in 1..MAX_INSTALLMENTS) { "Cuotas invalidas: $installment" }
         val normalized = total.setScale(2, RoundingMode.HALF_UP)
-        val regular = normalized.divide(BigDecimal(installment), 2, RoundingMode.HALF_UP)
+        val regular = regularInstallment(normalized, installment)
         val values = MutableList(installment - 1) { regular }
         values += normalized.subtract(regular.multiply(BigDecimal(installment - 1)))
         return values.map { it.setScale(2, RoundingMode.HALF_UP).toPlainString() }

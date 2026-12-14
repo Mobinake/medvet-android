@@ -26,6 +26,10 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.medvet.android.R
 import com.medvet.android.data.repository.PaymentMath
+import kotlinx.coroutines.delay
+
+/** Tiempo que el aviso de guardado queda visible antes de consumirse. */
+private const val SAVED_CONFIRMATION_VISIBLE_MS = 3_000L
 
 @Composable
 fun PaymentDetailScreen(
@@ -34,8 +38,13 @@ fun PaymentDetailScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
 
+    // why: consumir el aviso en el mismo frame lo borraba antes del primer dibujo; se mantiene
+    // visible unos segundos y recien despues se limpia — #77
     LaunchedEffect(state.noteSaved) {
-        if (state.noteSaved) viewModel.consumeNoteSaved()
+        if (state.noteSaved) {
+            delay(SAVED_CONFIRMATION_VISIBLE_MS)
+            viewModel.consumeNoteSaved()
+        }
     }
 
     Column(

@@ -151,7 +151,12 @@ private fun UnpaidRow(
                 .padding(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Checkbox(checked = selected, onCheckedChange = { onToggle() })
+            val settled = row.paymentId != null
+            Checkbox(
+                checked = selected,
+                onCheckedChange = if (settled) null else { { onToggle() } },
+                enabled = !settled,
+            )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "${stringResource(serviceTypeLabelRes(row.serviceType))} · ${row.animalName}",

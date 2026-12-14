@@ -10,7 +10,9 @@ import com.medvet.android.testing.FakeMedVetApi
 import com.medvet.android.testing.FakePaymentDao
 import com.medvet.android.testing.httpError
 import com.medvet.android.testing.savedStateHandleFor
+import java.io.IOException
 import java.time.LocalDate
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -136,6 +138,40 @@ class PaymentDetailViewModelTest {
             repository,
             savedStateHandleFor(PaymentDetailRoute(paymentId = 100)),
         )
+
+    @Test
+    fun `mientras el refresh de red sigue en vuelo el detalle sigue cargando`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        api.paymentGate = gate
+
+        val viewModel = viewModel()
+        advanceUntilIdle()
+
+        assertNull(viewModel.state.value.payment)
+        assertTrue(
+            "con la red en vuelo no debe mostrar 'no encontrado'",
+            viewModel.state.value.loading,
+        )
+
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(100, viewModel.state.value.payment?.id)
+        assertFalse(viewModel.state.value.loading)
+    }
+
+    @Test
+    fun `si el refresh falla sin cache el detalle sale de carga con el error`() = runTest {
+        api.paymentError = IOException("sin red")
+
+        val viewModel = viewModel()
+        advanceUntilIdle()
+
+        val state = viewModel.state.value
+        assertNull(state.payment)
+        assertFalse(state.loading)
+        assertEquals(R.string.payment_error_offline, state.errorRes)
+    }
 
     @Test
     fun `la nota sigue al servidor mientras no haya edicion del usuario`() = runTest {

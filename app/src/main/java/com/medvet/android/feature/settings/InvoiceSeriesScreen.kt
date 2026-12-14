@@ -33,6 +33,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.medvet.android.R
 import com.medvet.android.data.remote.dto.InvoiceSerieDto
 import com.medvet.android.data.repository.InvoiceSerieDraft
+import kotlinx.coroutines.delay
+
+/** Tiempo que el aviso de guardado queda visible antes de consumirse. */
+private const val SAVED_CONFIRMATION_VISIBLE_MS = 3_000L
 
 @Composable
 fun InvoiceSeriesScreen(
@@ -55,8 +59,9 @@ fun InvoiceSeriesScreen(
         if (state.saved) {
             creating = false
             editorId = null
-            // why: el flag se consume al manejarlo; si no, una recomposicion o rotacion vuelve a
-            // cerrar el dialogo y deja el aviso de guardado pegado — #14
+            // why: consumir el flag en el mismo frame ocultaba el aviso de guardado antes del
+            // primer dibujo; se muestra unos segundos y recien despues se limpia — #77
+            delay(SAVED_CONFIRMATION_VISIBLE_MS)
             viewModel.consumeSaved()
         }
     }
