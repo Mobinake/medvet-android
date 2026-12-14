@@ -527,7 +527,11 @@ class FakeMedVetApi : MedVetApi {
         return paymentResult.copy(id = id)
     }
 
-    override suspend fun updatePayment(id: Int, body: PaymentUpdateDto): PaymentRegisterDto {
+    override suspend fun updatePayment(
+        id: Int,
+        idempotencyKey: String?,
+        body: PaymentUpdateDto,
+    ): PaymentRegisterDto {
         paymentUpdates += id to body
         paymentUpdateError?.let { throw it }
         return paymentResult.copy(id = id)

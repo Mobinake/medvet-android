@@ -259,21 +259,29 @@ class PaymentRepository @Inject constructor(
     suspend fun addInstallments(
         id: Int,
         rows: List<PaymentInstallmentDraft>,
+        idempotencyKey: String = UUID.randomUUID().toString(),
     ): Result<PaymentRegisterDto> = withContext(dispatcher) {
         val body = PaymentUpdateDto(
             payments = rows.map { PaymentRowWriteDto(it.paymentMethodId, it.date) },
         )
-        runApi { api.updatePayment(id, body) }.map { dto ->
+        // why: la clave viaja en el PATCH para que reintentar la misma cuota devuelva la
+        // respuesta original en vez de registrar otra fila; quien reintenta pasa la misma — #74
+        runApi { api.updatePayment(id, idempotencyKey, body) }.map { dto ->
             cacheOrKeep(dto)
             dto
         }
     }
 
-    suspend fun updateNote(id: Int, note: String): Result<PaymentRegisterDto> = withContext(dispatcher) {
-        runApi { api.updatePayment(id, PaymentUpdateDto(note = note.trim())) }.map { dto ->
-            cacheOrKeep(dto)
-            dto
-        }
+    suspend fun updateNote(
+        id: Int,
+        note: String,
+        idempotencyKey: String = UUID.randomUUID().toString(),
+    ): Result<PaymentRegisterDto> = withContext(dispatcher) {
+        runApi { api.updatePayment(id, idempotencyKey, PaymentUpdateDto(note = note.trim())) }
+            .map { dto ->
+                cacheOrKeep(dto)
+                dto
+            }
     }
 
     /**

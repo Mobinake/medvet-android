@@ -164,6 +164,20 @@ def _registrar_pago(db: Session, register: PaymentRegister, fila: PaymentRowIn) 
     return pago
 
 
+def lock_services(db: Session, service_ids: list[int]) -> None:
+    """Bloquea las filas de servicio del cobro antes de validar reglas de negocio.
+
+    why: sin lock, dos hilos con la misma Idempotency-Key leían el estado
+    anterior al commit del otro y el que perdía respondía 409 en vez del
+    resultado original; el lock los serializa — #74
+    """
+    if not service_ids:
+        return
+    # why: el lock va sin joins — un FOR UPDATE sobre el lado nullable de un
+    # LEFT JOIN revienta en PostgreSQL — #13.
+    db.execute(select(Service.id).where(Service.id.in_(service_ids)).with_for_update()).all()
+
+
 def build_payment(db: Session, payload: PaymentIn) -> PaymentRegister:
     """Registra el cobro completo en la transacción abierta por el caller.
 
@@ -172,9 +186,7 @@ def build_payment(db: Session, payload: PaymentIn) -> PaymentRegister:
     (o deja el cobro sin factura si sólo hay timbrado placeholder).
     """
     ids = payload.service_ids
-    # why: el lock va sin joins — un FOR UPDATE sobre el lado nullable de un LEFT
-    # JOIN revienta en PostgreSQL — #13.
-    db.execute(select(Service.id).where(Service.id.in_(ids)).with_for_update()).all()
+    lock_services(db, ids)
 
     filas = db.execute(
         select(Service, Animal.name, Animal.owner_id)
@@ -388,6 +400,24 @@ def create_payment(
         if cached is not None:
             return JSONResponse(status_code=cached.status_code, content=cached.body)
 
+    # why: el lock va antes del replay y de las reglas de negocio; el replay que
+    # sigue sólo puede leer la clave que el otro hilo confirmó al soltar el
+    # lock, así el reintento devuelve el 201 original y no un 409 — #74
+    lock_services(db, payload.service_ids)
+    if key:
+        cached = idempotency.replay(
+            db,
+            key=key,
+            user_id=user.id,
+            method=request.method,
+            path=request.url.path,
+            request_hash=request_hash,
+        )
+        if cached is not None:
+            return JSONResponse(status_code=cached.status_code, content=cached.body)
+
+    # why: build_payment vuelve a pedir el mismo FOR UPDATE; dentro de la misma
+    # transacción el segundo pedido no bloquea ni cambia el resultado — #74
     register = build_payment(db, payload)
     body = _register_out(db, register).model_dump(mode="json")
 
@@ -410,6 +440,20 @@ def create_payment(
         db.commit()
     except IntegrityError as exc:
         db.rollback()
+        if key:
+            # why: otra corrida confirmó la misma clave entre el último replay y
+            # el commit; se devuelve su resultado ya guardado en vez de un 409
+            # genérico — #74
+            cached = idempotency.replay(
+                db,
+                key=key,
+                user_id=user.id,
+                method=request.method,
+                path=request.url.path,
+                request_hash=request_hash,
+            )
+            if cached is not None:
+                return JSONResponse(status_code=cached.status_code, content=cached.body)
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="No se pudo registrar el cobro: datos en conflicto.",
@@ -466,6 +510,19 @@ def update_payment(
             return JSONResponse(status_code=cached.status_code, content=cached.body)
 
     register = _get_register(db, payment_id, lock=True)
+    if key:
+        # why: el lock ya serializó contra el otro hilo; recién ahora el replay
+        # ve la clave que éste confirmó y devuelve su respuesta original — #74
+        cached = idempotency.replay(
+            db,
+            key=key,
+            user_id=user.id,
+            method=request.method,
+            path=request.url.path,
+            request_hash=request_hash,
+        )
+        if cached is not None:
+            return JSONResponse(status_code=cached.status_code, content=cached.body)
 
     if payload.note is not None:
         register.note = payload.note

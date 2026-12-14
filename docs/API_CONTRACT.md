@@ -370,7 +370,7 @@ Rechazos:
 | `GET` | `/api/v1/payments/unpaid` | `payment.view_paymentregister` | `date_from`, `date_to`, `client_id`, `limit` (500, 1–500), `offset` → `[UnpaidServiceOut]`. |
 | `POST` | `/api/v1/payments` | `payment.add_paymentregister` | `PaymentIn {service_ids[], installment 1..6, discount_or_increase?, note, payments[{payment_method_id, date}]}`; `Idempotency-Key` opcional; `201 PaymentRegisterOut`. |
 | `GET` | `/api/v1/payments/{id}` | `payment.view_paymentregister` | `PaymentRegisterOut`. |
-| `PATCH` | `/api/v1/payments/{id}` | `payment.change_paymentregister` | Sólo `note` y cuotas pendientes (`payments[]`); cualquier campo extra (`total`, `installment`, …) → `422 PAYMENT_INVALID`. |
+| `PATCH` | `/api/v1/payments/{id}` | `payment.change_paymentregister` | Sólo `note` y cuotas pendientes (`payments[]`); cualquier campo extra (`total`, `installment`, …) → `422 PAYMENT_INVALID`. `Idempotency-Key` opcional: un reintento con la misma clave y cuerpo devuelve el `200` original sin agregar otra cuota. |
 | `GET` | `/api/v1/payment-methods` | `payment.view_paymentmethod` | `[PaymentMethodOut]`. |
 | `POST` | `/api/v1/payment-methods` | `payment.add_paymentmethod` | `{name}`; `201`. |
 | `GET` | `/api/v1/invoicing/series` | `invoicing.view_invoiceserie` | `[InvoiceSerieOut]`. |
