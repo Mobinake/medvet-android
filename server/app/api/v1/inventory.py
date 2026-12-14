@@ -15,8 +15,9 @@ from sqlalchemy.orm import Session, joinedload
 from app.api.deps import require_permission
 from app.core import idempotency
 from app.core.clinical import today_local
+from app.core.csv_cells import csv_cell
 from app.core.database import get_db
-from app.core.errors import DomainError, InsufficientStockError
+from app.core.errors import DomainError, InsufficientStockError, InvalidMovementError
 from app.core.inventory import aplicar_movimiento, batches_fifo, lock_product, validar_movimiento
 from app.models.inventory import (
     InventoryCategory,
@@ -61,8 +62,6 @@ ADD_MOVEMENT = "inventory.add_stockmovement"
 
 EXPIRING_DAYS = 30
 PRODUCT_DETAIL_MOVEMENTS = 50
-
-_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 
 
 def _invalid(detail: str) -> HTTPException:
@@ -191,7 +190,9 @@ def delete_category(
             detail=f"La categoría está en uso por {en_uso} producto(s).",
         )
     db.delete(category)
-    db.commit()
+    # why: el COUNT y el DELETE no son atómicos; un producto que entre en el
+    # medio hace fallar la FK en el commit. Es un conflicto (409), no un 500 — #79
+    _commit(db, "No se pudo borrar la categoría: tiene productos asociados.")
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -248,7 +249,9 @@ def delete_unit(
             detail=f"La unidad está en uso por {en_uso} producto(s).",
         )
     db.delete(unit)
-    db.commit()
+    # why: mismo caso que la categoría: la FK puede rechazar el borrado entre el
+    # COUNT y el commit y eso es un 409, no un 500 — #79
+    _commit(db, "No se pudo borrar la unidad: tiene productos asociados.")
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -289,13 +292,6 @@ def list_products(
     return list(db.scalars(stmt).unique().all())
 
 
-def _csv_cell(value: object) -> str:
-    text = "" if value is None else str(value)
-    if text.startswith(_FORMULA_PREFIXES):
-        return "'" + text
-    return text
-
-
 @router.get("/products/export")
 def export_products_csv(
     db: Annotated[Session, Depends(get_db)],
@@ -324,15 +320,15 @@ def export_products_csv(
     for product in products:
         writer.writerow(
             [
-                _csv_cell(product.name),
-                _csv_cell(product.category_name),
-                _csv_cell(product.unit_name),
-                _csv_cell(f"{Decimal(product.cost_price):.2f}"),
-                _csv_cell(f"{Decimal(product.sale_price):.2f}"),
-                _csv_cell(f"{Decimal(product.stock_quantity):.2f}"),
-                _csv_cell(f"{Decimal(product.min_stock):.2f}"),
-                _csv_cell(product.barcode or ""),
-                _csv_cell("Sí" if product.is_medication else "No"),
+                csv_cell(product.name),
+                csv_cell(product.category_name),
+                csv_cell(product.unit_name),
+                csv_cell(f"{Decimal(product.cost_price):.2f}"),
+                csv_cell(f"{Decimal(product.sale_price):.2f}"),
+                csv_cell(f"{Decimal(product.stock_quantity):.2f}"),
+                csv_cell(f"{Decimal(product.min_stock):.2f}"),
+                csv_cell(product.barcode or ""),
+                csv_cell("Sí" if product.is_medication else "No"),
             ],
         )
     buffer.seek(0)
@@ -454,7 +450,9 @@ def update_product(
     # why: el stock es la suma de lotes/movimientos; editarlo por PATCH salta
     # el ledger de inventario y deja la trazabilidad inconsistente — #15.
     if "stock_quantity" in payload.model_fields_set:
-        raise _invalid(
+        # why: el cliente Android depende del `code` para distinguir este
+        # rechazo de un 422 de esquema (docs/API_CONTRACT.md §2.14) — #79
+        raise InvalidMovementError(
             "El stock no se modifica directamente: registrá un movimiento "
             "(entrada/venta/ajuste/pérdida).",
         )
@@ -500,7 +498,12 @@ def delete_product(
             detail="El producto tiene historial de stock: desactivalo en vez de borrarlo.",
         )
     db.delete(product)
-    db.commit()
+    # why: un movimiento o un lote concurrente puede entrar entre el COUNT y el
+    # commit; la FK lo rechaza y corresponde 409, no un 500 — #79
+    _commit(
+        db,
+        "El producto tiene historial de stock: desactivalo en vez de borrarlo.",
+    )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

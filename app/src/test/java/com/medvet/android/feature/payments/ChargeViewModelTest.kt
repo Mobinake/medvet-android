@@ -1,12 +1,13 @@
 package com.medvet.android.feature.payments
 
-import androidx.lifecycle.SavedStateHandle
 import com.medvet.android.R
 import com.medvet.android.data.remote.dto.PaymentMethodDto
 import com.medvet.android.data.repository.PaymentRepository
+import com.medvet.android.feature.shell.ChargeRoute
 import com.medvet.android.testing.FakeMedVetApi
 import com.medvet.android.testing.FakePaymentDao
 import com.medvet.android.testing.httpError
+import com.medvet.android.testing.savedStateHandleFor
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -22,7 +23,16 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+/**
+ * why: el ViewModel deserializa la ruta con `toRoute()`, que decodifica los argumentos a través de
+ * un `Bundle`; en JVM puro los stubs de `android.os` lanzan "not mocked" — #72
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
 @OptIn(ExperimentalCoroutinesApi::class)
 class ChargeViewModelTest {
     private val dispatcher = StandardTestDispatcher()
@@ -53,6 +63,8 @@ class ChargeViewModelTest {
         val state = viewModel.state.value
         assertEquals(listOf(10, 11), state.serviceIds)
         assertEquals("100000.00", state.total)
+        assertEquals(3, state.clientId)
+        assertEquals("Ana Vera", state.clientName)
         assertEquals(1, state.installment)
         assertEquals(listOf("100000.00"), state.installmentValues)
         assertEquals(2, state.methods.size)
@@ -217,16 +229,8 @@ class ChargeViewModelTest {
 
     @Test
     fun `sin servicios la pantalla arranca bloqueada`() = runTest {
-        val handle = SavedStateHandle(
-            mapOf(
-                "service_ids" to "",
-                "total" to "0.00",
-                "client_id" to 3,
-                "client_name" to "Ana Vera",
-            ),
-        )
+        val viewModel = viewModel(serviceIds = "", total = "0.00")
 
-        val viewModel = ChargeViewModel(repository, handle)
         advanceUntilIdle()
         viewModel.confirm()
         advanceUntilIdle()
@@ -248,15 +252,20 @@ class ChargeViewModelTest {
         assertEquals(9, viewModel.state.value.selectedMethodId ?: 0)
     }
 
-    private fun viewModel(): ChargeViewModel {
-        val handle = SavedStateHandle(
-            mapOf(
-                "service_ids" to "10,11",
-                "total" to "100000.00",
-                "client_id" to 3,
-                "client_name" to "Ana Vera",
+    private fun viewModel(
+        serviceIds: String = "10,11",
+        total: String = "100000.00",
+        clientId: Int = 3,
+        clientName: String = "Ana Vera",
+    ): ChargeViewModel = ChargeViewModel(
+        repository,
+        savedStateHandleFor(
+            ChargeRoute(
+                serviceIds = serviceIds,
+                total = total,
+                clientId = clientId,
+                clientName = clientName,
             ),
-        )
-        return ChargeViewModel(repository, handle)
-    }
+        ),
+    )
 }

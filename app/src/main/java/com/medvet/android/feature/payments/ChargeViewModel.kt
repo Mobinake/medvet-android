@@ -3,6 +3,7 @@ package com.medvet.android.feature.payments
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.navigation.toRoute
 import com.medvet.android.R
 import com.medvet.android.data.local.PaymentMethodEntity
 import com.medvet.android.data.repository.AdjustmentProblem
@@ -10,6 +11,7 @@ import com.medvet.android.data.repository.PaymentDraft
 import com.medvet.android.data.repository.PaymentInstallmentDraft
 import com.medvet.android.data.repository.PaymentMath
 import com.medvet.android.data.repository.PaymentRepository
+import com.medvet.android.feature.shell.ChargeRoute
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.math.BigDecimal
 import java.time.LocalDate
@@ -52,17 +54,17 @@ class ChargeViewModel @Inject constructor(
     private val repository: PaymentRepository,
     savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
-    private val serviceIds: List<Int> = savedStateHandle.get<String>(KEY_SERVICES)
-        .orEmpty()
+    private val route: ChargeRoute = savedStateHandle.toRoute()
+    private val serviceIds: List<Int> = route.serviceIds
         .split(',')
         .mapNotNull { it.trim().toIntOrNull() }
-    private val total: BigDecimal = PaymentMath.parseMoney(savedStateHandle.get<String>(KEY_TOTAL))
+    private val total: BigDecimal = PaymentMath.parseMoney(route.total)
 
     private val _state = MutableStateFlow(
         ChargeUiState(
             serviceIds = serviceIds,
-            clientId = savedStateHandle.get<Int>(KEY_CLIENT_ID) ?: 0,
-            clientName = savedStateHandle.get<String>(KEY_CLIENT_NAME).orEmpty(),
+            clientId = route.clientId,
+            clientName = route.clientName,
             total = PaymentMath.formatMoney(total),
             installmentValues = PaymentMath.installmentValues(total, 1),
             totalFinal = PaymentMath.formatMoney(total),
@@ -237,12 +239,5 @@ class ChargeViewModel @Inject constructor(
         data object Blank : ParsedAdjustment
         data object Invalid : ParsedAdjustment
         data class Value(val amount: BigDecimal) : ParsedAdjustment
-    }
-
-    private companion object {
-        const val KEY_SERVICES = "service_ids"
-        const val KEY_TOTAL = "total"
-        const val KEY_CLIENT_ID = "client_id"
-        const val KEY_CLIENT_NAME = "client_name"
     }
 }

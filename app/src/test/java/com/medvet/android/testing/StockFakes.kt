@@ -49,6 +49,8 @@ class FakeInventoryApi : InventoryApi {
 
     val productQueries = mutableListOf<String?>()
     val productCategories = mutableListOf<Int?>()
+    val productLimits = mutableListOf<Int>()
+    val productOffsets = mutableListOf<Int>()
     val createdRequests = mutableListOf<ProductInDto>()
     val patchRequests = mutableListOf<Pair<Int, ProductUpdateDto>>()
     val deactivateRequests = mutableListOf<Pair<Int, ProductPatchDto>>()
@@ -85,7 +87,10 @@ class FakeInventoryApi : InventoryApi {
         failIfNeeded()
         productQueries += query
         productCategories += categoryId
-        return products
+        productLimits += limit
+        productOffsets += offset
+        // why: pagina como el servidor real (limit/offset) para poder verificar el recorrido — #76
+        return products.drop(offset).take(limit)
     }
 
     override suspend fun createProduct(
@@ -310,6 +315,25 @@ class FakeInventoryDao : InventoryDao {
         batches.entries.removeAll { it.value.productId == productId }
         publishBatches()
     }
+
+    override suspend fun deleteExpiringBatches(limit: String) {
+        batches.entries.removeAll { entry -> entry.value.expiryDate?.let { it < limit } == true }
+        publishBatches()
+    }
+
+    override suspend fun deleteExpiringBatchesNotIn(limit: String, keepIds: List<Int>) {
+        batches.entries.removeAll { entry ->
+            val expiry = entry.value.expiryDate ?: return@removeAll false
+            expiry < limit && entry.key !in keepIds
+        }
+        publishBatches()
+    }
+
+    override suspend fun lowStockProductIds(): List<Int> = products.values
+        .filter { it.active }
+        .filter { (it.stockQuantity.toDoubleOrNull() ?: 0.0) < (it.minStock.toDoubleOrNull() ?: 0.0) }
+        .map { it.id }
+        .sorted()
 
     override fun observeMovements(productId: Int): Flow<List<StockMovementEntity>> =
         movementsFlow.map { rows -> rows.filter { it.productId == productId }.take(50) }

@@ -1,6 +1,9 @@
 package com.medvet.android.feature.stock
 
 import com.medvet.android.R
+import com.medvet.android.data.remote.dto.ExpiringBatchDto
+import com.medvet.android.data.remote.dto.InventoryAlertsDto
+import com.medvet.android.data.remote.dto.LowStockDto
 import com.medvet.android.data.repository.InventoryRepository
 import com.medvet.android.testing.FakeInventoryApi
 import com.medvet.android.testing.FakeInventoryDao
@@ -50,6 +53,31 @@ class StockAlertsViewModelTest {
             ),
         )
         dao.upsertBatches(listOf(batchEntity(id = 5, productId = 1, expiryDate = soon, quantity = "2.00")))
+        // why: `/inventory/alerts` es el snapshot completo; el fake refleja lo que el servidor
+        // devolveria para esas filas cacheadas — #76
+        api.alerts = InventoryAlertsDto(
+            lowStock = listOf(
+                LowStockDto(
+                    productId = 1,
+                    name = "Amoxicilina 500 mg",
+                    unitName = "Caja",
+                    stockQuantity = "1.00",
+                    minStock = "3.00",
+                ),
+            ),
+            expiringBatches = listOf(
+                ExpiringBatchDto(
+                    batchId = 5,
+                    productId = 1,
+                    productName = "Amoxicilina 500 mg",
+                    lotNumber = "L-1",
+                    expiryDate = soon,
+                    quantity = "2.00",
+                    daysRemaining = 10,
+                    expiredDays = 0,
+                ),
+            ),
+        )
 
         val vm = StockAlertsViewModel(repository)
         advanceUntilIdle()

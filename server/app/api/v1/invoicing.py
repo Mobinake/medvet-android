@@ -9,6 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from app.api.deps import require_permission
+from app.core.csv_cells import csv_cell
 from app.core.database import get_db
 from app.core.errors import InvoiceSerieInUseError, InvoiceSerieNumberRegressionError
 from app.models.client import Client
@@ -243,16 +244,18 @@ def export_invoices(
     for invoice in facturas:
         writer.writerow(
             [
-                invoice.serie.serie if invoice.serie is not None else "",
-                invoice.number,
+                csv_cell(invoice.serie.serie if invoice.serie is not None else ""),
+                csv_cell(invoice.number),
                 invoice.date.strftime("%d/%m/%Y"),
-                invoice.client_name,
-                invoice.client_cedula or "",
+                csv_cell(invoice.client_name),
+                csv_cell(invoice.client_cedula or ""),
                 f"{invoice.total_amount:.2f}",
                 f"{invoice.tax_amount:.2f}",
                 f"{invoice.exempt_amount:.2f}",
-                PAYMENT_METHOD_LABELS.get(invoice.payment_method, invoice.payment_method),
-                invoice.notes or "",
+                csv_cell(
+                    PAYMENT_METHOD_LABELS.get(invoice.payment_method, invoice.payment_method)
+                ),
+                csv_cell(invoice.notes or ""),
             ]
         )
 
