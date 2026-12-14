@@ -1,14 +1,15 @@
 package com.medvet.android.feature.payments
 
-import androidx.lifecycle.SavedStateHandle
 import com.medvet.android.R
 import com.medvet.android.data.remote.dto.PaymentMethodDto
 import com.medvet.android.data.remote.dto.PaymentRegisterDto
 import com.medvet.android.data.remote.dto.PaymentRowDto
 import com.medvet.android.data.repository.PaymentRepository
+import com.medvet.android.feature.shell.PaymentDetailRoute
 import com.medvet.android.testing.FakeMedVetApi
 import com.medvet.android.testing.FakePaymentDao
 import com.medvet.android.testing.httpError
+import com.medvet.android.testing.savedStateHandleFor
 import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -24,7 +25,16 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+/**
+ * why: el ViewModel deserializa la ruta con `toRoute()`, que decodifica los argumentos a través de
+ * un `Bundle`; en JVM puro los stubs de `android.os` lanzan "not mocked" — #72
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
 @OptIn(ExperimentalCoroutinesApi::class)
 class PaymentDetailViewModelTest {
     private val dispatcher = StandardTestDispatcher()
@@ -122,7 +132,10 @@ class PaymentDetailViewModelTest {
     }
 
     private fun viewModel(): PaymentDetailViewModel =
-        PaymentDetailViewModel(repository, SavedStateHandle(mapOf("payment_id" to 100)))
+        PaymentDetailViewModel(
+            repository,
+            savedStateHandleFor(PaymentDetailRoute(paymentId = 100)),
+        )
 
     @Test
     fun `la nota sigue al servidor mientras no haya edicion del usuario`() = runTest {
