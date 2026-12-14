@@ -358,6 +358,7 @@
     <string name="settings_export_working">Baixando…</string>
     <string name="settings_export_error">Não foi possível baixar o arquivo.</string>
     <string name="settings_export_done">Arquivo baixado.</string>
+    <string name="settings_export_share_unavailable">Não há um app para compartilhar o arquivo.</string>
     <!-- Notificações locais (#17) -->
     <string name="settings_notifications">Notificações</string>
     <string name="settings_notifications_enabled">As notificações estão habilitadas.</string>

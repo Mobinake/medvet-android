@@ -6,11 +6,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -41,6 +44,8 @@ fun StockProductFormScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            // why: bajo enableEdgeToEdge el teclado tapaba los campos y los botones del final — #80
+            .imePadding()
             .verticalScroll(rememberScrollState())
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -51,6 +56,20 @@ fun StockProductFormScreen(
             ),
             style = MaterialTheme.typography.titleMedium,
         )
+        // why: mientras carga el detalle remoto el formulario ignora el tipeo; hay que verlo y no
+        // poder escribir encima de datos que todavía no llegaron — #80
+        if (state.loading) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp))
+                Text(
+                    text = stringResource(R.string.stock_detail_loading),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
         if (!state.catalogReady && !state.loading) {
             Text(
                 text = stringResource(R.string.stock_catalog_empty),
@@ -60,6 +79,7 @@ fun StockProductFormScreen(
         OutlinedTextField(
             value = state.name,
             onValueChange = viewModel::onNameChange,
+            enabled = !state.loading,
             label = { Text(stringResource(R.string.stock_field_name)) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
@@ -75,7 +95,7 @@ fun StockProductFormScreen(
             state.categories.forEach { category ->
                 OutlinedButton(
                     onClick = { viewModel.selectCategory(category.id) },
-                    enabled = state.categoryId != category.id,
+                    enabled = !state.loading && state.categoryId != category.id,
                 ) {
                     Text(category.name)
                 }
@@ -90,7 +110,7 @@ fun StockProductFormScreen(
             state.units.forEach { unit ->
                 OutlinedButton(
                     onClick = { viewModel.selectUnit(unit.id) },
-                    enabled = state.unitId != unit.id,
+                    enabled = !state.loading && state.unitId != unit.id,
                 ) {
                     Text(unit.name)
                 }
@@ -100,6 +120,7 @@ fun StockProductFormScreen(
         OutlinedTextField(
             value = state.description,
             onValueChange = viewModel::onDescriptionChange,
+            enabled = !state.loading,
             label = { Text(stringResource(R.string.stock_field_description)) },
             modifier = Modifier.fillMaxWidth(),
         )
@@ -110,6 +131,7 @@ fun StockProductFormScreen(
             OutlinedTextField(
                 value = state.costPrice,
                 onValueChange = viewModel::onCostChange,
+                enabled = !state.loading,
                 label = { Text(stringResource(R.string.stock_field_cost)) },
                 singleLine = true,
                 modifier = Modifier.weight(1f),
@@ -117,6 +139,7 @@ fun StockProductFormScreen(
             OutlinedTextField(
                 value = state.salePrice,
                 onValueChange = viewModel::onSaleChange,
+                enabled = !state.loading,
                 label = { Text(stringResource(R.string.stock_field_sale)) },
                 singleLine = true,
                 modifier = Modifier.weight(1f),
@@ -129,6 +152,7 @@ fun StockProductFormScreen(
             OutlinedTextField(
                 value = state.minStock,
                 onValueChange = viewModel::onMinStockChange,
+                enabled = !state.loading,
                 label = { Text(stringResource(R.string.stock_field_min_stock)) },
                 singleLine = true,
                 modifier = Modifier.weight(1f),
@@ -137,6 +161,7 @@ fun StockProductFormScreen(
                 OutlinedTextField(
                     value = state.initialStock,
                     onValueChange = viewModel::onInitialStockChange,
+                    enabled = !state.loading,
                     label = { Text(stringResource(R.string.stock_field_initial_stock)) },
                     singleLine = true,
                     modifier = Modifier.weight(1f),
@@ -153,6 +178,7 @@ fun StockProductFormScreen(
         OutlinedTextField(
             value = state.barcode,
             onValueChange = viewModel::onBarcodeChange,
+            enabled = !state.loading,
             label = { Text(stringResource(R.string.stock_field_barcode)) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
@@ -161,7 +187,11 @@ fun StockProductFormScreen(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Checkbox(checked = state.isMedication, onCheckedChange = viewModel::onMedicationChange)
+            Checkbox(
+                checked = state.isMedication,
+                onCheckedChange = viewModel::onMedicationChange,
+                enabled = !state.loading,
+            )
             Text(stringResource(R.string.stock_field_is_medication))
         }
 
@@ -176,7 +206,7 @@ fun StockProductFormScreen(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Button(onClick = viewModel::save, enabled = !state.saving) {
+            Button(onClick = viewModel::save, enabled = !state.loading && !state.saving) {
                 Text(
                     stringResource(
                         if (state.saving) R.string.stock_saving else R.string.stock_save,

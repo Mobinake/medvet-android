@@ -62,6 +62,52 @@ class CsvExportTest {
     }
 
     @Test
+    fun `el filename entre comillas no arrastra parametros extra`() {
+        assertEquals(
+            "clientes-2026.csv",
+            csvExportFileName(
+                "attachment; filename=\"clientes-2026.csv\"; size=4096; creation-date=\"Mon, 01 Dec 2026\"",
+                "clientes.csv",
+            ),
+        )
+    }
+
+    @Test
+    fun `el filename sin comillas corta en el punto y coma`() {
+        assertEquals(
+            "clientes.csv",
+            csvExportFileName("attachment; filename=clientes.csv; size=12", "productos.csv"),
+        )
+    }
+
+    @Test
+    fun `un punto y coma entre comillas queda dentro del nombre`() {
+        assertEquals(
+            "clientes_2026.csv",
+            csvExportFileName("attachment; filename=\"clientes;2026.csv\"; size=10", "clientes.csv"),
+        )
+    }
+
+    @Test
+    fun `el filename extendido tambien corta los parametros extra`() {
+        assertEquals(
+            "clientes_dic.csv",
+            csvExportFileName("attachment; filename*=UTF-8''clientes%20dic.csv; size=10", "clientes.csv"),
+        )
+    }
+
+    @Test
+    fun `parametros previos al filename no cambian el nombre`() {
+        assertEquals(
+            "clientes.csv",
+            csvExportFileName(
+                "attachment; creation-date=\"Mon, 01 Dec 2026 10:00:00 GMT\"; filename=\"clientes.csv\"",
+                "productos.csv",
+            ),
+        )
+    }
+
+    @Test
     fun `no permite escapar del directorio de exports`() {
         val name = csvExportFileName("attachment; filename=\"../../etc/passwd.csv\"", "clientes.csv")
 

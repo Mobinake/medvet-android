@@ -86,8 +86,8 @@ class SyncEngine @Inject constructor(
     private val examDao: ExamDao,
     private val attachmentStore: AttachmentStore,
     private val window: SyncWindow,
-) {
-    suspend fun sync() {
+) : SyncRunner {
+    override suspend fun sync() {
         push()
         pull()
     }

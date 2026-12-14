@@ -5,9 +5,13 @@ import com.medvet.android.core.sync.DataStoreSyncStateStore
 import com.medvet.android.core.sync.FileAttachmentStore
 import com.medvet.android.core.sync.LocalSessionWiper
 import com.medvet.android.core.sync.SessionDataWiper
-import com.medvet.android.core.sync.SyncStateStore
+import com.medvet.android.core.sync.SyncEngine
+import com.medvet.android.core.sync.SyncRunner
 import com.medvet.android.core.sync.SyncScheduler
+import com.medvet.android.core.sync.SyncStateStore
 import com.medvet.android.core.sync.SyncTrigger
+import com.medvet.android.core.sync.SyncWorkQueue
+import com.medvet.android.core.sync.WorkManagerSyncQueue
 import dagger.Binds
 import dagger.Module
 import dagger.hilt.InstallIn
@@ -24,6 +28,14 @@ abstract class SyncModule {
     @Binds
     @Singleton
     abstract fun bindSyncTrigger(impl: SyncScheduler): SyncTrigger
+
+    @Binds
+    @Singleton
+    abstract fun bindSyncWorkQueue(impl: WorkManagerSyncQueue): SyncWorkQueue
+
+    @Binds
+    @Singleton
+    abstract fun bindSyncRunner(impl: SyncEngine): SyncRunner
 
     @Binds
     @Singleton

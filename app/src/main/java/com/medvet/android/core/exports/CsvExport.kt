@@ -23,15 +23,14 @@ const val MAX_EXPORT_BYTES = 25L * 1024 * 1024
  * nombre por defecto. Siempre termina en `.csv` y no puede escapar del directorio de exports.
  */
 fun csvExportFileName(contentDisposition: String?, fallback: String): String {
-    val header = contentDisposition.orEmpty()
-    val fromExtended = header.substringAfter("filename*=", "")
-        .takeIf { it.isNotBlank() }
-        ?.substringAfter("''", "")
-        ?.let { decode(it) }
-    val fromPlain = header.substringAfter("filename=", "")
-        .takeIf { it.isNotBlank() }
-        ?.trim()
-        ?.trim('"')
+    val parameters = contentDispositionParameters(contentDisposition.orEmpty())
+    val fromExtended = parameters
+        .firstOrNull { (name, _) -> name == "filename*" }
+        ?.second
+        ?.let(::decodeExtendedValue)
+    val fromPlain = parameters
+        .firstOrNull { (name, _) -> name == "filename" }
+        ?.second
     val candidate = fromExtended?.takeIf { it.isNotBlank() }
         ?: fromPlain?.takeIf { it.isNotBlank() }
         ?: fallback
@@ -46,6 +45,34 @@ fun sanitizeCsvName(value: String): String {
     return safe.ifBlank { "export.csv" }
 }
 
+/**
+ * Parsea `Content-Disposition` en pares nombre/valor.
+ *
+ * why: cortar con `substringAfter("filename=")` arrastraba `; size=...` u otros parámetros al
+ * nombre del archivo; hay que respetar el `;` separador y las comillas — #80
+ */
+private fun contentDispositionParameters(header: String): List<Pair<String, String>> =
+    DISPOSITION_PARAMETER.findAll(header).map { match ->
+        val name = match.groupValues[1].lowercase()
+        // why: el valor puede venir entre comillas (admite `;` adentro) o hasta el próximo `;` — #80
+        val quoted = match.groups[2]
+        val value = if (quoted != null) quoted.value else match.groupValues[3]
+        name to value.trim()
+    }.toList()
+
+/**
+ * Decodifica `filename*=charset'lang'valor-percent-encoded`; si no trae el prefijo RFC 5987 se
+ * devuelve tal cual para que el llamador decida.
+ */
+private fun decodeExtendedValue(value: String): String {
+    val parts = value.split('\'', limit = 3)
+    val encoded = if (parts.size == 3) parts[2] else value
+    return decode(encoded) ?: encoded
+}
+
 private fun decode(value: String): String? = runCatching {
     URLDecoder.decode(value, StandardCharsets.UTF_8.name())
 }.getOrNull()
+
+private val DISPOSITION_PARAMETER =
+    Regex("""([A-Za-z0-9*_-]+)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^;]*))""")
