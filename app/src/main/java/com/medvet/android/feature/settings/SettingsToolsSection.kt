@@ -16,6 +16,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -45,6 +48,7 @@ fun SettingsToolsSection(
     viewModel: SettingsToolsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    var shareUnavailable by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -55,7 +59,8 @@ fun SettingsToolsSection(
 
     LaunchedEffect(state.exported) {
         val file = state.exported ?: return@LaunchedEffect
-        shareDocument(context, file, CSV_MIME_TYPE, subject = file.name)
+        // why: sin app que reciba text/csv el chooser no se abre; hay que avisarlo — #80
+        shareUnavailable = !shareDocument(context, file, CSV_MIME_TYPE, subject = file.name)
         viewModel.consumeExport()
     }
 
@@ -96,6 +101,13 @@ fun SettingsToolsSection(
             if (state.exportError) {
                 Text(
                     stringResource(R.string.settings_export_error),
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            if (shareUnavailable) {
+                Text(
+                    stringResource(R.string.settings_export_share_unavailable),
                     color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodySmall,
                 )

@@ -1,10 +1,12 @@
 package com.medvet.android.feature.stock
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -39,6 +41,8 @@ fun StockMovementScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            // why: bajo enableEdgeToEdge el teclado tapaba Nota y los botones del final — #80
+            .imePadding()
             .verticalScroll(rememberScrollState())
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -53,8 +57,9 @@ fun StockMovementScreen(
         }
 
         Text(text = stringResource(R.string.stock_movement_type), style = MaterialTheme.typography.labelLarge)
+        // why: los cuatro tipos no entran en 360dp; la fila se desplaza en vez de recortarse — #80
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             MovementType.entries.forEach { type ->

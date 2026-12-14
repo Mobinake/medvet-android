@@ -111,7 +111,7 @@ fun historyDocument(
         header = DocumentHeader(clinicName, labels.historyTitle, issuedOn.toString(), logoUrl),
         sections = sections,
         footer = footer,
-        fileName = documentFileName(HISTORY_FILE_PREFIX, animal.name, issuedOn),
+        fileName = documentFileName(HISTORY_FILE_PREFIX, animal.name, animal.localId, issuedOn),
     )
 }
 
@@ -153,7 +153,7 @@ fun prescriptionDocument(
         header = DocumentHeader(clinicName, labels.prescriptionTitle, issuedOn.toString(), logoUrl),
         sections = sections,
         footer = footer,
-        fileName = documentFileName(PRESCRIPTION_FILE_PREFIX, animal.name, issuedOn),
+        fileName = documentFileName(PRESCRIPTION_FILE_PREFIX, animal.name, animal.localId, issuedOn),
     )
 }
 
@@ -189,13 +189,19 @@ fun examRequestDocument(
         header = DocumentHeader(clinicName, labels.examRequestTitle, issuedOn.toString(), logoUrl),
         sections = sections,
         footer = footer,
-        fileName = documentFileName(EXAM_REQUEST_FILE_PREFIX, animal.name, issuedOn),
+        fileName = documentFileName(EXAM_REQUEST_FILE_PREFIX, animal.name, animal.localId, issuedOn),
     )
 }
 
-/** Nombre de archivo estable y seguro para FileProvider: `<prefijo>-<sujeto>-<fecha>.pdf`. */
-fun documentFileName(prefix: String, subject: String, issuedOn: LocalDate): String =
-    "$prefix-${documentSlug(subject)}-$issuedOn.pdf"
+/**
+ * Nombre de archivo estable y seguro para FileProvider:
+ * `<prefijo>-<sujeto>-<id>-<fecha>.pdf`.
+ *
+ * why: dos animales homónimos del mismo día compartidos por separado escribirían el mismo PDF en
+ * `filesDir/pdfs` y el segundo pisaría al primero; el id los distingue — #80
+ */
+fun documentFileName(prefix: String, subject: String, entityId: String, issuedOn: LocalDate): String =
+    "$prefix-${documentSlug(subject)}-${documentSlug(entityId)}-$issuedOn.pdf"
 
 /** Normaliza el nombre del sujeto a [a-z0-9-] para que el archivo no rompa el share sheet. */
 fun documentSlug(value: String): String {
