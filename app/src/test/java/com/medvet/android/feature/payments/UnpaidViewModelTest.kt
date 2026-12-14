@@ -162,10 +162,57 @@ class UnpaidViewModelTest {
         assertEquals("Ana Vera", viewModel.state.value.clientName)
     }
 
+    @Test
+    fun `un servicio con cuotas ya cobradas no se puede seleccionar`() = runTest {
+        api.unpaidRows = listOf(dto(10), dto(11, paymentId = 7, installment = 2, paid = 1))
+        val viewModel = UnpaidViewModel(repository, savedStateHandleFor(PaymentsRoute()))
+        advanceUntilIdle()
+
+        viewModel.toggle(11)
+
+        assertTrue(viewModel.state.value.selected.isEmpty())
+        assertFalse(viewModel.state.value.canCharge)
+    }
+
+    @Test
+    fun `una fecha intermedia invalida no consulta Room ni borra la seleccion`() = runTest {
+        api.unpaidRows = listOf(dto(10), dto(11))
+        val viewModel = UnpaidViewModel(repository, savedStateHandleFor(PaymentsRoute()))
+        advanceUntilIdle()
+        viewModel.toggle(10)
+        val queriesBefore = api.unpaidQueries.size
+
+        viewModel.onDateFromChange("2026-1")
+        advanceUntilIdle()
+
+        assertEquals(setOf(10), viewModel.state.value.selected)
+        assertEquals(queriesBefore, api.unpaidQueries.size)
+    }
+
+    @Test
+    fun `una consulta vacia no borra la seleccion ya marcada`() = runTest {
+        api.unpaidRows = listOf(dto(10), dto(11))
+        val viewModel = UnpaidViewModel(repository, savedStateHandleFor(PaymentsRoute()))
+        advanceUntilIdle()
+        viewModel.toggle(10)
+
+        api.unpaidRows = emptyList()
+        viewModel.onDateFromChange("2026-11-01")
+        viewModel.onDateToChange("2026-11-30")
+        viewModel.applyFilter()
+        advanceUntilIdle()
+
+        assertEquals(setOf(10), viewModel.state.value.selected)
+        assertEquals("50000.00", viewModel.state.value.selectedTotal)
+    }
+
     private fun dto(
         serviceId: Int,
         clientId: Int = 3,
         cost: String = "50000.00",
+        paymentId: Int? = null,
+        installment: Int? = null,
+        paid: Int = 0,
     ) = UnpaidServiceDto(
         serviceId = serviceId,
         serviceType = "consultation",
@@ -175,6 +222,9 @@ class UnpaidViewModelTest {
         clientId = clientId,
         clientName = if (clientId == 3) "Ana Vera" else "Otro Cliente",
         serviceCost = cost,
+        paymentId = paymentId,
+        installment = installment,
+        paidInstallments = paid,
     )
 
     private fun entity(serviceId: Int) = UnpaidServiceEntity(

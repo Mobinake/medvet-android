@@ -105,6 +105,7 @@ import com.medvet.android.data.local.VaccineDao
 import com.medvet.android.data.local.VaccineEntity
 import com.medvet.android.data.local.VaccineTypeEntity
 import okhttp3.MultipartBody
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
@@ -475,6 +476,10 @@ class FakeMedVetApi : MedVetApi {
     var paymentResult: PaymentRegisterDto = defaultPaymentRegister()
     var paymentError: Throwable? = null
 
+    // why: deja la lectura del detalle suspendida a mitad de vuelo para probar el estado de
+    // carga del ViewModel antes de que responda la red — #77
+    var paymentGate: CompletableDeferred<Unit>? = null
+
     var paymentUpdateError: Throwable? = null
     val paymentUpdates = mutableListOf<Pair<Int, PaymentUpdateDto>>()
 
@@ -517,6 +522,7 @@ class FakeMedVetApi : MedVetApi {
     }
 
     override suspend fun payment(id: Int): PaymentRegisterDto {
+        paymentGate?.await()
         paymentError?.let { throw it }
         return paymentResult.copy(id = id)
     }

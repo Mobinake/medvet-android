@@ -93,6 +93,63 @@ class ChargeViewModelTest {
     }
 
     @Test
+    fun `las cuotas se calculan sobre el total final`() = runTest {
+        val viewModel = viewModel()
+        advanceUntilIdle()
+
+        viewModel.onAdjustmentChange("-50000")
+        viewModel.setInstallment(3)
+
+        val state = viewModel.state.value
+        assertEquals("50000.00", state.totalFinal)
+        assertEquals(listOf("16666.67", "16666.67", "16666.66"), state.installmentValues)
+    }
+
+    @Test
+    fun `cambiar el ajuste recalcula el desglose ya elegido`() = runTest {
+        val viewModel = viewModel()
+        advanceUntilIdle()
+        viewModel.setInstallment(2)
+        assertEquals(listOf("50000.00", "50000.00"), viewModel.state.value.installmentValues)
+
+        viewModel.onAdjustmentChange("-10000")
+
+        val state = viewModel.state.value
+        assertEquals("90000.00", state.totalFinal)
+        assertEquals(listOf("45000.00", "45000.00"), state.installmentValues)
+    }
+
+    @Test
+    fun `un ajuste rechazado conserva el desglose del ultimo total valido`() = runTest {
+        val viewModel = viewModel()
+        advanceUntilIdle()
+        viewModel.onAdjustmentChange("-10000")
+        viewModel.setInstallment(2)
+
+        viewModel.onAdjustmentChange("-100000.01")
+
+        val state = viewModel.state.value
+        assertEquals(R.string.payment_adjustment_exceeds, state.adjustmentErrorRes)
+        assertEquals("90000.00", state.totalFinal)
+        assertEquals(listOf("45000.00", "45000.00"), state.installmentValues)
+    }
+
+    @Test
+    fun `un ajuste invalido mantiene el desglose en el total final vigente`() = runTest {
+        val viewModel = viewModel()
+        advanceUntilIdle()
+        viewModel.onAdjustmentChange("-20000")
+
+        viewModel.onAdjustmentChange("abc")
+        viewModel.setInstallment(4)
+
+        val state = viewModel.state.value
+        assertEquals(R.string.payment_adjustment_invalid, state.adjustmentErrorRes)
+        assertEquals("80000.00", state.totalFinal)
+        assertEquals(listOf("20000.00", "20000.00", "20000.00", "20000.00"), state.installmentValues)
+    }
+
+    @Test
     fun `un descuento valido actualiza el total final`() = runTest {
         val viewModel = viewModel()
         advanceUntilIdle()
