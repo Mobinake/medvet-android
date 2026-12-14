@@ -101,6 +101,17 @@ data class PaymentDraft(
 }
 
 /**
+ * Filtro con el que la pantalla de impagos consulto por ultima vez: rango de fechas y cliente.
+ * why: `createPayment` refresca impagos sin conocer la pantalla; reusar este filtro evita pisar la
+ * cache con una consulta distinta a la que el usuario esta viendo — #76
+ */
+private data class UnpaidFilter(
+    val dateFrom: String?,
+    val dateTo: String?,
+    val clientId: Int?,
+)
+
+/**
  * Lectura de cobros desde Room y escritura online-only por API.
  *
  * why: el cobro no pasa por SyncEngine ni `/sync/push` (regla §4 de ARCHITECTURE_ANDROID): si no
@@ -126,6 +137,18 @@ class PaymentRepository @Inject constructor(
     fun observePaymentServices(paymentId: Int): Flow<List<PaymentServiceEntity>> =
         dao.observePaymentServices(paymentId)
 
+    /**
+     * why: `createPayment` no conoce el filtro de la pantalla; el ultimo `refreshUnpaid` exitoso lo
+     * deja guardado para que el refresco posterior al cobro consulte lo mismo — #76
+     */
+    @Volatile
+    private var lastUnpaidFilter: UnpaidFilter? = null
+
+    /** `limit` del listado de impagos: el servidor acepta hasta 500 y pagina por `offset` — #76 */
+    private companion object {
+        const val UNPAID_PAGE_SIZE = 100
+    }
+
     suspend fun refreshUnpaid(
         dateFrom: String? = null,
         dateTo: String? = null,
@@ -134,10 +157,42 @@ class PaymentRepository @Inject constructor(
         // why: fetch y escritura comparten boundary; un fallo de Room al cachear es failure visible,
         // no una excepcion que escape del Result — #14
         runApi {
-            val entities = api.unpaidServices(dateFrom, dateTo, clientId).toUnpaidEntities()
+            val filter = UnpaidFilter(dateFrom, dateTo, clientId)
+            val entities = fetchAllUnpaid(filter)
             dao.replaceUnpaid(entities)
+            // why: `createPayment` refresca impagos al terminar; guardar el filtro que la pantalla
+            // tenia aplicado evita que ese refresco pise la cache con otro rango — #76
+            lastUnpaidFilter = filter
             entities.size
         }
+    }
+
+    /**
+     * Recorre `limit`/`offset` hasta la ultima pagina: el servidor corta en 500 y el pedido original
+     * se quedaba con los primeros 100 impagos, dejando el resto fuera de Room — #76
+     */
+    private suspend fun fetchAllUnpaid(filter: UnpaidFilter): List<UnpaidServiceEntity> {
+        val collected = LinkedHashMap<Int, UnpaidServiceEntity>()
+        val seen = mutableSetOf<Int>()
+        var offset = 0
+        while (true) {
+            val page = api.unpaidServices(
+                dateFrom = filter.dateFrom,
+                dateTo = filter.dateTo,
+                clientId = filter.clientId,
+                limit = UNPAID_PAGE_SIZE,
+                offset = offset,
+            )
+            val nuevos = page.filterNot { it.serviceId in seen }
+            seen += nuevos.map { it.serviceId }
+            nuevos.toUnpaidEntities().forEach { collected[it.serviceId] = it }
+            if (page.size < UNPAID_PAGE_SIZE) break
+            // why: si el servidor ignorara `offset` y repitiera la misma pagina, cortar evita un
+            // recorrido infinito — #76
+            if (nuevos.isEmpty()) break
+            offset += page.size
+        }
+        return collected.values.toList()
     }
 
     suspend fun refreshPaymentMethods(): Result<List<PaymentMethodEntity>> = withContext(dispatcher) {
@@ -164,9 +219,10 @@ class PaymentRepository @Inject constructor(
             cacheOrKeep(dto)
             // why: el cobro ya quedo registrado; si el refresco de impagos falla se reintenta al
             // abrir la pantalla y no debe convertir un cobro exitoso en error — #14
+            // why: el refresco reusa el filtro activo (rango/cliente) y paginado completo; sin
+            // filtro pisaba la cache con otra consulta y truncaba en la primera pagina — #76
             runCatching {
-                val rows = api.unpaidServices()
-                dao.replaceUnpaid(rows.toUnpaidEntities())
+                dao.replaceUnpaid(fetchAllUnpaid(lastUnpaidFilter ?: UnpaidFilter(null, null, null)))
             }.onFailure { error ->
                 if (error is CancellationException) throw error
             }

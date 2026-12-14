@@ -122,6 +122,28 @@ interface InventoryDao {
     @Query("DELETE FROM inventory_batches WHERE productId = :productId")
     suspend fun clearBatches(productId: Int)
 
+    /**
+     * why: `/inventory/alerts` es el snapshot completo de lotes por vencer con stock; un lote
+     * cacheado que ya no viene ahi esta agotado o se elimino en otro dispositivo y seguiria
+     * apareciendo en "Vencen en menos de 30 dias" — #76
+     */
+    @Query("DELETE FROM inventory_batches WHERE expiryDate IS NOT NULL AND expiryDate < :limit")
+    suspend fun deleteExpiringBatches(limit: String)
+
+    /** Igual que [deleteExpiringBatches] conservando los lotes que si devolvio el snapshot. */
+    @Query(
+        "DELETE FROM inventory_batches WHERE expiryDate IS NOT NULL AND expiryDate < :limit " +
+            "AND id NOT IN (:keepIds)",
+    )
+    suspend fun deleteExpiringBatchesNotIn(limit: String, keepIds: List<Int>)
+
+    /** why: la alerta de bajo minimo se deriva del stock cacheado; ver [refreshAlerts] — #76 */
+    @Query(
+        "SELECT id FROM inventory_products " +
+            "WHERE active = 1 AND CAST(stockQuantity AS REAL) < CAST(minStock AS REAL)",
+    )
+    suspend fun lowStockProductIds(): List<Int>
+
     @Query(
         """
         SELECT * FROM inventory_movements
