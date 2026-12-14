@@ -133,8 +133,40 @@ class ClinicalDocumentBuilderTest {
     }
 
     @Test
-    fun `el nombre del archivo usa el sujeto normalizado y la fecha`() {
-        assertEquals("historia-clinica-toby-nandu-2026-12-11.pdf", history(emptyList()).fileName)
+    fun `el nombre del archivo usa el sujeto normalizado el id y la fecha`() {
+        assertEquals(
+            "historia-clinica-toby-nandu-animal-1-2026-12-11.pdf",
+            history(emptyList()).fileName,
+        )
+    }
+
+    @Test
+    fun `dos animales homonimos el mismo dia no comparten el PDF`() {
+        val other = animal.copy(localId = "animal-2")
+        val first = historyDocument(
+            animal = animal,
+            species = "Canino",
+            breed = "Mestizo",
+            owner = owner,
+            timeline = emptyList(),
+            clinicName = "MedVet",
+            footer = "",
+            issuedOn = issuedOn,
+        )
+        val second = historyDocument(
+            animal = other,
+            species = "Canino",
+            breed = "Mestizo",
+            owner = owner,
+            timeline = emptyList(),
+            clinicName = "MedVet",
+            footer = "",
+            issuedOn = issuedOn,
+        )
+
+        assertEquals("historia-clinica-toby-nandu-animal-1-2026-12-11.pdf", first.fileName)
+        assertEquals("historia-clinica-toby-nandu-animal-2-2026-12-11.pdf", second.fileName)
+        assertTrue(first.fileName != second.fileName)
     }
 
     @Test
@@ -161,7 +193,7 @@ class ClinicalDocumentBuilderTest {
         )
 
         assertEquals("Receta", document.header.title)
-        assertEquals("receta-toby-nandu-2026-12-11.pdf", document.fileName)
+        assertEquals("receta-toby-nandu-animal-1-2026-12-11.pdf", document.fileName)
         val consultationSection = document.sections.first { it.title == "Consulta" }
         assertEquals("2026-12-10", consultationSection.fields.first { it.label == "Fecha" }.value)
         assertEquals("Consulta general", consultationSection.fields.first { it.label == "Tipo" }.value)
@@ -223,7 +255,7 @@ class ClinicalDocumentBuilderTest {
         )
 
         assertEquals("Solicitud de exámenes", document.header.title)
-        assertEquals("solicitud-examenes-toby-nandu-2026-12-11.pdf", document.fileName)
+        assertEquals("solicitud-examenes-toby-nandu-animal-1-2026-12-11.pdf", document.fileName)
         val section = document.sections.first { it.title == "Exámenes" }
         assertEquals(listOf("Hemograma", "Perfil bioquímico"), section.lines)
         assertEquals("2026-12-09", section.fields.first { it.label == "Fecha" }.value)

@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
@@ -65,7 +66,8 @@ class UnpaidViewModel @Inject constructor(
     init {
         viewModelScope.launch {
             _state
-                .map { UnpaidFilter(it.dateFrom, it.dateTo, it.clientId) }
+                .map { it.roomFilter() }
+                .filterNotNull()
                 .distinctUntilChanged()
                 .flatMapLatest { filter ->
                     repository.observeUnpaid(filter.dateFrom, filter.dateTo, filter.clientId)
@@ -121,6 +123,9 @@ class UnpaidViewModel @Inject constructor(
     fun toggle(serviceId: Int) {
         val current = _state.value
         val row = current.services.firstOrNull { it.serviceId == serviceId } ?: return
+        // why: un servicio con cobro en cuotas ya registrado lo rechaza el servidor con 409
+        // PAYMENT_ALREADY_SETTLED; no se ofrece cobrarlo de nuevo — #77
+        if (row.paymentId != null) return
         val owner = current.selectedClientId
         if (owner != null && owner != row.clientId && serviceId !in current.selected) {
             _state.update { it.copy(selectionErrorRes = R.string.payment_selection_other_client) }
@@ -148,17 +153,42 @@ class UnpaidViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Filtro con el que se consulta Room, o `null` mientras las fechas escritas no formen un rango
+     * valido.
+     *
+     * why: consultar en cada tecla con una fecha intermedia hacia que Room emitiera una lista
+     * vacia y `applyRows` borrara la seleccion del usuario — #77
+     */
+    private fun UnpaidUiState.roomFilter(): UnpaidFilter? {
+        if (!isIsoDate(dateFrom) || !isIsoDate(dateTo) || dateFrom > dateTo) return null
+        return UnpaidFilter(dateFrom, dateTo, clientId)
+    }
+
     private fun applyRows(rows: List<UnpaidServiceEntity>) {
         _state.update { current ->
-            val available = rows.map { it.serviceId }.toSet()
-            val selected = current.selected.intersect(available)
+            // why: una consulta intermedia puede volver vacia mientras se editan las fechas;
+            // intersectar contra vacio borraba los checkboxes ya marcados — #77
+            val selected = if (rows.isEmpty()) {
+                current.selected
+            } else {
+                current.selected.intersect(rows.map { it.serviceId }.toSet())
+            }
             val selectedRows = rows.filter { it.serviceId in selected }
             current.copy(
                 services = rows,
                 loading = false,
                 selected = selected,
-                selectedClientId = selectedRows.firstOrNull()?.clientId,
-                selectedTotal = totalOf(selectedRows),
+                selectedClientId = when {
+                    selected.isEmpty() -> null
+                    selectedRows.isEmpty() -> current.selectedClientId
+                    else -> selectedRows.first().clientId
+                },
+                selectedTotal = when {
+                    selected.isEmpty() -> "0.00"
+                    selectedRows.isEmpty() -> current.selectedTotal
+                    else -> totalOf(selectedRows)
+                },
             )
         }
     }

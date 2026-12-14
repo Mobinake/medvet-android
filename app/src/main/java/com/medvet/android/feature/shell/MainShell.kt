@@ -164,6 +164,7 @@ fun MainShell(
                             canEdit = user.hasPermission(Permissions.CLIENT_CHANGE),
                             canAddAnimal = user.hasPermission(Permissions.ANIMAL_ADD),
                             canDelete = user.hasPermission(Permissions.CLIENT_DELETE),
+                            canViewPayments = user.hasPermission(Permissions.PAYMENT_VIEW),
                             onEdit = { localId -> navController.navigate(ClientFormRoute(localId)) },
                             onNewAnimal = { localId ->
                                 navController.navigate(AnimalFormRoute(ownerLocalId = localId))

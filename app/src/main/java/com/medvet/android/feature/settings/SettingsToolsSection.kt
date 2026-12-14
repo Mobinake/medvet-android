@@ -16,6 +16,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -34,10 +37,18 @@ import com.medvet.android.core.notifications.needsNotificationPermission
  *
  * why: no hay pantalla de stock en la app y clientes ya tiene su listado; Ajustes es el unico
  * lugar comun para ambos botones y para habilitar los avisos — #17
+ *
+ * why: cada exportacion pega contra un endpoint protegido por RBAC; los botones se muestran solo si
+ * el rol tiene el permiso de lectura del listado — #78
  */
 @Composable
-fun SettingsToolsSection(viewModel: SettingsToolsViewModel = hiltViewModel()) {
+fun SettingsToolsSection(
+    canExportClients: Boolean,
+    canExportProducts: Boolean,
+    viewModel: SettingsToolsViewModel = hiltViewModel(),
+) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    var shareUnavailable by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -48,45 +59,59 @@ fun SettingsToolsSection(viewModel: SettingsToolsViewModel = hiltViewModel()) {
 
     LaunchedEffect(state.exported) {
         val file = state.exported ?: return@LaunchedEffect
-        shareDocument(context, file, CSV_MIME_TYPE, subject = file.name)
+        // why: sin app que reciba text/csv el chooser no se abre; hay que avisarlo — #80
+        shareUnavailable = !shareDocument(context, file, CSV_MIME_TYPE, subject = file.name)
         viewModel.consumeExport()
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            stringResource(R.string.settings_data_export),
-            style = MaterialTheme.typography.titleMedium,
-        )
-        Text(
-            stringResource(R.string.settings_export_hint),
-            style = MaterialTheme.typography.bodySmall,
-        )
-        Button(
-            onClick = viewModel::exportClients,
-            enabled = !state.exporting,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text(stringResource(R.string.settings_export_clients))
-        }
-        Button(
-            onClick = viewModel::exportProducts,
-            enabled = !state.exporting,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text(stringResource(R.string.settings_export_products))
-        }
-        if (state.exporting) {
+        if (canExportClients || canExportProducts) {
             Text(
-                stringResource(R.string.settings_export_working),
+                stringResource(R.string.settings_data_export),
+                style = MaterialTheme.typography.titleMedium,
+            )
+            Text(
+                stringResource(R.string.settings_export_hint),
                 style = MaterialTheme.typography.bodySmall,
             )
-        }
-        if (state.exportError) {
-            Text(
-                stringResource(R.string.settings_export_error),
-                color = MaterialTheme.colorScheme.error,
-                style = MaterialTheme.typography.bodySmall,
-            )
+            if (canExportClients) {
+                Button(
+                    onClick = viewModel::exportClients,
+                    enabled = !state.exporting,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(stringResource(R.string.settings_export_clients))
+                }
+            }
+            if (canExportProducts) {
+                Button(
+                    onClick = viewModel::exportProducts,
+                    enabled = !state.exporting,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(stringResource(R.string.settings_export_products))
+                }
+            }
+            if (state.exporting) {
+                Text(
+                    stringResource(R.string.settings_export_working),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            if (state.exportError) {
+                Text(
+                    stringResource(R.string.settings_export_error),
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            if (shareUnavailable) {
+                Text(
+                    stringResource(R.string.settings_export_share_unavailable),
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
         }
 
         HorizontalDivider()

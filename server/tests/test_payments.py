@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.v1 import payments as payments_api
+from app.core import idempotency
 from app.core.clinical import today_local
 from app.models.animal import Animal
 from app.models.client import Client
@@ -21,6 +22,7 @@ from app.models.service import (
     Vaccine,
     VaccineType,
 )
+from app.schemas.payments import PaymentIn
 
 API = "/api/v1"
 
@@ -1069,3 +1071,136 @@ def test_serie_vigente_usa_el_dia_de_la_clinica(monkeypatch: pytest.MonkeyPatch)
 
     monkeypatch.setattr("app.models.invoicing.today_local", lambda: date(2026, 12, 14))
     assert serie.vigente is False
+
+
+def test_cobro_con_la_clave_confirmada_por_otro_hilo_devuelve_el_201_original(
+    client: TestClient,
+    db_session: Session,
+    auth_headers: Callable[[str, str], dict[str, str]],
+    admin_user,
+    admin_password: str,
+    escenario: dict[str, int],
+    replay_ciego: Callable[[int], None],
+) -> None:
+    """Carrera de la #74: el hilo que pierde repite un cobro que ya se confirmó.
+
+    El replay previo al lock todavía no ve la clave del otro hilo; sin la
+    re-evaluación posterior al `FOR UPDATE` el reintento validaba los servicios
+    contra el estado anterior al commit y respondía 409 PAYMENT_ALREADY_SETTLED.
+    """
+    headers = _headers(auth_headers, admin_user.username, admin_password)
+    vacuna = _vacuna(
+        db_session, escenario["animal_id"], escenario["vaccine_type_id"], costo="100.00"
+    )
+    clave = "cobro-carrera-1"
+
+    primero = _post_pago(client, headers, [vacuna.id], key=clave)
+    assert primero.status_code == 201, primero.text
+
+    replay_ciego(1)
+    reintento = _post_pago(client, headers, [vacuna.id], key=clave)
+
+    assert reintento.status_code == 201, reintento.text
+    assert reintento.json() == primero.json()
+    assert len(db_session.scalars(select(PaymentRegister)).all()) == 1
+    serie = db_session.scalar(
+        select(InvoiceSerie).where(InvoiceSerie.id == escenario["serie_id"])
+    )
+    assert serie.current_number == 2  # sólo el cobro original consumió número
+
+
+def test_cuota_con_la_clave_confirmada_por_otro_hilo_devuelve_el_200_original(
+    client: TestClient,
+    db_session: Session,
+    auth_headers: Callable[[str, str], dict[str, str]],
+    admin_user,
+    admin_password: str,
+    escenario: dict[str, int],
+    replay_ciego: Callable[[int], None],
+) -> None:
+    """Carrera de la #74: el reintento del PATCH no revalida el conteo de cuotas.
+
+    Sin el replay posterior al lock de `_get_register`, el hilo que pierde veía
+    las cuotas del otro hilo ya sumadas y respondía 422 PAYMENT_INVALID.
+    """
+    headers = _headers(auth_headers, admin_user.username, admin_password)
+    vacuna = _vacuna(
+        db_session, escenario["animal_id"], escenario["vaccine_type_id"], costo="100.00"
+    )
+    creado = _post_pago(
+        client,
+        headers,
+        [vacuna.id],
+        installment=2,
+        payments=[
+            {"payment_method_id": escenario["method_id"], "date": today_local().isoformat()}
+        ],
+    )
+    assert creado.status_code == 201, creado.text
+    registro_id = creado.json()["id"]
+
+    cuota = {
+        "note": "Segunda cuota",
+        "payments": [
+            {"payment_method_id": escenario["method_id"], "date": today_local().isoformat()}
+        ],
+    }
+    clave = {**headers, "Idempotency-Key": "cuota-carrera-1"}
+
+    primera = client.patch(f"{API}/payments/{registro_id}", json=cuota, headers=clave)
+    assert primera.status_code == 200, primera.text
+
+    replay_ciego(1)
+    reintento = client.patch(f"{API}/payments/{registro_id}", json=cuota, headers=clave)
+
+    assert reintento.status_code == 200, reintento.text
+    assert reintento.json() == primera.json()
+    filas = db_session.scalars(
+        select(Payment).where(Payment.payment_register_id == registro_id)
+    ).all()
+    assert len(filas) == 2  # la inicial + una sola copia de la segunda
+
+
+def test_cobro_que_choca_con_la_clave_en_el_commit_hace_replay(
+    client: TestClient,
+    db_session: Session,
+    auth_headers: Callable[[str, str], dict[str, str]],
+    admin_user,
+    admin_password: str,
+    escenario: dict[str, int],
+    replay_ciego: Callable[[int], None],
+) -> None:
+    """Si la clave aparece entre el último replay y el commit, gana el replay.
+
+    Se siembra la clave tal como la dejó la corrida ganadora y se dejan ciegas
+    las dos lecturas del request (previa y posterior al lock): el `commit()`
+    choca contra el UNIQUE de `idempotency_keys` y el endpoint debe devolver el
+    201 guardado en vez del 409 genérico.
+    """
+    headers = _headers(auth_headers, admin_user.username, admin_password)
+    vacuna = _vacuna(
+        db_session, escenario["animal_id"], escenario["vaccine_type_id"], costo="100.00"
+    )
+    payload = PaymentIn(service_ids=[vacuna.id])
+    clave = "cobro-colision-1"
+    cuerpo_original = {"id": 4242, "note": "cobro de la corrida ganadora"}
+
+    idempotency.remember(
+        db_session,
+        key=clave,
+        user_id=admin_user.id,
+        method="POST",
+        path=f"{API}/payments",
+        request_hash=idempotency.fingerprint(payload.model_dump(mode="json")),
+        status_code=201,
+        body=cuerpo_original,
+    )
+
+    replay_ciego(2)
+    respuesta = _post_pago(client, headers, [vacuna.id], key=clave)
+
+    assert respuesta.status_code == 201, respuesta.text
+    assert respuesta.json() == cuerpo_original
+    assert db_session.scalars(select(PaymentRegister)).all() == []
+    db_session.refresh(vacuna)
+    assert vacuna.payment_id is None

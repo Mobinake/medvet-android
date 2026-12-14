@@ -300,9 +300,31 @@ class PaymentRepositoryTest {
         val patch = server.takeRequest()
         assertEquals("PATCH", patch.method)
         assertEquals("/api/v1/payments/100", patch.target)
+        // why: sin la cabecera el servidor no puede reconocer el reintento y duplica cuotas — #74
+        val clave = patch.headers["Idempotency-Key"]
+        assertTrue("falta Idempotency-Key: $clave", !clave.isNullOrBlank())
+        assertTrue(clave.orEmpty(), UUID_PATTERN.matches(clave.orEmpty()))
         val body = patch.body?.utf8().orEmpty()
         assertTrue(body, body.contains("\"payment_method_id\":2"))
         assertTrue(body, body.contains("\"date\":\"2026-12-12\""))
+    }
+
+    @Test
+    fun `un reintento de cuotas manda la misma Idempotency-Key y el mismo cuerpo`() = runBlocking {
+        server.enqueue(MockResponse(code = 200, body = registerJson()))
+        server.enqueue(MockResponse(code = 200, body = registerJson()))
+        val clave = "cuota-reintento-fija"
+
+        repository.addInstallments(100, listOf(PaymentInstallmentDraft(2, "2026-12-12")), clave)
+            .getOrThrow()
+        repository.addInstallments(100, listOf(PaymentInstallmentDraft(2, "2026-12-12")), clave)
+            .getOrThrow()
+
+        val primera = server.takeRequest()
+        val reintento = server.takeRequest()
+        assertEquals(clave, primera.headers["Idempotency-Key"])
+        assertEquals(clave, reintento.headers["Idempotency-Key"])
+        assertEquals(primera.body?.utf8(), reintento.body?.utf8())
     }
 
     @Test
@@ -313,6 +335,9 @@ class PaymentRepositoryTest {
 
         val patch = server.takeRequest()
         assertEquals("PATCH", patch.method)
+        val clave = patch.headers["Idempotency-Key"]
+        assertTrue("falta Idempotency-Key: $clave", !clave.isNullOrBlank())
+        assertTrue(clave.orEmpty(), UUID_PATTERN.matches(clave.orEmpty()))
         val body = patch.body?.utf8().orEmpty()
         assertTrue(body, body.contains("\"note\":\"pagado en caja\""))
         assertTrue(body, !body.contains("payment_method_id"))
@@ -357,4 +382,9 @@ class PaymentRepositoryTest {
           "created_at": "2026-12-11T10:00:00Z"
         }
     """.trimIndent()
+
+    private companion object {
+        /** Forma de la clave por defecto: `UUID.randomUUID()` del repositorio. */
+        val UUID_PATTERN = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+    }
 }

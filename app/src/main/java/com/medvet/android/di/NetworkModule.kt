@@ -4,6 +4,7 @@ import com.medvet.android.BuildConfig
 import com.medvet.android.core.network.ApiEndpoint
 import com.medvet.android.core.network.AuthInterceptor
 import com.medvet.android.core.network.BaseUrlInterceptor
+import com.medvet.android.core.network.LogoHttpClient
 import com.medvet.android.core.network.TokenAuthenticator
 import com.medvet.android.data.remote.InventoryApi
 import com.medvet.android.data.remote.MedVetApi
@@ -64,6 +65,15 @@ object NetworkModule {
         .addInterceptor(logging)
         .authenticator(authenticator)
         .build()
+
+    /**
+     * why: los logos pueden vivir en un host externo y no llevan credenciales de la sesion, asi que
+     * este cliente va sin [BaseUrlInterceptor] ni [AuthInterceptor]; ver [LogoHttpClient] — #78
+     */
+    @Provides
+    @Named(LogoHttpClient.QUALIFIER)
+    @Singleton
+    fun provideLogoClient(): OkHttpClient = LogoHttpClient.build()
 
     @Provides
     @Named("plain")

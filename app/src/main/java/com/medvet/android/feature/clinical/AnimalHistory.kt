@@ -217,8 +217,16 @@ fun AnimalHistorySection(
             state = detail,
             onDismiss = viewModel::closeDetail,
             onDownload = viewModel::downloadAttachment,
-            onSharePrescription = shareViewModel::sharePrescription,
-            onShareExamRequest = shareViewModel::shareExamRequest,
+            onSharePrescription = { localId ->
+                // why: el feedback de generacion queda fuera del sheet; hay que cerrarlo para que
+                // no lo tape al compartir la receta — #80
+                viewModel.closeDetail()
+                shareViewModel.sharePrescription(localId)
+            },
+            onShareExamRequest = { localId ->
+                viewModel.closeDetail()
+                shareViewModel.shareExamRequest(localId)
+            },
         )
     }
 }

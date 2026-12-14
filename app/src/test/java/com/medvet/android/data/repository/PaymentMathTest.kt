@@ -37,6 +37,24 @@ class PaymentMathTest {
         assertEquals(BigDecimal("0.10"), values.sumOf { BigDecimal(it) })
     }
 
+    @Test
+    fun `una cuota regular que no deja lugar a las restantes se trunca`() {
+        // 0.03 / 6 = 0.005: con HALF_UP la cuota seria 0.01 y la ultima quedaria en -0.02
+        val values = PaymentMath.installmentValues(BigDecimal("0.03"), 6)
+
+        assertEquals(listOf("0.00", "0.00", "0.00", "0.00", "0.00", "0.03"), values)
+        assertEquals(BigDecimal("0.03"), values.sumOf { BigDecimal(it) })
+    }
+
+    @Test
+    fun `el truncado de la cuota regular deja el residuo en la ultima`() {
+        // mismo fallback que `installment_value` de billing.py: 0.09 / 6 = 0.015 -> 0.01 truncado
+        val values = PaymentMath.installmentValues(BigDecimal("0.09"), 6)
+
+        assertEquals(listOf("0.01", "0.01", "0.01", "0.01", "0.01", "0.04"), values)
+        assertEquals(BigDecimal("0.09"), values.sumOf { BigDecimal(it) })
+    }
+
     @Test(expected = IllegalArgumentException::class)
     fun `siete cuotas no es un valor valido`() {
         PaymentMath.installmentValues(BigDecimal("100.00"), 7)

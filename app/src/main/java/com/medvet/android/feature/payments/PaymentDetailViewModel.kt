@@ -56,6 +56,9 @@ class PaymentDetailViewModel @Inject constructor(
     /** Sube con cada edicion de la nota; el save exitoso solo limpia el borrador si no cambio. */
     private var noteRevision = 0L
 
+    /** El primer `refreshPayment` ya termino, con exito o con error. */
+    private var refreshFinished = false
+
     init {
         viewModelScope.launch {
             repository.observePayment(paymentId).collect { payment ->
@@ -66,7 +69,9 @@ class PaymentDetailViewModel @Inject constructor(
                         // escribiendo; y no pisarla nunca reenviaria una nota vieja sobre el
                         // valor refrescado del servidor — #14
                         note = if (noteEdited) current.note else payment?.note ?: current.note,
-                        loading = false,
+                        // why: Room emite null mientras el primer refresh de red sigue en vuelo;
+                        // apagar `loading` ahi mostraba "no encontrado" durante la carga — #77
+                        loading = current.loading && payment == null && !refreshFinished,
                     )
                 }
             }
@@ -97,9 +102,16 @@ class PaymentDetailViewModel @Inject constructor(
 
     fun refresh() {
         viewModelScope.launch {
-            repository.refreshPayment(paymentId).onFailure { error ->
-                _state.update { it.copy(loading = false, errorRes = paymentErrorRes(error)) }
-            }
+            val result = repository.refreshPayment(paymentId)
+            // why: con la red cerrada el detalle tiene que salir de `loading` aunque no haya
+            // pago cacheado; sin esto la pantalla quedaba cargando para siempre — #77
+            refreshFinished = true
+            result.fold(
+                onSuccess = { _state.update { it.copy(loading = false) } },
+                onFailure = { error ->
+                    _state.update { it.copy(loading = false, errorRes = paymentErrorRes(error)) }
+                },
+            )
         }
     }
 

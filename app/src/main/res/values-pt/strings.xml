@@ -313,6 +313,7 @@
     <string name="invoicing_series_inactive">Inativa</string>
     <string name="invoicing_series_saved">Série salva.</string>
     <string name="invoicing_series_invalid">Preencha timbrado, série, nome e vigência.</string>
+    <string name="invoicing_series_current_required">Informe o número atual: ao editar uma série ele não pode ficar vazio.</string>
     <string name="invoicing_error_number_regression">O número atual não pode retroceder.</string>
     <string name="invoicing_error_serie_in_use">A série tem faturas emitidas e não pode ser excluída.</string>
     <string name="settings_invoicing_series">Séries de faturamento (timbrado)</string>
@@ -358,6 +359,7 @@
     <string name="settings_export_working">Baixando…</string>
     <string name="settings_export_error">Não foi possível baixar o arquivo.</string>
     <string name="settings_export_done">Arquivo baixado.</string>
+    <string name="settings_export_share_unavailable">Não há um app para compartilhar o arquivo.</string>
     <!-- Notificações locais (#17) -->
     <string name="settings_notifications">Notificações</string>
     <string name="settings_notifications_enabled">As notificações estão habilitadas.</string>
