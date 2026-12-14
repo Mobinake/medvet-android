@@ -34,9 +34,16 @@ import com.medvet.android.core.notifications.needsNotificationPermission
  *
  * why: no hay pantalla de stock en la app y clientes ya tiene su listado; Ajustes es el unico
  * lugar comun para ambos botones y para habilitar los avisos — #17
+ *
+ * why: cada exportacion pega contra un endpoint protegido por RBAC; los botones se muestran solo si
+ * el rol tiene el permiso de lectura del listado — #78
  */
 @Composable
-fun SettingsToolsSection(viewModel: SettingsToolsViewModel = hiltViewModel()) {
+fun SettingsToolsSection(
+    canExportClients: Boolean,
+    canExportProducts: Boolean,
+    viewModel: SettingsToolsViewModel = hiltViewModel(),
+) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -53,40 +60,46 @@ fun SettingsToolsSection(viewModel: SettingsToolsViewModel = hiltViewModel()) {
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            stringResource(R.string.settings_data_export),
-            style = MaterialTheme.typography.titleMedium,
-        )
-        Text(
-            stringResource(R.string.settings_export_hint),
-            style = MaterialTheme.typography.bodySmall,
-        )
-        Button(
-            onClick = viewModel::exportClients,
-            enabled = !state.exporting,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text(stringResource(R.string.settings_export_clients))
-        }
-        Button(
-            onClick = viewModel::exportProducts,
-            enabled = !state.exporting,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text(stringResource(R.string.settings_export_products))
-        }
-        if (state.exporting) {
+        if (canExportClients || canExportProducts) {
             Text(
-                stringResource(R.string.settings_export_working),
+                stringResource(R.string.settings_data_export),
+                style = MaterialTheme.typography.titleMedium,
+            )
+            Text(
+                stringResource(R.string.settings_export_hint),
                 style = MaterialTheme.typography.bodySmall,
             )
-        }
-        if (state.exportError) {
-            Text(
-                stringResource(R.string.settings_export_error),
-                color = MaterialTheme.colorScheme.error,
-                style = MaterialTheme.typography.bodySmall,
-            )
+            if (canExportClients) {
+                Button(
+                    onClick = viewModel::exportClients,
+                    enabled = !state.exporting,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(stringResource(R.string.settings_export_clients))
+                }
+            }
+            if (canExportProducts) {
+                Button(
+                    onClick = viewModel::exportProducts,
+                    enabled = !state.exporting,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(stringResource(R.string.settings_export_products))
+                }
+            }
+            if (state.exporting) {
+                Text(
+                    stringResource(R.string.settings_export_working),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            if (state.exportError) {
+                Text(
+                    stringResource(R.string.settings_export_error),
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
         }
 
         HorizontalDivider()

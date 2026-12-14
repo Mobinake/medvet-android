@@ -3,7 +3,9 @@ package com.medvet.android.core.documents
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import com.medvet.android.core.network.ApiEndpoint
+import com.medvet.android.core.network.LogoHttpClient
 import javax.inject.Inject
+import javax.inject.Named
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -18,10 +20,13 @@ interface LogoLoader {
 
 /**
  * why: el logo es opcional; una descarga lenta o rota nunca debe impedir generar el documento — #17
+ *
+ * why: el cliente llega calificado ([LogoHttpClient]) porque el de la API reescribe el host contra
+ * el backend y manda el token; un logo en un CDN externo fallaba con 404 contra la API — #78
  */
 @Singleton
 class OkHttpLogoLoader @Inject constructor(
-    private val client: OkHttpClient,
+    @Named(LogoHttpClient.QUALIFIER) private val client: OkHttpClient,
     private val endpoint: ApiEndpoint,
 ) : LogoLoader {
     override suspend fun load(url: String?): Bitmap? = withContext(Dispatchers.IO) {

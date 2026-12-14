@@ -712,6 +712,7 @@ fun ClientDetailScreen(
     canEdit: Boolean,
     canAddAnimal: Boolean,
     canDelete: Boolean,
+    canViewPayments: Boolean,
     onEdit: (String) -> Unit,
     onNewAnimal: (String) -> Unit,
     onOpenAnimal: (String) -> Unit,
@@ -806,12 +807,16 @@ fun ClientDetailScreen(
             } else {
                 Text("Los servicios se mostrarán en el próximo bloque.")
                 // why: acceso directo a los impagos del cliente desde su pestaña Servicios — #14
-                it.serverId?.let { serverId ->
-                    Button(
-                        onClick = { onOpenUnpaid(serverId, it.name) },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(stringResource(R.string.payment_title))
+                // why: el atajo lleva a Cobros, asi que se oculta sin `payment.view_paymentregister`;
+                // mostrarlo a un rol sin permiso lo dejaba caer en ForbiddenScreen — #78
+                if (canViewPayments) {
+                    it.serverId?.let { serverId ->
+                        Button(
+                            onClick = { onOpenUnpaid(serverId, it.name) },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(stringResource(R.string.payment_title))
+                        }
                     }
                 }
             }
