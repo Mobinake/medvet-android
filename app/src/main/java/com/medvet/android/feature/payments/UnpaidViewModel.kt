@@ -3,10 +3,12 @@ package com.medvet.android.feature.payments
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.navigation.toRoute
 import com.medvet.android.R
 import com.medvet.android.data.local.UnpaidServiceEntity
 import com.medvet.android.data.repository.PaymentMath
 import com.medvet.android.data.repository.PaymentRepository
+import com.medvet.android.feature.shell.PaymentsRoute
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.LocalDate
 import java.time.format.DateTimeParseException
@@ -49,12 +51,13 @@ class UnpaidViewModel @Inject constructor(
     private val repository: PaymentRepository,
     private val savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
+    private val route: PaymentsRoute = savedStateHandle.toRoute()
     private val _state = MutableStateFlow(
         UnpaidUiState(
             dateFrom = savedStateHandle[KEY_FROM] ?: LocalDate.now().minusDays(30).toString(),
             dateTo = savedStateHandle[KEY_TO] ?: LocalDate.now().toString(),
-            clientId = savedStateHandle[KEY_CLIENT_ID],
-            clientName = savedStateHandle[KEY_CLIENT_NAME],
+            clientId = route.clientId,
+            clientName = route.clientName,
         ),
     )
     val state: StateFlow<UnpaidUiState> = _state.asStateFlow()
@@ -175,7 +178,5 @@ class UnpaidViewModel @Inject constructor(
     private companion object {
         const val KEY_FROM = "unpaid_date_from"
         const val KEY_TO = "unpaid_date_to"
-        const val KEY_CLIENT_ID = "unpaid_client_id"
-        const val KEY_CLIENT_NAME = "unpaid_client_name"
     }
 }

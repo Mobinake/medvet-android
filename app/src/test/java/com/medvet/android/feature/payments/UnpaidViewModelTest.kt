@@ -1,12 +1,13 @@
 package com.medvet.android.feature.payments
 
-import androidx.lifecycle.SavedStateHandle
 import com.medvet.android.R
 import com.medvet.android.data.local.UnpaidServiceEntity
 import com.medvet.android.data.remote.dto.UnpaidServiceDto
 import com.medvet.android.data.repository.PaymentRepository
+import com.medvet.android.feature.shell.PaymentsRoute
 import com.medvet.android.testing.FakeMedVetApi
 import com.medvet.android.testing.FakePaymentDao
+import com.medvet.android.testing.savedStateHandleFor
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -22,7 +23,16 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+/**
+ * why: el ViewModel deserializa la ruta con `toRoute()`, que decodifica los argumentos a través de
+ * un `Bundle`; en JVM puro los stubs de `android.os` lanzan "not mocked" — #72
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
 @OptIn(ExperimentalCoroutinesApi::class)
 class UnpaidViewModelTest {
     private val dispatcher = StandardTestDispatcher()
@@ -45,7 +55,7 @@ class UnpaidViewModelTest {
     fun `carga los impagos cacheados con el rango por defecto`() = runTest {
         api.unpaidRows = listOf(dto(10, clientId = 3), dto(11, clientId = 3))
 
-        val viewModel = UnpaidViewModel(repository, SavedStateHandle())
+        val viewModel = UnpaidViewModel(repository, savedStateHandleFor(PaymentsRoute()))
         advanceUntilIdle()
 
         assertEquals(2, viewModel.state.value.services.size)
@@ -57,7 +67,7 @@ class UnpaidViewModelTest {
     @Test
     fun `seleccionar dos servicios del mismo cliente suma el total`() = runTest {
         api.unpaidRows = listOf(dto(10, cost = "50000.00"), dto(11, cost = "25000.00"))
-        val viewModel = UnpaidViewModel(repository, SavedStateHandle())
+        val viewModel = UnpaidViewModel(repository, savedStateHandleFor(PaymentsRoute()))
         advanceUntilIdle()
 
         viewModel.toggle(10)
@@ -73,7 +83,7 @@ class UnpaidViewModelTest {
     @Test
     fun `no se puede mezclar clientes en la seleccion`() = runTest {
         api.unpaidRows = listOf(dto(10, clientId = 3), dto(20, clientId = 4))
-        val viewModel = UnpaidViewModel(repository, SavedStateHandle())
+        val viewModel = UnpaidViewModel(repository, savedStateHandleFor(PaymentsRoute()))
         advanceUntilIdle()
 
         viewModel.toggle(10)
@@ -86,7 +96,7 @@ class UnpaidViewModelTest {
     @Test
     fun `volver a tocar un servicio lo deselecciona y limpia el cliente`() = runTest {
         api.unpaidRows = listOf(dto(10))
-        val viewModel = UnpaidViewModel(repository, SavedStateHandle())
+        val viewModel = UnpaidViewModel(repository, savedStateHandleFor(PaymentsRoute()))
         advanceUntilIdle()
 
         viewModel.toggle(10)
@@ -100,7 +110,7 @@ class UnpaidViewModelTest {
     @Test
     fun `un rango de fechas invalido no consulta la api`() = runTest {
         api.unpaidRows = listOf(dto(10))
-        val viewModel = UnpaidViewModel(repository, SavedStateHandle())
+        val viewModel = UnpaidViewModel(repository, savedStateHandleFor(PaymentsRoute()))
         advanceUntilIdle()
         api.unpaidQueries.clear()
 
@@ -115,7 +125,7 @@ class UnpaidViewModelTest {
     @Test
     fun `un rango valido vuelve a consultar con las fechas nuevas`() = runTest {
         api.unpaidRows = listOf(dto(10))
-        val viewModel = UnpaidViewModel(repository, SavedStateHandle())
+        val viewModel = UnpaidViewModel(repository, savedStateHandleFor(PaymentsRoute()))
         advanceUntilIdle()
         api.unpaidQueries.clear()
 
@@ -133,7 +143,7 @@ class UnpaidViewModelTest {
         dao.insertUnpaid(listOf(entity(10)))
         api.unpaidError = IOException("sin red")
 
-        val viewModel = UnpaidViewModel(repository, SavedStateHandle())
+        val viewModel = UnpaidViewModel(repository, savedStateHandleFor(PaymentsRoute()))
         advanceUntilIdle()
 
         assertEquals(1, viewModel.state.value.services.size)
@@ -143,12 +153,7 @@ class UnpaidViewModelTest {
     @Test
     fun `el filtro por cliente de la ruta llega a la consulta`() = runTest {
         api.unpaidRows = listOf(dto(10, clientId = 3))
-        val handle = SavedStateHandle(
-            mapOf(
-                "unpaid_client_id" to 3,
-                "unpaid_client_name" to "Ana Vera",
-            ),
-        )
+        val handle = savedStateHandleFor(PaymentsRoute(clientId = 3, clientName = "Ana Vera"))
 
         val viewModel = UnpaidViewModel(repository, handle)
         advanceUntilIdle()

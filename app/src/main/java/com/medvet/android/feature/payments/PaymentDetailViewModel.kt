@@ -3,6 +3,7 @@ package com.medvet.android.feature.payments
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.navigation.toRoute
 import com.medvet.android.R
 import com.medvet.android.data.local.PaymentInstallmentEntity
 import com.medvet.android.data.local.PaymentMethodEntity
@@ -10,6 +11,7 @@ import com.medvet.android.data.local.PaymentRegisterEntity
 import com.medvet.android.data.local.PaymentServiceEntity
 import com.medvet.android.data.repository.PaymentInstallmentDraft
 import com.medvet.android.data.repository.PaymentRepository
+import com.medvet.android.feature.shell.PaymentDetailRoute
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.LocalDate
 import javax.inject.Inject
@@ -45,7 +47,7 @@ class PaymentDetailViewModel @Inject constructor(
     private val repository: PaymentRepository,
     savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
-    private val paymentId: Int = savedStateHandle.get<Int>(KEY_PAYMENT_ID) ?: 0
+    private val paymentId: Int = savedStateHandle.toRoute<PaymentDetailRoute>().paymentId
     private val _state = MutableStateFlow(PaymentDetailUiState(paymentId = paymentId))
     val state: StateFlow<PaymentDetailUiState> = _state.asStateFlow()
 
@@ -170,9 +172,5 @@ class PaymentDetailViewModel @Inject constructor(
                 _state.update { it.copy(errorRes = paymentErrorRes(error)) }
             }
         }
-    }
-
-    private companion object {
-        const val KEY_PAYMENT_ID = "payment_id"
     }
 }
