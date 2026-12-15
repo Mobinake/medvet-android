@@ -146,10 +146,37 @@ class InventoryAlertsCacheTest {
         assertEquals("/api/v1/inventory/products/5", server.takeRequest().target)
     }
 
+    @Test
+    fun `un producto bajo minimo sin catalogo local queda cacheado y visible`() = runBlocking {
+        // why: el producto no esta en el catalogo local ni tiene lote por vencer; antes se filtraba
+        // por los ids de `expiring` y `updateStockSnapshot` no insertaba la fila, asi que la alerta
+        // se perdia en pantalla — #94
+        server.enqueue(
+            MockResponse(code = 200, body = alertsJson(lowStock = lowStockJson(88, stock = "9.00"))),
+        )
+        server.enqueue(MockResponse(code = 200, body = detailJson(88, stockQuantity = "1.00")))
+
+        repository.refreshAlerts().getOrThrow()
+
+        assertTrue("el producto bajo minimo debe quedar cacheado", dao.products.containsKey(88))
+        // why: el detalle cacheado trae el stock fresco; si el snapshot de alertas lo pisara, el
+        // producto (9.00 >= 3.00 en el snapshot) dejaria de figurar bajo minimo — #94
+        assertEquals("1.00", dao.products.getValue(88).stockQuantity)
+        assertEquals(listOf(88), dao.lowStockProductIds())
+        assertEquals("/api/v1/inventory/alerts", server.takeRequest().target)
+        assertEquals("/api/v1/inventory/products/88", server.takeRequest().target)
+    }
+
     private fun inDays(days: Long): String = LocalDate.now().plusDays(days).toString()
 
     private fun alertsJson(expiring: String = "", lowStock: String = ""): String =
         """{"low_stock":[$lowStock], "expiring_batches":[$expiring]}"""
+
+    private fun lowStockJson(productId: Int, stock: String): String =
+        """
+            {"product_id": $productId, "name": "Producto $productId", "unit_name": "Caja",
+             "stock_quantity": "$stock", "min_stock": "3.00"}
+        """.trimIndent()
 
     private fun expiringBatchJson(batchId: Int, productId: Int, expiry: String): String =
         """

@@ -100,7 +100,7 @@ fun UnpaidScreen(
             }
         }
 
-        if (state.selected.isNotEmpty()) {
+        if (state.selectedServices.isNotEmpty()) {
             Text(
                 text = stringResource(
                     R.string.payment_selected_summary,

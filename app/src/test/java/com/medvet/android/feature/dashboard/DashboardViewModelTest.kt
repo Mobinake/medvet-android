@@ -17,7 +17,7 @@ import com.medvet.android.testing.FakeAppointmentDao
 import com.medvet.android.testing.FakeMedVetApi
 import com.medvet.android.testing.FakePendingOpDao
 import com.medvet.android.testing.FakeSyncTrigger
-import java.time.Instant
+import java.time.Clock
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
@@ -47,6 +47,7 @@ class DashboardViewModelTest {
         FakeMedVetApi(),
     )
     private val today = LocalDate.now()
+    private val zone = ZoneId.systemDefault()
 
     @Before
     fun setUp() {
@@ -58,8 +59,15 @@ class DashboardViewModelTest {
         Dispatchers.resetMain()
     }
 
-    private fun viewModel(handle: SavedStateHandle = SavedStateHandle()) =
-        DashboardViewModel(repository, animals, handle)
+    // why: el ViewModel compara contra el reloj inyectado; sin un instante fijo el resultado de
+    // `next` dependia de la hora real de la corrida — #94
+    private fun clockAt(date: LocalDate, hour: Long, minute: Long = 0L): Clock =
+        Clock.fixed(date.atStartOfDay(zone).plusHours(hour).plusMinutes(minute).toInstant(), zone)
+
+    private fun viewModel(
+        handle: SavedStateHandle = SavedStateHandle(),
+        clock: Clock = clockAt(today, 12L),
+    ) = DashboardViewModel(repository, animals, handle, clock)
 
     private fun admin() = UserAccount(
         id = 1,
@@ -161,7 +169,8 @@ class DashboardViewModelTest {
                 name = "Firulais",
             ),
         )
-        val now = Instant.now().toEpochMilli()
+        val clock = clockAt(today, 12L)
+        val now = clock.millis()
         (1..10).forEach { index ->
             dao.upsert(
                 AppointmentEntity(
@@ -200,7 +209,7 @@ class DashboardViewModelTest {
                 syncStatus = SyncStatus.SYNCED,
             ),
         )
-        val viewModel = viewModel()
+        val viewModel = viewModel(clock = clock)
         viewModel.applyUser(reader())
         advanceUntilIdle()
 
@@ -246,7 +255,7 @@ class DashboardViewModelTest {
             ),
         )
 
-        val viewModel = viewModel()
+        val viewModel = viewModel(clock = clockAt(today, 12L))
         viewModel.applyUser(veterinarian(7))
         advanceUntilIdle()
 
@@ -255,6 +264,35 @@ class DashboardViewModelTest {
         assertEquals(1, state.kpis.first { it.key == AppointmentStatus.PENDING }.value)
         assertEquals(0, state.kpis.first { it.key == AppointmentStatus.CONFIRMED }.value)
         assertEquals(listOf("proxima-propia"), state.next.map { it.localId })
+    }
+
+    @Test
+    fun `con el reloj a las 00 30 la cita de las 08 de hoy sigue en proximas`() = runTest(dispatcher) {
+        dao.upsert(row("propia", today, 8L, AppointmentStatus.PENDING, professionalId = 7))
+        dao.upsert(row("ajena", today, 9L, AppointmentStatus.CONFIRMED, professionalId = 9))
+        dao.upsert(
+            AppointmentEntity(
+                localId = "proxima-propia",
+                animalLocalId = "animal-1",
+                animalServerId = 3,
+                professionalId = 7,
+                consultationTypeName = "Consulta general",
+                startAt = at(today.plusDays(1), 10L),
+                endAt = at(today.plusDays(1), 11L),
+                status = AppointmentStatus.PENDING,
+                syncStatus = SyncStatus.SYNCED,
+            ),
+        )
+
+        val viewModel = viewModel(clock = clockAt(today, 0L, 30L))
+        viewModel.applyUser(veterinarian(7))
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        // why: a las 00:30 la cita de las 08:00 de hoy todavia es futura y entra en `next`; el test
+        // anterior asumia que la corrida era despues de las 08:00 y fallaba de madrugada — #94
+        assertEquals(listOf("propia", "proxima-propia"), state.next.map { it.localId })
+        assertEquals(1, state.total)
     }
 
     @Test
