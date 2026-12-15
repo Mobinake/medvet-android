@@ -4,6 +4,8 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import com.medvet.android.core.network.ApiEndpoint
 import com.medvet.android.core.network.LogoHttpClient
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import javax.inject.Inject
 import javax.inject.Named
 import javax.inject.Singleton
@@ -35,7 +37,7 @@ class OkHttpLogoLoader @Inject constructor(
             val request = Request.Builder().url(target).build()
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return@use null
-                val bytes = response.body.byteStream().use { it.readNBytes(MAX_LOGO_BYTES + 1) }
+                val bytes = response.body.byteStream().use { readBounded(it, MAX_LOGO_BYTES + 1) }
                 if (bytes.isEmpty() || bytes.size > MAX_LOGO_BYTES) return@use null
                 decodeBounded(bytes)
             }
@@ -55,6 +57,19 @@ class OkHttpLogoLoader @Inject constructor(
             inSampleSize = LogoBounds.sampleSize(bounds.outWidth, bounds.outHeight)
         }
         return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+    }
+
+    private fun readBounded(stream: InputStream, limit: Int): ByteArray {
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(8 * 1024)
+        var total = 0
+        while (total < limit) {
+            val read = stream.read(buffer, 0, minOf(buffer.size, limit - total))
+            if (read < 0) break
+            out.write(buffer, 0, read)
+            total += read
+        }
+        return out.toByteArray()
     }
 
     private fun resolve(url: String?): okhttp3.HttpUrl? {
