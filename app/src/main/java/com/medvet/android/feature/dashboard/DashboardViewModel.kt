@@ -66,7 +66,7 @@ class DashboardViewModel @Inject constructor(
     private val savedStateHandle: SavedStateHandle,
     // why: el instante del reloj se inyecta para que la ventana de `next` no dependa de la hora
     // real de ejecucion (el test fallaba entre las 00:00 y las 08:00) — #94
-    private val clock: Clock = Clock.systemDefaultZone(),
+    private val clock: Clock,
 ) : ViewModel() {
     private val dateEpochDay = savedStateHandle.getStateFlow(KEY_DATE, LocalDate.now(clock).toEpochDay())
     private val nowMillis = MutableStateFlow(clock.millis())
