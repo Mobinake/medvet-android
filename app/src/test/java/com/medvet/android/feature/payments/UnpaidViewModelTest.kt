@@ -3,6 +3,7 @@ package com.medvet.android.feature.payments
 import com.medvet.android.R
 import com.medvet.android.data.local.UnpaidServiceEntity
 import com.medvet.android.data.remote.dto.UnpaidServiceDto
+import com.medvet.android.data.repository.PaymentDraft
 import com.medvet.android.data.repository.PaymentRepository
 import com.medvet.android.feature.shell.PaymentsRoute
 import com.medvet.android.testing.FakeMedVetApi
@@ -190,7 +191,7 @@ class UnpaidViewModelTest {
     }
 
     @Test
-    fun `una consulta vacia no borra la seleccion ya marcada`() = runTest {
+    fun `una consulta vacia limpia la seleccion`() = runTest {
         api.unpaidRows = listOf(dto(10), dto(11))
         val viewModel = UnpaidViewModel(repository, savedStateHandleFor(PaymentsRoute()))
         advanceUntilIdle()
@@ -202,8 +203,29 @@ class UnpaidViewModelTest {
         viewModel.applyFilter()
         advanceUntilIdle()
 
-        assertEquals(setOf(10), viewModel.state.value.selected)
-        assertEquals("50000.00", viewModel.state.value.selectedTotal)
+        assertTrue(viewModel.state.value.services.isEmpty())
+        assertTrue(viewModel.state.value.selected.isEmpty())
+        assertNull(viewModel.state.value.selectedClientId)
+        assertEquals("0.00", viewModel.state.value.selectedTotal)
+        assertFalse(viewModel.state.value.canCharge)
+    }
+
+    @Test
+    fun `cobrar el ultimo impago limpia la seleccion al volver a la pantalla`() = runTest {
+        api.unpaidRows = listOf(dto(10))
+        val viewModel = UnpaidViewModel(repository, savedStateHandleFor(PaymentsRoute()))
+        advanceUntilIdle()
+        viewModel.toggle(10)
+
+        api.unpaidRows = emptyList()
+        repository.createPayment(PaymentDraft(serviceIds = listOf(10))).getOrThrow()
+        advanceUntilIdle()
+
+        assertTrue(viewModel.state.value.services.isEmpty())
+        assertTrue(viewModel.state.value.selected.isEmpty())
+        assertNull(viewModel.state.value.selectedClientId)
+        assertEquals("0.00", viewModel.state.value.selectedTotal)
+        assertFalse(viewModel.state.value.canCharge)
     }
 
     private fun dto(

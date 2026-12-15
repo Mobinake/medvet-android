@@ -38,7 +38,7 @@ data class UnpaidUiState(
     val errorRes: Int? = null,
     val selectionErrorRes: Int? = null,
 ) {
-    val canCharge: Boolean get() = selected.isNotEmpty() && selectedClientId != null
+    val canCharge: Boolean get() = selectedServices.isNotEmpty() && selectedClientId != null
 
     val selectedServices: List<UnpaidServiceEntity>
         get() = services.filter { it.serviceId in selected }
@@ -167,28 +167,15 @@ class UnpaidViewModel @Inject constructor(
 
     private fun applyRows(rows: List<UnpaidServiceEntity>) {
         _state.update { current ->
-            // why: una consulta intermedia puede volver vacia mientras se editan las fechas;
-            // intersectar contra vacio borraba los checkboxes ya marcados — #77
-            val selected = if (rows.isEmpty()) {
-                current.selected
-            } else {
-                current.selected.intersect(rows.map { it.serviceId }.toSet())
-            }
+            val available = rows.map { it.serviceId }.toSet()
+            val selected = current.selected.intersect(available)
             val selectedRows = rows.filter { it.serviceId in selected }
             current.copy(
                 services = rows,
                 loading = false,
                 selected = selected,
-                selectedClientId = when {
-                    selected.isEmpty() -> null
-                    selectedRows.isEmpty() -> current.selectedClientId
-                    else -> selectedRows.first().clientId
-                },
-                selectedTotal = when {
-                    selected.isEmpty() -> "0.00"
-                    selectedRows.isEmpty() -> current.selectedTotal
-                    else -> totalOf(selectedRows)
-                },
+                selectedClientId = selectedRows.firstOrNull()?.clientId,
+                selectedTotal = totalOf(selectedRows),
             )
         }
     }
