@@ -17,6 +17,9 @@ val keystoreProperties = Properties().apply {
         keystorePropertiesFile.inputStream().use { this.load(it) }
     }
 }
+val keystoreKeys = listOf("storeFile", "storePassword", "keyAlias", "keyPassword")
+val completeReleaseKeystore = hasReleaseKeystore &&
+    keystoreKeys.none { keystoreProperties.getProperty(it).isNullOrBlank() }
 
 // why: sin keystore.properties el release falla explícitamente en vez de firmarse con la clave debug — #19
 gradle.taskGraph.whenReady {
@@ -29,7 +32,7 @@ gradle.taskGraph.whenReady {
                     "(ver docs/RELEASE.md).",
             )
         }
-        val missingKeys = listOf("storeFile", "storePassword", "keyAlias", "keyPassword")
+        val missingKeys = keystoreKeys
             .filter { keystoreProperties.getProperty(it).isNullOrBlank() }
         if (missingKeys.isNotEmpty()) {
             throw GradleException(
@@ -67,7 +70,7 @@ android {
     }
 
     signingConfigs {
-        if (hasReleaseKeystore) {
+        if (completeReleaseKeystore) {
             create("release") {
                 storeFile = rootProject.file(keystoreProperties.getProperty("storeFile"))
                 storePassword = keystoreProperties.getProperty("storePassword")
@@ -84,7 +87,7 @@ android {
             buildConfigField("String", "MEDVET_BASE_URL", "\"$debugBaseUrl\"")
         }
         release {
-            if (hasReleaseKeystore) {
+            if (completeReleaseKeystore) {
                 signingConfig = signingConfigs.getByName("release")
             }
             isMinifyEnabled = true
