@@ -290,7 +290,12 @@ class InventoryRepository @Inject constructor(
         runApi {
             val dto = api.inventoryAlerts()
             val expiring = dto.allExpiring()
-            val alertProducts = cacheAlertProducts(expiring.map { it.productId }.distinct())
+            // why: `updateStockSnapshot` solo actualiza filas existentes (0 filas => el producto se
+            // cae de la pantalla); los productos de `low_stock` tambien se cachean antes del
+            // snapshot para que un bajo minimo nuevo, sin lote por vencer, quede visible — #94
+            val alertProducts = cacheAlertProducts(
+                (expiring.map { it.productId } + dto.lowStock.map { it.productId }).distinct(),
+            )
             refreshReplenishedLowStock(dto, alertProducts.refreshed)
             // why: el producto recien cacheado desde el detalle ya trae el stock fresco del servidor;
             // pisarlo con el valor del snapshot de alertas solo puede atrasarlo — #76
