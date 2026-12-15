@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- why: host de los tests instrumentados de Compose; vive en debug para que ActivityScenario
+     pueda lanzarlo en el proceso del APK bajo test (no viaja en release) — #18 -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <activity
+            android:name=".HiltTestActivity"
+            android:exported="true" />
+    </application>
+
+</manifest>
