@@ -23,7 +23,8 @@ android {
         versionCode = 1
         versionName = "0.1.0"
 
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // why: HiltTestApplication reemplaza a MedVetApp en los tests instrumentados — #18
+        testInstrumentationRunner = "com.medvet.android.HiltTestRunner"
     }
 
     buildTypes {
@@ -114,6 +115,9 @@ dependencies {
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(libs.androidx.junit)
+    androidTestImplementation(libs.hilt.android.testing)
+    // why: el módulo procesa Hilt con KSP; el componente de test se genera aparte del de producción — #18
+    kspAndroidTest(libs.hilt.compiler)
 
     debugImplementation(libs.androidx.compose.ui.test.manifest)
     debugImplementation(libs.androidx.compose.ui.tooling)
