@@ -12,8 +12,8 @@ import com.medvet.android.domain.model.Permissions
 import com.medvet.android.domain.model.UserAccount
 import com.medvet.android.domain.model.UserRole
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.time.Clock
 import java.time.LocalDate
-import java.time.ZoneId
 import javax.inject.Inject
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -64,9 +64,12 @@ class DashboardViewModel @Inject constructor(
     private val repository: AppointmentRepository,
     private val animals: AnimalRepository,
     private val savedStateHandle: SavedStateHandle,
+    // why: el instante del reloj se inyecta para que la ventana de `next` no dependa de la hora
+    // real de ejecucion (el test fallaba entre las 00:00 y las 08:00) — #94
+    private val clock: Clock = Clock.systemDefaultZone(),
 ) : ViewModel() {
-    private val dateEpochDay = savedStateHandle.getStateFlow(KEY_DATE, LocalDate.now().toEpochDay())
-    private val nowMillis = MutableStateFlow(System.currentTimeMillis())
+    private val dateEpochDay = savedStateHandle.getStateFlow(KEY_DATE, LocalDate.now(clock).toEpochDay())
+    private val nowMillis = MutableStateFlow(clock.millis())
     private val viewer = MutableStateFlow(Viewer())
 
     val uiState: StateFlow<DashboardUiState> = combine(
@@ -96,7 +99,7 @@ class DashboardViewModel @Inject constructor(
     }
 
     fun refresh() {
-        nowMillis.value = System.currentTimeMillis()
+        nowMillis.value = clock.millis()
     }
 
     fun setDate(date: LocalDate) {
@@ -109,11 +112,12 @@ class DashboardViewModel @Inject constructor(
     }
 
     private fun currentDate(): LocalDate =
-        savedStateHandle.get<Long>(KEY_DATE)?.let(LocalDate::ofEpochDay) ?: LocalDate.now()
+        savedStateHandle.get<Long>(KEY_DATE)?.let(LocalDate::ofEpochDay) ?: LocalDate.now(clock)
 
     private fun dayRange(date: LocalDate): Pair<Long, Long> {
-        val start = date.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
-        val end = date.plusDays(1).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val zone = clock.zone
+        val start = date.atStartOfDay(zone).toInstant().toEpochMilli()
+        val end = date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
         return start to end
     }
 
