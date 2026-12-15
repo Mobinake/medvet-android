@@ -59,7 +59,13 @@ class LocalNotifier @Inject constructor(
 
     private fun post(channelId: String, id: Int, title: String, text: String): Boolean =
         runCatching {
-            if (!canNotify()) return false
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                return false
+            }
+            if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false
             NotificationManagerCompat.from(context).notify(id, build(channelId, title, text))
             true
         }.getOrDefault(false)
