@@ -64,6 +64,8 @@ import java.time.OffsetDateTime
 import java.time.ZoneId
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonObject
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
@@ -87,9 +89,13 @@ class SyncEngine @Inject constructor(
     private val attachmentStore: AttachmentStore,
     private val window: SyncWindow,
 ) : SyncRunner {
+    private val syncMutex = Mutex()
+
     override suspend fun sync() {
-        push()
-        pull()
+        syncMutex.withLock {
+            push()
+            pull()
+        }
     }
 
     suspend fun push() {
@@ -133,13 +139,13 @@ class SyncEngine @Inject constructor(
     }
 
     private fun pushPriority(op: PendingSyncOpEntity): Int = when (op.entityType) {
-        ENTITY_CLIENT -> 0
-        ENTITY_ANIMAL -> 1
-        ENTITY_APPOINTMENT -> if (op.operation == OP_TRANSITION) 5 else 2
-        ENTITY_EXAM_NAME -> 3
-        ENTITY_CONSULTATION, ENTITY_VACCINE, ENTITY_EXAM -> 4
-        ENTITY_EXAM_ATTACHMENT -> 6
-        else -> 7
+        ENTITY_CLIENT -> if (op.operation == OP_DELETE) 3 else 0
+        ENTITY_ANIMAL -> if (op.operation == OP_DELETE) 2 else 1
+        ENTITY_APPOINTMENT -> if (op.operation == OP_TRANSITION) 7 else 4
+        ENTITY_EXAM_NAME -> 5
+        ENTITY_CONSULTATION, ENTITY_VACCINE, ENTITY_EXAM -> 6
+        ENTITY_EXAM_ATTACHMENT -> 8
+        else -> 9
     }
 
     private suspend fun pullClinical() {
@@ -360,8 +366,8 @@ class SyncEngine @Inject constructor(
                 if (existing != null && existing.syncStatus != SyncStatus.SYNCED) return@forEach
                 val localId = existing?.localId ?: "server-${dto.id}"
                 clientDao.upsert(dto.toEntity(localId, existing))
-                clientDao.clearContacts(localId)
-                clientDao.upsertContacts(
+                clientDao.replaceContacts(
+                    localId,
                     dto.contacts.map {
                         ClientContactEntity(
                             clientLocalId = localId,
@@ -444,13 +450,17 @@ class SyncEngine @Inject constructor(
             when (op.operation) {
                 OP_DELETE -> {
                     client.serverId?.let { api.deleteClient(it) }
-                    clientDao.delete(client.localId)
-                    pendingOpDao.deleteForEntity(client.localId)
+                    deleteLocalClient(client.localId)
                 }
                 OP_CREATE -> {
                     val created = api.createClient(op.idempotencyKey, client.toWriteDto(stored.contacts))
-                    clientDao.markSynced(client.localId, created.id)
+                    val newer = hasNewerPendingOp(op)
                     pendingOpDao.delete(op.id)
+                    if (newer) {
+                        clientDao.setServerId(client.localId, created.id)
+                    } else {
+                        clientDao.markSynced(client.localId, created.id)
+                    }
                 }
                 OP_UPDATE -> {
                     val serverId = client.serverId
@@ -458,12 +468,19 @@ class SyncEngine @Inject constructor(
                         pendingOpDao.markAttempt(op.id, "Falta id de servidor")
                     } else {
                         api.updateClient(serverId, op.idempotencyKey, client.toWriteDto(stored.contacts))
-                        clientDao.markStatus(client.localId, SyncStatus.SYNCED)
+                        val newer = hasNewerPendingOp(op)
                         pendingOpDao.delete(op.id)
+                        if (!newer) {
+                            clientDao.markStatus(client.localId, SyncStatus.SYNCED)
+                        }
                     }
                 }
             }
         } catch (error: HttpException) {
+            if (op.operation == OP_DELETE && error.code() == HTTP_NOT_FOUND) {
+                deleteLocalClient(client.localId)
+                return
+            }
             markConflict(ENTITY_CLIENT, client.localId, op, error)
         }
     }
@@ -484,13 +501,17 @@ class SyncEngine @Inject constructor(
             when (op.operation) {
                 OP_DELETE -> {
                     animal.serverId?.let { api.deleteAnimal(it) }
-                    animalDao.delete(animal.localId)
-                    pendingOpDao.deleteForEntity(animal.localId)
+                    deleteLocalAnimal(animal.localId)
                 }
                 OP_CREATE -> {
                     val created = api.createAnimal(op.idempotencyKey, animal.toWriteDto(ownerServerId!!))
-                    animalDao.markSynced(animal.localId, created.id)
+                    val newer = hasNewerPendingOp(op)
                     pendingOpDao.delete(op.id)
+                    if (newer) {
+                        animalDao.setServerId(animal.localId, created.id)
+                    } else {
+                        animalDao.markSynced(animal.localId, created.id)
+                    }
                 }
                 OP_UPDATE -> {
                     val serverId = animal.serverId
@@ -498,12 +519,19 @@ class SyncEngine @Inject constructor(
                         pendingOpDao.markAttempt(op.id, "Falta id de servidor")
                     } else {
                         api.updateAnimal(serverId, op.idempotencyKey, animal.toWriteDto(ownerServerId))
-                        animalDao.markStatus(animal.localId, SyncStatus.SYNCED)
+                        val newer = hasNewerPendingOp(op)
                         pendingOpDao.delete(op.id)
+                        if (!newer) {
+                            animalDao.markStatus(animal.localId, SyncStatus.SYNCED)
+                        }
                     }
                 }
             }
         } catch (error: HttpException) {
+            if (op.operation == OP_DELETE && error.code() == HTTP_NOT_FOUND) {
+                deleteLocalAnimal(animal.localId)
+                return
+            }
             markConflict(ENTITY_ANIMAL, animal.localId, op, error)
         }
     }
@@ -523,22 +551,28 @@ class SyncEngine @Inject constructor(
         val serverId = appointment.serverId
         try {
             when (op.operation) {
-                OP_DELETE -> pushDelete(appointment, serverId)
+                OP_DELETE -> pushDelete(appointment, serverId, op)
                 OP_CREATE -> {
                     if (appointment.animalServerId == null) {
                         pendingOpDao.markAttempt(op.id, "Animal pendiente de sincronizar")
                         return
                     }
                     val created = api.createAppointment(op.idempotencyKey, appointment.toCreateDto())
-                    appointmentDao.markSynced(appointment.localId, created.id)
-                    if (appointment.status != AppointmentStatus.PENDING) {
-                        api.transitionAppointment(
-                            created.id,
-                            AppointmentTransitionDto(appointment.status),
-                        )
-                        appointmentDao.markSyncedStatus(appointment.localId, appointment.status)
-                    }
+                    val newer = hasNewerPendingOp(op)
                     pendingOpDao.delete(op.id)
+                    appointmentDao.setServerId(appointment.localId, created.id)
+                    if (!newer) {
+                        appointmentDao.markSynced(appointment.localId, created.id)
+                        if (appointment.status != AppointmentStatus.PENDING) {
+                            api.transitionAppointment(
+                                created.id,
+                                AppointmentTransitionDto(appointment.status),
+                            )
+                            if (!hasNewerPendingOp(op)) {
+                                appointmentDao.markSyncedStatus(appointment.localId, appointment.status)
+                            }
+                        }
+                    }
                 }
                 OP_UPDATE -> {
                     if (serverId == null || appointment.animalServerId == null) {
@@ -546,8 +580,11 @@ class SyncEngine @Inject constructor(
                         return
                     }
                     api.updateAppointment(serverId, op.idempotencyKey, appointment.toUpdateDto())
-                    appointmentDao.markStatus(appointment.localId, SyncStatus.SYNCED)
+                    val newer = hasNewerPendingOp(op)
                     pendingOpDao.delete(op.id)
+                    if (!newer) {
+                        appointmentDao.markStatus(appointment.localId, SyncStatus.SYNCED)
+                    }
                 }
                 OP_TRANSITION -> {
                     if (serverId == null) {
@@ -555,8 +592,11 @@ class SyncEngine @Inject constructor(
                         return
                     }
                     api.transitionAppointment(serverId, AppointmentTransitionDto(appointment.status))
-                    appointmentDao.markStatus(appointment.localId, SyncStatus.SYNCED)
+                    val newer = hasNewerPendingOp(op)
                     pendingOpDao.delete(op.id)
+                    if (!newer) {
+                        appointmentDao.markStatus(appointment.localId, SyncStatus.SYNCED)
+                    }
                 }
             }
         } catch (error: HttpException) {
@@ -705,8 +745,13 @@ class SyncEngine @Inject constructor(
                     pendingOpDao.markAttempt(op.id, "El servidor no devolvio el id")
                     return
                 }
-                markServiceSynced(service, serverId)
+                val newer = hasNewerPendingOp(op)
                 pendingOpDao.delete(op.id)
+                if (newer) {
+                    markServiceServerId(service, serverId)
+                } else {
+                    markServiceSynced(service, serverId)
+                }
                 // why: crear la consulta con appointment_id enlaza y marca la cita attended en una
                 // sola transaccion; el reflejo local evita esperar al proximo pull — #48
                 if (service.serviceType == ENTITY_CONSULTATION) {
@@ -721,6 +766,17 @@ class SyncEngine @Inject constructor(
                 markServiceStatus(service, SyncStatus.FAILED_CONFLICT)
             }
             else -> pendingOpDao.markAttempt(op.id, "Respuesta de sincronizacion vacia")
+        }
+    }
+
+    private suspend fun markServiceServerId(
+        service: com.medvet.android.data.local.ServiceEntity,
+        serverId: Int,
+    ) {
+        when (service.serviceType) {
+            ENTITY_CONSULTATION -> consultationDao.setServerId(service.localId, serverId)
+            ENTITY_VACCINE -> vaccineDao.setServerId(service.localId, serverId)
+            else -> examDao.setServerId(service.localId, serverId)
         }
     }
 
@@ -845,25 +901,81 @@ class SyncEngine @Inject constructor(
     private fun isRetryable(error: HttpException): Boolean =
         error.code() >= 500 || error.code() in RETRYABLE_CODES
 
-    private suspend fun pushDelete(appointment: AppointmentEntity, serverId: Int?) {
-        try {
-            if (serverId != null) {
-                // why: el backend responde 204 vacio al borrar y 200 {"result":"cancelled"} cuando la
-                // cita tiene consulta; solo la segunda conserva la fila — #41
-                val body = api.deleteAppointment(serverId).body()
-                if (body?.result == DELETE_CANCELLED) {
-                    appointmentDao.markSyncedStatus(appointment.localId, AppointmentStatus.CANCELLED)
-                } else {
-                    appointmentDao.delete(appointment.localId)
-                }
+    private suspend fun pushDelete(
+        appointment: AppointmentEntity,
+        serverId: Int?,
+        op: PendingSyncOpEntity,
+    ) {
+        if (serverId == null) {
+            appointmentDao.delete(appointment.localId)
+            pendingOpDao.deleteForEntity(appointment.localId)
+            return
+        }
+        val response = try {
+            api.deleteAppointment(serverId)
+        } catch (error: HttpException) {
+            handleDeleteFailure(appointment.localId, op, error.code(), detailOf(error))
+            return
+        }
+        if (response.isSuccessful) {
+            // why: el backend responde 204 vacio al borrar y 200 {"result":"cancelled"} cuando la
+            // cita tiene consulta; solo la segunda conserva la fila — #41
+            val body = response.body()
+            if (body?.result == DELETE_CANCELLED) {
+                appointmentDao.markSyncedStatus(appointment.localId, AppointmentStatus.CANCELLED)
             } else {
                 appointmentDao.delete(appointment.localId)
             }
-        } catch (error: HttpException) {
-            if (error.code() != HTTP_NOT_FOUND) throw error
-            appointmentDao.delete(appointment.localId)
+            pendingOpDao.deleteForEntity(appointment.localId)
+            return
         }
-        pendingOpDao.deleteForEntity(appointment.localId)
+        handleDeleteFailure(
+            appointment.localId,
+            op,
+            response.code(),
+            "HTTP ${response.code()}",
+        )
+    }
+
+    private suspend fun handleDeleteFailure(
+        appointmentLocalId: String,
+        op: PendingSyncOpEntity,
+        code: Int,
+        detail: String,
+    ) {
+        if (code == HTTP_NOT_FOUND) {
+            appointmentDao.delete(appointmentLocalId)
+            pendingOpDao.deleteForEntity(appointmentLocalId)
+            return
+        }
+        if (code == HTTP_UNAUTHORIZED) {
+            pendingOpDao.markAttempt(op.id, detail)
+            return
+        }
+        if (code >= 500 || code in RETRYABLE_CODES) {
+            pendingOpDao.markAttempt(op.id, detail)
+            throw IOException("Error $code al borrar la cita")
+        }
+        pendingOpDao.markTerminal(op.id, detail)
+        if (code in CONFLICT_CODES) {
+            appointmentDao.markStatus(appointmentLocalId, SyncStatus.FAILED_CONFLICT)
+        }
+    }
+
+    private suspend fun hasNewerPendingOp(op: PendingSyncOpEntity): Boolean =
+        pendingOpDao.forEntity(op.entityLocalId).any {
+            it.id != op.id || it.idempotencyKey != op.idempotencyKey
+        }
+
+    private suspend fun deleteLocalClient(localId: String) {
+        animalDao.deleteByOwner(localId)
+        clientDao.delete(localId)
+        pendingOpDao.deleteForEntity(localId)
+    }
+
+    private suspend fun deleteLocalAnimal(localId: String) {
+        animalDao.delete(localId)
+        pendingOpDao.deleteForEntity(localId)
     }
 
     private suspend fun markConflict(

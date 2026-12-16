@@ -81,6 +81,9 @@ interface ConsultationDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(items: List<ConsultationEntity>)
 
+    @Query("UPDATE consultations SET serverId = :serverId WHERE localId = :localId")
+    suspend fun setServerId(localId: String, serverId: Int)
+
     @Query("UPDATE consultations SET serverId = :serverId, syncStatus = 'SYNCED' WHERE localId = :localId")
     suspend fun markSynced(localId: String, serverId: Int)
 
@@ -111,6 +114,9 @@ interface VaccineDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(items: List<VaccineEntity>)
 
+    @Query("UPDATE vaccines SET serverId = :serverId WHERE localId = :localId")
+    suspend fun setServerId(localId: String, serverId: Int)
+
     @Query("UPDATE vaccines SET serverId = :serverId, syncStatus = 'SYNCED' WHERE localId = :localId")
     suspend fun markSynced(localId: String, serverId: Int)
 
@@ -137,6 +143,9 @@ interface ExamDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(items: List<ExamEntity>)
+
+    @Query("UPDATE exams SET serverId = :serverId WHERE localId = :localId")
+    suspend fun setServerId(localId: String, serverId: Int)
 
     @Query("UPDATE exams SET serverId = :serverId, syncStatus = 'SYNCED' WHERE localId = :localId")
     suspend fun markSynced(localId: String, serverId: Int)
