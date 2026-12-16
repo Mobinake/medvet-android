@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import androidx.annotation.ChecksSdkIntAtLeast
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -110,6 +111,7 @@ class LocalNotifier @Inject constructor(
  * true cuando la app todavia no tiene el permiso runtime de notificaciones (API 33+).
  * why: en API < 33 el permiso no existe y el boton debe abrir los ajustes del sistema — #17
  */
+@ChecksSdkIntAtLeast(api = 33)
 fun needsNotificationPermission(context: Context): Boolean {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false
     return ContextCompat.checkSelfPermission(

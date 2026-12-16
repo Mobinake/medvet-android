@@ -69,6 +69,14 @@ android {
         testInstrumentationRunner = "com.medvet.android.HiltTestRunner"
     }
 
+    // why: LanguageStore cambia el idioma en runtime (es-MX / pt-BR); sin desactivar el split por
+    // idioma, Play elimina del AAB los recursos que no coinciden con el idioma del sistema — #114
+    bundle {
+        language {
+            enableSplit = false
+        }
+    }
+
     signingConfigs {
         if (completeReleaseKeystore) {
             create("release") {
