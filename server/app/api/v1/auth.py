@@ -7,6 +7,7 @@ from jwt import InvalidTokenError
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.exc import StaleDataError
 
 from app.api.deps import get_current_user
 from app.core.config import get_settings
@@ -71,10 +72,12 @@ def _issue_tokens(db: Session, user: User) -> TokenResponse:
 
 def _lockout_record(db: Session, username: str, ip_address: str) -> LoginAttempt | None:
     return db.scalar(
-        select(LoginAttempt).where(
+        select(LoginAttempt)
+        .where(
             LoginAttempt.username == username,
             LoginAttempt.ip_address == ip_address,
         )
+        .with_for_update()
     )
 
 
@@ -112,7 +115,11 @@ def _register_failure(
         concurrent = _lockout_record(db, username, ip_address)
         if concurrent is None:
             raise
-        concurrent.failures += 1
+        if now - _as_utc(concurrent.window_started_at) >= LOCKOUT_WINDOW:
+            concurrent.failures = 0
+            concurrent.window_started_at = now
+        if concurrent.failures < LOCKOUT_FAILURE_LIMIT:
+            concurrent.failures += 1
         concurrent.last_failure_at = now
         db.commit()
         return concurrent
@@ -181,7 +188,9 @@ def refresh_tokens(
             detail="Refresh token inválido o expirado.",
         ) from exc
 
-    stored = db.get(RefreshToken, jti)
+    stored = db.scalar(
+        select(RefreshToken).where(RefreshToken.jti == jti).with_for_update()
+    )
     if (
         stored is None
         or stored.user_id != user_id
@@ -199,8 +208,26 @@ def refresh_tokens(
             detail="Usuario inactivo o inexistente.",
         )
 
-    db.delete(stored)
-    db.commit()
+    try:
+        result = db.execute(
+            delete(RefreshToken).where(
+                RefreshToken.jti == jti,
+                RefreshToken.user_id == user_id,
+            )
+        )
+        if getattr(result, "rowcount", 0) != 1:
+            db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Refresh token revocado o expirado.",
+            )
+        db.commit()
+    except StaleDataError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Refresh token revocado o expirado.",
+        ) from exc
     return _issue_tokens(db, user)
 
 
