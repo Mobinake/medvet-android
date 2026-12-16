@@ -693,12 +693,14 @@ def upload_exam_attachment(
     destino.parent.mkdir(parents=True, exist_ok=True)
     anterior = media_root() / exam.attachment_path if exam.attachment_path else None
     destino.write_bytes(contenido)
-    if anterior is not None and anterior != destino and anterior.is_file():
-        anterior.unlink()
 
     exam.attachment_name = original
     exam.attachment_path = relativo.as_posix()
     _commit(db)
+    # why: si el commit falla, la fila sigue apuntando al adjunto anterior;
+    # borrarlo antes dejaba el examen sin archivo en disco — #109
+    if anterior is not None and anterior != destino and anterior.is_file():
+        anterior.unlink()
     db.refresh(exam)
     return AttachmentOut(
         attachment_name=exam.attachment_name,

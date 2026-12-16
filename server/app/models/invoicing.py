@@ -16,6 +16,7 @@ from sqlalchemy.orm import Mapped, Session, mapped_column, relationship
 
 from app.core.clinical import today_local
 from app.core.database import Base
+from app.core.errors import InvoiceSerieMissingError
 from app.models.base import TimestampMixin
 
 # why: el timbrado sembrado en una instalación limpia no es una autorización SET
@@ -150,6 +151,21 @@ def next_invoice_number(db: Session, serie_id: int, day: date) -> Invoice:
     )
     if serie is None:
         raise LookupError(f"Serie de facturación inexistente: {serie_id}.")
+    # why: entre `select_serie` y este lock otra transacción pudo desactivar la
+    # serie, cambiar su vigencia o volverla placeholder; `populate_existing`
+    # relee el estado confirmado y acá se revalidan las reglas bajo el lock — #109
+    if not serie.active:
+        raise InvoiceSerieMissingError(
+            "La serie de facturación fue desactivada antes de emitir la factura."
+        )
+    if not serie.valid_from <= day <= serie.valid_until:
+        raise InvoiceSerieMissingError(
+            "La serie de facturación no está vigente a la fecha de facturación."
+        )
+    if serie.is_placeholder:
+        raise InvoiceSerieMissingError(
+            "La serie de facturación tiene timbrado placeholder: no puede emitir facturas."
+        )
     invoice = Invoice(
         serie_id=serie.id,
         number=f"{serie.serie}-{serie.current_number:07d}",

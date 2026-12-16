@@ -175,7 +175,14 @@ def lock_services(db: Session, service_ids: list[int]) -> None:
         return
     # why: el lock va sin joins — un FOR UPDATE sobre el lado nullable de un
     # LEFT JOIN revienta en PostgreSQL — #13.
-    db.execute(select(Service.id).where(Service.id.in_(service_ids)).with_for_update()).all()
+    # why: el orden fijo por id evita que dos cobros con los mismos servicios en
+    # orden distinto se bloqueen cruzado (deadlock en PostgreSQL) — #109.
+    db.execute(
+        select(Service.id)
+        .where(Service.id.in_(service_ids))
+        .order_by(Service.id)
+        .with_for_update()
+    ).all()
 
 
 def build_payment(db: Session, payload: PaymentIn) -> PaymentRegister:
