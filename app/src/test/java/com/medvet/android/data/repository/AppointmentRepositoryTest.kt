@@ -15,6 +15,7 @@ import java.io.IOException
 import java.time.Instant
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -212,7 +213,7 @@ class AppointmentRepositoryTest {
     }
 
     @Test
-    fun `un 422 devuelve failure y deja la cita en failed conflict`() = runBlocking {
+    fun `un 422 en la creacion devuelve failure y limpia la cita fantasma`() = runBlocking {
         api.appointmentCreateError = httpError(
             422,
             """{"detail":"El horario de la cita no es valido."}""",
@@ -223,13 +224,14 @@ class AppointmentRepositoryTest {
         assertTrue(result.isFailure)
         val failure = result.exceptionOrNull() as? ApiFailure.Validation
         assertEquals("El horario de la cita no es valido.", failure?.detail)
-        assertEquals(SyncStatus.FAILED_CONFLICT, dao.rows.values.single().syncStatus)
-        assertEquals(1, pending.rows.size)
-        assertNotNull(pending.rows.single().lastError)
+        // why: el servidor rechazo la creacion; la fila nunca existio y no puede quedar fantasma — #111
+        assertTrue(dao.rows.isEmpty())
+        assertTrue(pending.rows.isEmpty())
+        assertEquals(1, api.appointmentCreates.size)
     }
 
     @Test
-    fun `un 403 devuelve failure sin marcar conflicto`() = runBlocking {
+    fun `un 403 devuelve failure y deja la operacion terminal sin marcar conflicto`() = runBlocking {
         api.appointmentCreateError = httpError(403, """{"detail":"Permiso insuficiente"}""")
 
         val result = repository.save(draft())
@@ -238,7 +240,62 @@ class AppointmentRepositoryTest {
         val failure = result.exceptionOrNull() as? ApiFailure.Forbidden
         assertEquals("Permiso insuficiente", failure?.detail)
         assertEquals(SyncStatus.PENDING_CREATE, dao.rows.values.single().syncStatus)
-        assertEquals(1, pending.rows.size)
+        val op = pending.rows.single()
+        assertEquals("Permiso insuficiente", op.lastError)
+        assertTrue(op.terminal)
+    }
+
+    @Test
+    fun `retry de una transicion fallida conserva la operacion de transicion`() = runBlocking {
+        dao.upsert(
+            stored(
+                serverId = 10,
+                status = AppointmentStatus.CONFIRMED,
+                syncStatus = SyncStatus.FAILED_CONFLICT,
+            ),
+        )
+        pending.insert(
+            PendingSyncOpEntity(
+                id = "op-transition",
+                entityType = SyncEngine.ENTITY_APPOINTMENT,
+                entityLocalId = "cita-1",
+                operation = SyncEngine.OP_TRANSITION,
+                idempotencyKey = "clave-transition",
+                createdAt = 1L,
+                attempts = 1,
+                lastError = "Conflicto",
+                terminal = true,
+            ),
+        )
+
+        repository.retry("cita-1")
+
+        val op = pending.rows.single()
+        assertEquals(SyncEngine.OP_TRANSITION, op.operation)
+        assertEquals("clave-transition", op.idempotencyKey)
+        assertFalse(op.terminal)
+        assertEquals(null, op.lastError)
+        assertEquals(SyncStatus.PENDING_UPDATE, dao.rows.getValue("cita-1").syncStatus)
+        assertEquals(AppointmentStatus.CONFIRMED, dao.rows.getValue("cita-1").status)
+        assertEquals(1, scheduler.requests)
+    }
+
+    @Test
+    fun `un rechazo de transicion deja la operacion terminal y la cita en conflicto`() = runBlocking {
+        dao.upsert(stored(serverId = 10, status = AppointmentStatus.CONFIRMED))
+        api.appointmentTransitionError = httpError(
+            422,
+            """{"detail":"La transición no es válida."}""",
+        )
+
+        val result = repository.transition("cita-1", AppointmentStatus.ATTENDED)
+
+        assertTrue(result.isFailure)
+        val op = pending.rows.single()
+        assertEquals(SyncEngine.OP_TRANSITION, op.operation)
+        assertTrue(op.terminal)
+        assertEquals("La transición no es válida.", op.lastError)
+        assertEquals(SyncStatus.FAILED_CONFLICT, dao.rows.getValue("cita-1").syncStatus)
     }
 
     @Test

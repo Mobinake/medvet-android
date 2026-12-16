@@ -294,15 +294,18 @@ class SyncEngine @Inject constructor(
     }
 
     private suspend fun pullAppointments() {
-        // why: la agenda puede estar mirando otra semana; se sincroniza la semana visible mas un
-        // margen (parametrizable por la UI) y no solo la de `LocalDate.now()` — #48
-        val firstMonday = (window.visibleDate ?: LocalDate.now())
-            .with(DayOfWeek.MONDAY)
-            .minusDays(window.marginDays)
+        val today = LocalDate.now()
+        val visibleMonday = (window.visibleDate ?: today).with(DayOfWeek.MONDAY)
+        val todayMonday = today.with(DayOfWeek.MONDAY)
+        val tomorrowMonday = today.plusDays(1).with(DayOfWeek.MONDAY)
+        // why: la agenda puede estar mirando otro mes, pero Pulso y ReminderWorker leen las citas de
+        // hoy y manana; esas semanas siempre quedan incluidas en la ventana — #48/#111
+        val firstMonday = minOf(visibleMonday, todayMonday).minusDays(window.marginDays)
+        val lastMonday = maxOf(
+            visibleMonday.plusDays(WEEK_DAYS),
+            tomorrowMonday.plusDays(WEEK_DAYS),
+        ).plusDays(window.marginDays)
         val rangeStart = firstMonday.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
-        val lastMonday = (window.visibleDate ?: LocalDate.now())
-            .with(DayOfWeek.MONDAY)
-            .plusDays(WEEK_DAYS + window.marginDays)
         val rangeEnd = lastMonday.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
         val kept = mutableSetOf<Int>()
         var monday = firstMonday
@@ -683,6 +686,20 @@ class SyncEngine @Inject constructor(
         val names = clinicalCatalogDao.examNames(examDao.nameLocalIds(row.localId))
         if (names.isEmpty()) {
             pendingOpDao.markAttempt(op.id, "El examen no tiene nombres de examen")
+            return
+        }
+        val blockedName = names.filter { it.serverId == null }.firstNotNullOfOrNull { name ->
+            pendingOpDao.forEntity(name.localId)
+                .firstOrNull { it.entityType == ENTITY_EXAM_NAME && it.terminal }
+                ?.let { name to it }
+        }
+        if (blockedName != null) {
+            // why: un nombre rechazado (403/422) deja de reintentarse; el examen tiene que quedar
+            // en conflicto con el detail para que la UI permita reintentar o corregir el nombre — #111
+            val detail = blockedName.second.lastError?.takeIf { it.isNotBlank() }
+                ?: "No se pudo crear el nombre de examen ${blockedName.first.name}"
+            pendingOpDao.markTerminal(op.id, detail)
+            examDao.markStatus(row.localId, SyncStatus.FAILED_CONFLICT)
             return
         }
         if (names.any { it.serverId == null }) {

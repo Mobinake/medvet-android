@@ -384,6 +384,27 @@ class SyncEngineClinicalTest {
     }
 
     @Test
+    fun `un nombre de examen rechazado deja el examen en conflicto sin reintentar en vano`() = runBlocking {
+        animals.rows["animal-1"] = animal(serverId = 5)
+        catalog.examNames["nombre-local"] = ExamNameEntity("nombre-local", null, "Hemograma", "50.00", 1)
+        exams.rows["examen-1"] = exam("examen-1")
+        exams.refs["examen-1"] = mutableListOf(ExamNameRefEntity("examen-1", "nombre-local", "50.00"))
+        pending.rows += op(SyncEngine.ENTITY_EXAM_NAME, "nombre-local")
+        pending.rows += op(SyncEngine.ENTITY_EXAM, "examen-1")
+        api.createExamNameError = httpError(422, """{"detail":"El nombre de examen ya existe."}""")
+
+        engine().push()
+        engine().push()
+
+        val examOp = pending.rows.single { it.entityType == SyncEngine.ENTITY_EXAM }
+        assertTrue(examOp.terminal)
+        assertEquals("El nombre de examen ya existe.", examOp.lastError)
+        assertEquals(SyncStatus.FAILED_CONFLICT, exams.rows["examen-1"]?.syncStatus)
+        assertTrue(api.pushOperations.isEmpty())
+        assertEquals(1, api.createExamNameCalls)
+    }
+
+    @Test
     fun `un nombre de examen rechazado con 403 no se reintenta solo`() = runBlocking {
         catalog.examNames["nombre-local"] = ExamNameEntity("nombre-local", null, "Hemograma", "50.00", 1)
         pending.rows += op(SyncEngine.ENTITY_EXAM_NAME, "nombre-local")

@@ -235,6 +235,8 @@
     <string name="clinical_exam_price">Preço</string>
     <string name="clinical_exam_category">Categoria</string>
     <string name="clinical_exam_quick_create_action">Criar e adicionar</string>
+    <string name="clinical_exam_name_failed">Não foi possível criar o exame %1$s: %2$s</string>
+    <string name="clinical_exam_name_editing">Corrigindo o nome do exame %1$s</string>
 
     <string name="nav_payments">Cobranças</string>
     <string name="payment_title">Serviços não pagos</string>
