@@ -45,13 +45,21 @@ data class PaymentDetailUiState(
 @HiltViewModel
 class PaymentDetailViewModel @Inject constructor(
     private val repository: PaymentRepository,
-    savedStateHandle: SavedStateHandle,
+    private val savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
     private val paymentId: Int = savedStateHandle.toRoute<PaymentDetailRoute>().paymentId
-    private val _state = MutableStateFlow(PaymentDetailUiState(paymentId = paymentId))
+    private val restoredNote: String? = savedStateHandle.get(KEY_DRAFT_NOTE)
+    private val restoredMethodId: Int? = savedStateHandle.get(KEY_DRAFT_METHOD_ID)
+    private val _state = MutableStateFlow(
+        PaymentDetailUiState(
+            paymentId = paymentId,
+            note = restoredNote.orEmpty(),
+            selectedMethodId = restoredMethodId,
+        ),
+    )
     val state: StateFlow<PaymentDetailUiState> = _state.asStateFlow()
 
-    private var noteEdited = false
+    private var noteEdited = restoredNote != null
 
     /** Sube con cada edicion de la nota; el save exitoso solo limpia el borrador si no cambio. */
     private var noteRevision = 0L
@@ -118,10 +126,12 @@ class PaymentDetailViewModel @Inject constructor(
     fun onNoteChange(value: String) {
         noteEdited = true
         noteRevision += 1
+        savedStateHandle[KEY_DRAFT_NOTE] = value
         _state.update { it.copy(note = value, noteSaved = false) }
     }
 
     fun selectMethod(id: Int) {
+        savedStateHandle[KEY_DRAFT_METHOD_ID] = id
         _state.update { it.copy(selectedMethodId = id, errorRes = null) }
     }
 
@@ -137,6 +147,7 @@ class PaymentDetailViewModel @Inject constructor(
                 onSuccess = {
                     if (noteRevision == submittedRevision) {
                         noteEdited = false
+                        savedStateHandle.remove<String>(KEY_DRAFT_NOTE)
                         _state.update { it.copy(saving = false, noteSaved = true) }
                     } else {
                         // why: hubo edicion durante el save; se mantiene dirty para que una
@@ -184,5 +195,10 @@ class PaymentDetailViewModel @Inject constructor(
                 _state.update { it.copy(errorRes = paymentErrorRes(error)) }
             }
         }
+    }
+
+    private companion object {
+        const val KEY_DRAFT_NOTE = "draft_payment_detail_note"
+        const val KEY_DRAFT_METHOD_ID = "draft_payment_detail_method_id"
     }
 }

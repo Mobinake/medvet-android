@@ -52,16 +52,17 @@ data class ChargeUiState(
 @HiltViewModel
 class ChargeViewModel @Inject constructor(
     private val repository: PaymentRepository,
-    savedStateHandle: SavedStateHandle,
+    private val savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
     private val route: ChargeRoute = savedStateHandle.toRoute()
     private val serviceIds: List<Int> = route.serviceIds
         .split(',')
         .mapNotNull { it.trim().toIntOrNull() }
     private val total: BigDecimal = PaymentMath.parseMoney(route.total)
+    private val restored = restoreDraft()
 
     private val _state = MutableStateFlow(
-        ChargeUiState(
+        restored ?: ChargeUiState(
             serviceIds = serviceIds,
             clientId = route.clientId,
             clientName = route.clientName,
@@ -74,6 +75,7 @@ class ChargeViewModel @Inject constructor(
     val state: StateFlow<ChargeUiState> = _state.asStateFlow()
 
     init {
+        if (restored != null) recalculate()
         viewModelScope.launch {
             repository.observePaymentMethods().collect { methods -> applyMethods(methods) }
         }
@@ -84,19 +86,23 @@ class ChargeViewModel @Inject constructor(
         if (value !in PaymentMath.INSTALLMENTS) return
         _state.update { it.copy(installment = value, errorRes = null) }
         recalculate()
+        persistDraft()
     }
 
     fun onAdjustmentChange(value: String) {
         _state.update { it.copy(adjustment = value, adjustmentErrorRes = null, errorRes = null) }
         recalculate()
+        persistDraft()
     }
 
     fun onNoteChange(value: String) {
         _state.update { it.copy(note = value) }
+        persistDraft()
     }
 
     fun selectMethod(id: Int) {
         _state.update { it.copy(selectedMethodId = id, errorRes = null) }
+        persistDraft()
     }
 
     fun createMethod(name: String) {
@@ -105,6 +111,7 @@ class ChargeViewModel @Inject constructor(
             repository.createPaymentMethod(name).fold(
                 onSuccess = { method ->
                     _state.update { it.copy(selectedMethodId = method.id, errorRes = null) }
+                    persistDraft()
                 },
                 onFailure = { error ->
                     _state.update { it.copy(errorRes = paymentErrorRes(error)) }
@@ -170,6 +177,7 @@ class ChargeViewModel @Inject constructor(
                             ),
                         )
                     }
+                    clearDraft()
                 },
                 onFailure = { error ->
                     _state.update {
@@ -249,9 +257,50 @@ class ChargeViewModel @Inject constructor(
         return ParsedAdjustment.Value(amount)
     }
 
+    private fun restoreDraft(): ChargeUiState? {
+        if (!savedStateHandle.contains(KEY_DRAFT_INSTALLMENT)) return null
+        val installment = savedStateHandle.get<Int>(KEY_DRAFT_INSTALLMENT)
+            ?.takeIf { it in PaymentMath.INSTALLMENTS }
+            ?: 1
+        return ChargeUiState(
+            serviceIds = serviceIds,
+            clientId = route.clientId,
+            clientName = route.clientName,
+            total = PaymentMath.formatMoney(total),
+            installment = installment,
+            installmentValues = PaymentMath.installmentValues(total, installment),
+            adjustment = savedStateHandle.get<String>(KEY_DRAFT_ADJUSTMENT).orEmpty(),
+            totalFinal = PaymentMath.formatMoney(total),
+            note = savedStateHandle.get<String>(KEY_DRAFT_NOTE).orEmpty(),
+            selectedMethodId = savedStateHandle.get<Int>(KEY_DRAFT_METHOD_ID),
+            errorRes = if (serviceIds.isEmpty()) R.string.payment_error_no_services else null,
+        )
+    }
+
+    private fun persistDraft() {
+        val current = _state.value
+        savedStateHandle[KEY_DRAFT_INSTALLMENT] = current.installment
+        savedStateHandle[KEY_DRAFT_ADJUSTMENT] = current.adjustment
+        savedStateHandle[KEY_DRAFT_NOTE] = current.note
+        savedStateHandle[KEY_DRAFT_METHOD_ID] = current.selectedMethodId
+    }
+
+    private fun clearDraft() {
+        listOf(
+            KEY_DRAFT_INSTALLMENT, KEY_DRAFT_ADJUSTMENT, KEY_DRAFT_NOTE, KEY_DRAFT_METHOD_ID,
+        ).forEach { savedStateHandle.remove<Any>(it) }
+    }
+
     private sealed interface ParsedAdjustment {
         data object Blank : ParsedAdjustment
         data object Invalid : ParsedAdjustment
         data class Value(val amount: BigDecimal) : ParsedAdjustment
+    }
+
+    private companion object {
+        const val KEY_DRAFT_INSTALLMENT = "draft_charge_installment"
+        const val KEY_DRAFT_ADJUSTMENT = "draft_charge_adjustment"
+        const val KEY_DRAFT_NOTE = "draft_charge_note"
+        const val KEY_DRAFT_METHOD_ID = "draft_charge_method_id"
     }
 }

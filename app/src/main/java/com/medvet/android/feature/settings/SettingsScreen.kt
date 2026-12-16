@@ -35,6 +35,19 @@ import com.medvet.android.core.platform.LanguageStore
 import com.medvet.android.domain.model.Permissions
 import com.medvet.android.domain.model.UserAccount
 import com.medvet.android.ui.messageText
+import kotlinx.coroutines.delay
+
+/** Tiempo que el aviso de guardado queda visible antes de consumirse. */
+internal const val SETTINGS_SAVED_CONFIRMATION_VISIBLE_MS = 3_000L
+
+/** Espera el tiempo visible del aviso y recien despues limpia los flags de guardado. */
+internal suspend fun awaitSavedConfirmationVisible(
+    visibleMillis: Long = SETTINGS_SAVED_CONFIRMATION_VISIBLE_MS,
+    consume: () -> Unit,
+) {
+    delay(visibleMillis)
+    consume()
+}
 
 @Composable
 fun SettingsScreen(
@@ -48,7 +61,7 @@ fun SettingsScreen(
 
     LaunchedEffect(state.serverUrlSaved, state.clinicSaved, state.passwordSaved) {
         if (state.serverUrlSaved || state.clinicSaved || state.passwordSaved) {
-            viewModel.consumeFlags()
+            awaitSavedConfirmationVisible { viewModel.consumeFlags() }
         }
     }
 
