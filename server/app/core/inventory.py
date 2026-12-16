@@ -169,7 +169,15 @@ def aplicar_movimiento(
         return True
 
     # why: salida (venta/pérdida/ajuste negativo) descuenta FIFO — #15.
+    if movement_type == "sale" and lote is not None:
+        # why: una venta despacha siempre por FIFO; fijar el lote entregado
+        # rompería el orden por vencimiento que exige el contrato — #109
+        raise InvalidMovementError(
+            "Una venta consume por FIFO: no se admite lot_number en ventas."
+        )
     if not batches:
+        if lote is not None:
+            raise InvalidMovementError(f"El lote {lote} no existe para este producto.")
         return False
     consumibles = [row for row in batches if _decimal(row.quantity) > ZERO]
     hoy = today_local()
@@ -179,8 +187,21 @@ def aplicar_movimiento(
         consumibles = [
             row for row in consumibles if row.expiry_date is None or row.expiry_date >= hoy
         ]
-    disponible = sum((_decimal(row.quantity) for row in consumibles), ZERO)
     requerido = -quantity
+    if lote is not None:
+        # why: en pérdidas/ajustes negativos se puede dar de baja un lote
+        # puntual (p. ej. uno vencido); debe existir y alcanzar — #109
+        batch = next((row for row in batches if row.lot_number == lote), None)
+        if batch is None:
+            raise InvalidMovementError(f"El lote {lote} no existe para este producto.")
+        disponible = _decimal(batch.quantity)
+        if disponible < requerido:
+            raise InsufficientStockError(
+                f"Stock insuficiente en el lote {lote}. "
+                f"Disponible: {disponible}, requerido: {requerido}.",
+            )
+        consumibles = [batch]
+    disponible = sum((_decimal(row.quantity) for row in consumibles), ZERO)
     if disponible < requerido:
         raise InsufficientStockError(
             f"Stock insuficiente. Disponible en lotes: {disponible}, requerido: {requerido}.",

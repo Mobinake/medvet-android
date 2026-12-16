@@ -573,6 +573,95 @@ def test_adjuntos_de_examen_validan_tamano_y_extension(
     assert grande.status_code == 413, grande.text
 
 
+def test_adjunto_con_nombre_solo_extension_preserva_el_pdf(
+    client: TestClient,
+    db_session: Session,
+    catalog_refs: dict[str, int],
+    headers: dict[str, str],
+    media_root: Path,
+) -> None:
+    """Un archivo llamado `.pdf` se acepta y conserva su extensión (#109)."""
+    datos = _entorno(db_session, catalog_refs)
+    animal = datos.animal
+    examenes = datos.examenes
+    examen = client.post(
+        f"{API}/animals/{animal.id}/exams",
+        json={"exam_name_ids": [examenes[0]], "exam_type": "annex"},
+        headers=headers,
+    ).json()
+
+    contenido = b"%PDF-1.4 sin tallo"
+    subido = client.post(
+        f"{API}/exams/{examen['id']}/attachment",
+        files={"file": (".pdf", contenido, "application/pdf")},
+        headers=headers,
+    )
+
+    assert subido.status_code == 201, subido.text
+    assert subido.json()["attachment_name"] == "archivo.pdf"
+    ruta = media_root / "exams" / str(animal.id) / str(examen["id"]) / "archivo.pdf"
+    assert ruta.is_file()
+
+    descarga = client.get(f"{API}/exams/{examen['id']}/attachment", headers=headers)
+    assert descarga.status_code == 200
+    assert descarga.content == contenido
+    assert descarga.headers["content-type"] == "application/pdf"
+
+
+def test_adjunto_previo_sobrevive_si_falla_el_commit_al_reemplazar(
+    client: TestClient,
+    db_session: Session,
+    catalog_refs: dict[str, int],
+    headers: dict[str, str],
+    media_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Si el commit falla al reemplazar, el archivo anterior sigue en disco (#109)."""
+    datos = _entorno(db_session, catalog_refs)
+    animal = datos.animal
+    examenes = datos.examenes
+    examen = client.post(
+        f"{API}/animals/{animal.id}/exams",
+        json={"exam_name_ids": [examenes[0]], "exam_type": "annex"},
+        headers=headers,
+    ).json()
+
+    contenido_viejo = b"%PDF-1.4 anterior"
+    primero = client.post(
+        f"{API}/exams/{examen['id']}/attachment",
+        files={"file": ("informe.pdf", contenido_viejo, "application/pdf")},
+        headers=headers,
+    )
+    assert primero.status_code == 201, primero.text
+    ruta_vieja = media_root / "exams" / str(animal.id) / str(examen["id"]) / "informe.pdf"
+    assert ruta_vieja.is_file()
+
+    def _commit_fallido(_self: Session) -> None:
+        raise IntegrityError("UPDATE", {}, Exception("fallo simulado de commit"))
+
+    original = Session.commit
+    monkeypatch.setattr(Session, "commit", _commit_fallido)
+    try:
+        segundo = client.post(
+            f"{API}/exams/{examen['id']}/attachment",
+            files={"file": ("reemplazo.pdf", b"%PDF-1.4 nuevo", "application/pdf")},
+            headers=headers,
+        )
+    finally:
+        monkeypatch.setattr(Session, "commit", original)
+
+    assert segundo.status_code == 409, segundo.text
+    assert ruta_vieja.is_file()
+    assert ruta_vieja.read_bytes() == contenido_viejo
+    guardado = db_session.get(Exam, examen["id"])
+    assert guardado is not None
+    assert guardado.attachment_name == "informe.pdf"
+
+    descarga = client.get(f"{API}/exams/{examen['id']}/attachment", headers=headers)
+    assert descarga.status_code == 200
+    assert descarga.content == contenido_viejo
+
+
 def test_timeline_ordena_por_fecha_y_id_descendente(
     client: TestClient,
     db_session: Session,

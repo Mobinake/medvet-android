@@ -40,8 +40,22 @@ def attachment_extension(filename: str) -> str:
 
 
 def safe_attachment_name(filename: str) -> str:
-    nombre = _UNSAFE.sub("_", Path(filename).name).strip("._")
-    return nombre[:120] or "adjunto"
+    original = Path(filename).name
+    extension = attachment_extension(original)
+    limpio = _UNSAFE.sub("_", original).strip("._")
+    if not extension:
+        return limpio[:120] or "adjunto"
+    sufijo = f".{extension}"
+    if limpio.lower() == extension:
+        # why: `.pdf` pierde el punto al limpiar bordes y quedaba como `pdf`
+        # sin extensión pese a ser aceptado; sin tallo se usa `archivo` — #109
+        base = "archivo"
+    elif limpio.lower().endswith(sufijo):
+        base = limpio[: -len(sufijo)].strip("._")
+    else:
+        base = limpio
+    base = base[: max(1, 120 - len(sufijo))] or "archivo"
+    return f"{base}{sufijo}"
 
 
 def media_root() -> Path:
