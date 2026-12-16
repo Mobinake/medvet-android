@@ -2,7 +2,7 @@
 
 Port nativo **Android (Kotlin + Jetpack Compose)** y backend **API REST (FastAPI + PostgreSQL)** de **MedVet**, orientado al **uso interno de la clínica veterinaria** (roles `veterinario`, `recepcion`, `administracion` y `admin`), con arquitectura **offline-first** y sincronización diferida hacia servidor propio en Railway.
 
-> **Estado actual:** Fase 1. Backend con auth/RBAC/usuarios/config clínica en `server/` y cliente Android en `app/` con scaffold MAD, login, shell por permisos, perfil, ajustes y ABM de usuarios.
+> **Estado actual:** Fase 5 (completada). Backend FastAPI en `server/` con auth/RBAC/usuarios/config, catálogos, clientes y animales, agenda, servicios clínicos, sync offline, pagos/facturación e inventario FIFO; cliente Android en `app/` offline-first con login, shell por permisos, clientes/animales, agenda, historia clínica, cobros, stock, PDFs, notificaciones locales y build de release firmado.
 
 ## Estructura del repositorio
 
@@ -21,6 +21,7 @@ medvet-android/
 │   ├── API_CONTRACT.md               # Contrato REST v1 (implementado vs planificado)
 │   ├── ROADMAP_IMPLEMENTACION.md     # Plan incremental Fase 0 a Fase 5
 │   ├── RAILWAY.md                    # Proyecto Railway medvet-android-api (URL, servicios, deploy)
+│   ├── RELEASE.md                    # Versionado, firma, keystore y hardening del APK/AAB
 │   └── adr/
 │       └── 0001-arquitectura-android-y-backend-fastapi.md
 └── server/                           # Backend FastAPI + SQLAlchemy 2 + Alembic + PostgreSQL
@@ -53,6 +54,7 @@ medvet-android/
 | [`docs/API_CONTRACT.md`](docs/API_CONTRACT.md) | Contrato REST `/api/v1/*`, códigos de error, paginación y estrategia de sync |
 | [`docs/ROADMAP_IMPLEMENTACION.md`](docs/ROADMAP_IMPLEMENTACION.md) | Fases de implementación del cliente Android y backend |
 | [`docs/RAILWAY.md`](docs/RAILWAY.md) | Configuración del proyecto Railway `medvet-android-api` |
+| [`docs/RELEASE.md`](docs/RELEASE.md) | Versionado, firma con keystore externo, respaldo y hardening del APK/AAB de release |
 | [`docs/adr/0001-arquitectura-android-y-backend-fastapi.md`](docs/adr/0001-arquitectura-android-y-backend-fastapi.md) | Decisión arquitectónica: Android nativo offline-first + FastAPI en Railway separado |
 
 ## Arranque rápido del servidor (`server/`)
@@ -75,7 +77,7 @@ ruff check .
 pytest -v
 ```
 
-Endpoints iniciales disponibles en `/health`, `/docs` y `/api/v1/info`.
+La API expone 97 rutas bajo `/api/v1` más `/health` (ver [`docs/API_CONTRACT.md`](docs/API_CONTRACT.md)); Swagger en `/docs` y metadatos en `/api/v1/info`.
 
 ## Arranque rápido del cliente Android (`app/`)
 

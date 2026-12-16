@@ -47,8 +47,7 @@ keyPassword=********
 ```
 
 - `storeFile` apunta al keystore de release, que vive **fuera del repositorio**, en
-  `~/.medvet-app/medvet-release.jks` (en esta máquina: `/home/tufdora/.medvet-app/medvet-release.jks`),
-  con permisos restringidos (`600`).
+  `~/.medvet-app/medvet-release.jks`, con permisos restringidos (`600`).
 - Si `keystore.properties` falta, está incompleto o el archivo del keystore no existe, cualquier
   tarea de release (`assembleRelease`, `bundleRelease`, `lintRelease`, etc.) **falla con un mensaje
   explícito** durante la configuración de Gradle. No se firma en silencio con la clave debug.
@@ -98,11 +97,12 @@ del repo (permisos `600`) apuntando a ese archivo.
 
 ## 4. Compilar artefactos
 
-Requisitos: `local.properties` con `sdk.dir`, JDK 17+ para Gradle (en esta máquina:
-`JAVA_HOME=/home/tufdora/Descargas/android-studio/jbr`) y `keystore.properties` presente.
+Requisitos: `local.properties` con `sdk.dir`, JDK 21+ para Gradle (`JAVA_HOME` apuntando a un
+JDK 21+, p. ej. el JBR de Android Studio) y `keystore.properties` presente.
 
 ```bash
-export JAVA_HOME=/home/tufdora/Descargas/android-studio/jbr
+# Asegurate de que JAVA_HOME apunte a un JDK 21+ (p. ej. el JBR de Android Studio)
+# export JAVA_HOME=/ruta/a/tu/jdk-21
 
 # APK de release (firmado, minificado y con recursos reducidos)
 ./gradlew :app:assembleRelease
@@ -144,9 +144,17 @@ Debe listar el certificado del keystore de release (CN del alias `medvet`) y el 
 ### Verificar hardening del APK
 
 ```bash
-# Config de red de release compilada
-$ANDROID_HOME/build-tools/36.0.0/aapt2 dump xmltree \
-  app/build/outputs/apk/release/app-release.apk --file res/xml/network_security_config.xml
+# Config de red de release compilada. En release R8/AGP acorta el path del
+# recurso (p. ej. res/8G.xml), así que primero se resuelve el path real desde
+# la tabla de recursos y después se aplica dump xmltree con ese --file.
+AAPT2="$ANDROID_HOME/build-tools/36.0.0/aapt2"
+APK=app/build/outputs/apk/release/app-release.apk
+RESOURCE_PATH=$("$AAPT2" dump resources "$APK" \
+  | grep -A2 'xml/network_security_config' \
+  | grep -oE 'res/[^ )]+\.xml' \
+  | head -n1)
+echo "Recurso: $RESOURCE_PATH"
+"$AAPT2" dump xmltree "$APK" --file "$RESOURCE_PATH"
 
 # El texto del campo debug no debe aparecer en el APK
 unzip -p app/build/outputs/apk/release/app-release.apk resources.arsc | grep -c "URL del servidor (debug)"
@@ -154,7 +162,7 @@ unzip -p app/build/outputs/apk/release/app-release.apk resources.arsc | grep -c 
 
 En release: `isMinifyEnabled = true`, `isShrinkResources = true`, reglas de R8 en
 `app/proguard-rules.pro` (kotlinx.serialization, Retrofit, OkHttp, Room y Hilt), y
-`app/src/release/res/xml/network_security_config.xml` con `cleartextTrafficPermitted="false"`,
-trust anchors `system` y `domain-config` explícita para el host de producción. El campo editable
-de URL del servidor y el logging HTTP (`HttpLoggingInterceptor`) quedan deshabilitados en release
-(guardados por `BuildConfig.DEBUG`).
+`app/src/release/res/xml/network_security_config.xml` (overlay de release) con
+`cleartextTrafficPermitted="false"`, trust anchors `system` y `domain-config` explícita para el
+host de producción. El campo editable de URL del servidor y el logging HTTP
+(`HttpLoggingInterceptor`) quedan deshabilitados en release (guardados por `BuildConfig.DEBUG`).

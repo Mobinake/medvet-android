@@ -2,7 +2,7 @@
 
 Especificación de la API HTTP JSON expuesta por `server/` (FastAPI + PostgreSQL) y consumida por la app Android (Retrofit + `kotlinx.serialization`).
 
-> **Fuente de verdad**: este documento se verifica contra el código de `server/app/api/v1/*.py`, `server/app/schemas/*.py`, `server/app/main.py` y `server/app/core/permissions.py` sobre `dev@00ec5e1` (incluye #46, #47, #48 y #49). Si el código y este documento difieren, manda el código: abrí un issue en vez de asumir.
+> **Fuente de verdad**: este documento se verifica contra el código de `server/app/api/v1/*.py`, `server/app/schemas/*.py`, `server/app/main.py` y `server/app/core/permissions.py` sobre `dev` con Fases 1–5 completas (incluye #103, #105–#108 y #111–#114; 98 operaciones: `/health` + 97 bajo `/api/v1`). Si el código y este documento difieren, manda el código: abrí un issue en vez de asumir.
 
 ---
 
@@ -19,7 +19,7 @@ Especificación de la API HTTP JSON expuesta por `server/` (FastAPI + PostgreSQL
 - **Moneda**: `NUMERIC(10, 2)` en precios de catálogo y `service_cost`; los importes salen como **string** con dos decimales (`"150000.00"`), también cuando el campo es nullable (`service_cost` puede ser `null`).
 - **Autenticación**: `Authorization: Bearer <access_token>` (JWT HS256). Un token revocado (`token_version`) o un usuario inactivo devuelve `401`.
 - **Idempotencia**:
-  - Cabecera `Idempotency-Key` **opcional** en las mutaciones de `clients`, `animals`, `appointments` (POST/PATCH, `transition`, `attend`) y en los POST clínicos de consultas, vacunas y exámenes.
+  - Cabecera `Idempotency-Key` **opcional** en las mutaciones de `clients`, `animals`, `appointments` (POST/PATCH, `transition`, `attend`), en los POST clínicos de consultas, vacunas y exámenes, y en las mutaciones de Fase 4: `POST /api/v1/payments`, `PATCH /api/v1/payments/{id}`, `POST /api/v1/inventory/products` y `POST /api/v1/inventory/movements`.
   - **Obligatoria** en `POST /api/v1/sync/push`; el resto de endpoints la ignora.
   - Clave vacía, solo espacios o de más de 64 caracteres → `422`. La misma clave con **otro cuerpo** en la misma ruta y usuario → `409`. Repetir clave + mismo cuerpo devuelve la respuesta original sin reaplicar.
 - **Delta sync**: `POST /api/v1/sync/pull` con `since` (y opcionalmente `limit`/`cursor`) para consultas, vacunas y exámenes. Los listados de clientes, animales y citas aceptan `updated_since=<ISO-8601>`.
@@ -46,11 +46,28 @@ Especificación de la API HTTP JSON expuesta por `server/` (FastAPI + PostgreSQL
 | `429` | Límite de intentos excedido (lockout de login) | Respetar `Retry-After` antes de reintentar. |
 | `503` | Servicio o PostgreSQL temporalmente no disponible | En `WorkManager`, devolver `Result.retry()` con backoff exponencial. |
 
+Códigos de dominio (`code` en el JSON de error):
+
+| `code` | HTTP | Origen |
+| :--- | :---: | :--- |
+| `CONFLICT_APPOINTMENT_OVERLAP` | `409` | Solapamiento de citas bloqueantes |
+| `APPOINTMENT_ATTENDED_LOCKED` | `409` | Editar/transicionar/eliminar una cita ya atendida |
+| `APPOINTMENT_CLOSED` | `409` | Reactivar una cita `cancelled`/`no_show` |
+| `APPOINTMENT_REQUIRES_CONSULTATION` | `409` | Marcar `attended` sin consulta enlazada |
+| `PAYMENT_INVALID` | `422` | Cobro inválido (montos, cuotas, campos no editables) |
+| `PAYMENT_ALREADY_SETTLED` | `409` | Servicio ya cobrado/facturado |
+| `INVOICING_NO_SERIE` | `409` | Sin serie de facturación activa y vigente |
+| `INVOICING_NUMBER_REGRESSION` | `422` | `PATCH /invoicing/series/{id}` intenta retroceder `current_number` |
+| `INVOICING_SERIE_IN_USE` | `409` | Borrar una serie con facturas emitidas |
+| `INVALID_STOCK_MOVEMENT` | `422` | Signo/tipo de movimiento o lote inválido (incluye `stock_quantity` en PATCH de producto) |
+| `INSUFFICIENT_STOCK` | `409` | Consumo FIFO insuficiente |
+| `LOT_REQUIRED` | `422` | Entrada de producto trazado sin `lot_number` |
+
 ---
 
 ## 2. Inventario de endpoints implementados
 
-**68 endpoints**: `GET /health` + **67 rutas bajo `/api/v1`**. Todos existen literalmente en los routers de `server/app/api/v1/` (verificado por AST sobre los decoradores y los `prefix` de cada `APIRouter`, más `include_router` en `server/app/api/v1/router.py`).
+**98 operaciones**: `GET /health` + **97 rutas bajo `/api/v1`**. Todos existen literalmente en los routers de `server/app/api/v1/` (verificado con `app.openapi()` sobre `create_app()`: `98` operaciones totales, `97` con prefijo `/api/v1` y `GET /health` fuera de él; el inventario de §6 detalla el registro).
 
 `Permiso` = codename evaluado por `require_permission`/`require_any_permission`. **`Bearer`** significa solo JWT válido, sin permiso específico.
 
@@ -145,7 +162,7 @@ Un editor con rol `administracion` no puede gestionar cuentas `admin` (`403`) ni
 | Método | Ruta | Permiso | Request | Response |
 | :--- | :--- | :--- | :--- | :--- |
 | `GET` | `/api/v1/animals/{animal_id}/consultations` | `services.view_consultation` | — | `[ConsultationOut]` por `date DESC, id DESC`. |
-| `POST` | `/api/v1/animals/{animal_id}/consultations` | `services.add_consultation` | `ConsultationIn`; `Idempotency-Key` opcional | `201 ConsultationOut`. Con `appointment_id` enlaza y atiende la cita (ver §3.1). |
+| `POST` | `/api/v1/animals/{animal_id}/consultations` | `services.add_consultation` | `ConsultationIn`; `Idempotency-Key` opcional | `201 ConsultationOut`. Con `appointment_id` enlaza y atiende la cita (ver §2.12). |
 | `GET` | `/api/v1/animals/{animal_id}/vaccines` | `services.view_vaccine` | — | `[VaccineOut]` por `date DESC, id DESC`. |
 | `POST` | `/api/v1/animals/{animal_id}/vaccines` | `services.add_vaccine` | `VaccineIn`; `Idempotency-Key` opcional | `201 VaccineOut`. Costo y refuerzo autoritativos del servidor. |
 | `GET` | `/api/v1/animals/{animal_id}/exams` | `services.view_exam` | — | `[ExamOut]` por `date DESC, id DESC`. |
@@ -379,7 +396,7 @@ Rechazos:
 | `GET` | `/api/v1/invoicing/series` | `invoicing.view_invoiceserie` | `[InvoiceSerieOut]`. |
 | `POST` | `/api/v1/invoicing/series` | `invoicing.add_invoiceserie` | `InvoiceSerieIn {timbrado, serie, name, start_number, current_number?, valid_from, valid_until, active?}`; `created_by_id` lo pone el servidor con el usuario autenticado. |
 | `GET` | `/api/v1/invoicing/series/{id}` | `invoicing.view_invoiceserie` | `InvoiceSerieOut`. |
-| `PATCH` | `/api/v1/invoicing/series/{id}` | `invoicing.change_invoiceserie` | Retroceder `current_number` → `422 INVOICING_NUMBER_REGRESSION`. |
+| `PATCH` | `/api/v1/invoicing/series/{id}` | `invoicing.change_invoiceserie` | Parcial (`InvoiceSeriePatch`). Los campos `timbrado`, `serie`, `name`, `start_number`, `current_number`, `valid_from`, `valid_until` y `active` están en `SERIE_NO_NULLABLES`: enviarlos en `null` → `422` con detalle `El campo {campo} no puede ser nulo.`. Retroceder `current_number` → `422 INVOICING_NUMBER_REGRESSION`. `current_number < start_number` o `valid_from > valid_until` → `422`. `timbrado` duplicado → `409`. |
 | `DELETE` | `/api/v1/invoicing/series/{id}` | `invoicing.delete_invoiceserie` | `204`; con facturas emitidas → `409 INVOICING_SERIE_IN_USE`. |
 | `GET` | `/api/v1/invoicing/invoices` | `invoicing.view_invoice` | `client_id`, `serie_id`, `date_from`, `date_to`, `search`, `limit`, `offset` → `[InvoiceOut]`. |
 | `GET` | `/api/v1/invoicing/invoices/{id}` | `invoicing.view_invoice` | `InvoiceOut {…, lines[]}`. |
@@ -408,7 +425,7 @@ Reglas de cobro (paridad `payment/views.py::payment_new`):
 | `PATCH` | `/api/v1/inventory/units/{id}` | `inventory.change_unit` | `{name}`. |
 | `DELETE` | `/api/v1/inventory/units/{id}` | `inventory.delete_unit` | `204`; con productos → `409`. |
 | `GET` | `/api/v1/inventory/products` | `inventory.view_product` | `q`, `active` (default `true`), `category_id`, `limit`, `offset` → `[ProductOut]`. |
-| `POST` | `/api/v1/inventory/products` | `inventory.add_product` | `ProductIn {name, category_id, unit_id, description?, cost_price, sale_price, stock_quantity?, min_stock, barcode?, is_medication}`; el stock inicial se acepta solo en el alta. |
+| `POST` | `/api/v1/inventory/products` | `inventory.add_product` | `ProductIn {name, category_id, unit_id, description?, cost_price, sale_price, stock_quantity?, min_stock, barcode?, is_medication}`; el stock inicial se acepta solo en el alta. `Idempotency-Key` opcional; `409` si el barcode ya está activo. |
 | `GET` | `/api/v1/inventory/products/{id}` | `inventory.view_product` | `ProductDetailOut {product, batches[] (solo cantidad > 0), movements[] (últimos 50)}`. |
 | `PATCH` | `/api/v1/inventory/products/{id}` | `inventory.change_product` | `stock_quantity` → `422 INVALID_STOCK_MOVEMENT` (el stock solo cambia por movimientos); `active=false` es la baja lógica. |
 | `DELETE` | `/api/v1/inventory/products/{id}` | `inventory.delete_product` | `204`; con movimientos o lotes → `409` (usar `active=false`). |
@@ -496,7 +513,7 @@ Para que nadie programe contra endpoints que no existen:
 
 ## 6. Registro de verificación
 
-- Rutas enumeradas por AST de `@router.<verbo>` + `APIRouter(prefix=...)` en `server/app/api/v1/*.py` e `include_router` de `router.py`: **97 rutas `/api/v1` + `/health`**.
+- Rutas enumeradas con `app.openapi()` sobre `create_app()` (FastAPI): **97 rutas `/api/v1` + `/health` = 98 operaciones**; las mismas rutas coinciden con los decoradores `@router.<verbo>` + `APIRouter(prefix=...)` de `server/app/api/v1/*.py` e `include_router` de `router.py`.
 - Permisos tomados de `require_permission`/`require_any_permission` de cada endpoint y de `core/permissions.py`.
 - Esquemas tomados de `server/app/schemas/{services,appointments,animals,clients,catalog,config,auth,users,search,reminders,payments,invoicing,inventory,health}.py`.
-- Esquema de BD: `server/alembic/versions/0007_clinical_services.py`, `0008_consultation_appointment_unique.py`, `0009_payments_invoicing.py` e `0010_inventory.py` (índice único parcial de `products.barcode` y `CHECK stock_quantity >= 0`).
+- Migraciones Alembic (`server/alembic/versions/`, head `0012_reminder_delivered_at`): `0001_initial_schema.py`, `0002_auth_rbac_users_config.py`, `0003_catalogs_clients_animals.py`, `0004_appointment_slots.py`, `0005_users_token_version.py`, `0006_idempotency_scope.py`, `0007_clinical_services.py`, `0008_consultation_appointment_unique.py`, `0009_payments_invoicing.py`, `0010_inventory.py` (índice único parcial de `products.barcode` y `CHECK stock_quantity >= 0`), `0011_invoice_number_scope.py` (unicidad de `invoices.number` por `serie_id` con `uq_invoices_serie_number`, permitiendo reiniciar el correlativo al renovar timbrado con el mismo prefijo de serie) y `0012_reminder_delivered_at.py` (`reminder_logs.delivered_at` para el claim durable del CLI `send_reminders`).
