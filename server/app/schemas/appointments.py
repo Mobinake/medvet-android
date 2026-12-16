@@ -1,8 +1,16 @@
 from datetime import date, datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_serializer,
+    field_validator,
+    model_validator,
+)
 
+from app.core.datetimes import iso_utc
 from app.models.appointment import MAX_APPOINTMENT_SPAN_HOURS, AppointmentStatus
 
 MAX_SPAN_SECONDS = MAX_APPOINTMENT_SPAN_HOURS * 3600
@@ -94,6 +102,10 @@ class AppointmentOut(BaseModel):
     status: str
     notes: str
     consultation_id: int | None
+
+    @field_serializer("start_at", "end_at")
+    def _serialize_timestamp(self, value: datetime) -> str:
+        return iso_utc(value)
 
 
 class AppointmentListOut(BaseModel):

@@ -321,5 +321,12 @@ def delete_client(
             detail=f"El cliente tiene {animales} animal(es) asociado(s): no se puede eliminar.",
         )
     db.delete(client)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="El cliente tiene facturas o animales asociados: no se puede eliminar.",
+        ) from exc
     return Response(status_code=status.HTTP_204_NO_CONTENT)

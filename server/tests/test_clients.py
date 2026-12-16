@@ -1,9 +1,14 @@
 from collections.abc import Callable
+from datetime import date, timedelta
+from decimal import Decimal
 
+import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models.animal import Animal
+from app.models.invoicing import Invoice, InvoiceSerie
 from app.models.user import User
 
 API = "/api/v1/clients"
@@ -144,6 +149,73 @@ def test_borrado_bloqueado_por_animales(
 
     borrado = client.delete(f"{API}/{client_id}", headers=headers)
     assert borrado.status_code == 409
+
+
+def test_borrado_cliente_con_factura_devuelve_409(
+    client: TestClient,
+    db_session: Session,
+    admin_user: User,
+    admin_password: str,
+    auth_headers: Callable[[str, str], dict[str, str]],
+) -> None:
+    headers = auth_headers(admin_user.username, admin_password)
+    client_id = client.post(API, json=_payload(), headers=headers).json()["id"]
+
+    hoy = date.today()
+    serie = InvoiceSerie(
+        timbrado="99999999",
+        serie="001-002",
+        name="Serie de prueba",
+        start_number=1,
+        current_number=2,
+        valid_from=hoy,
+        valid_until=hoy + timedelta(days=30),
+        active=True,
+    )
+    db_session.add(serie)
+    db_session.commit()
+    db_session.refresh(serie)
+    factura = Invoice(
+        serie_id=serie.id,
+        number="001-002-00000001",
+        date=hoy,
+        client_id=client_id,
+        client_name="María González",
+        total_amount=Decimal("50000.00"),
+    )
+    db_session.add(factura)
+    db_session.commit()
+    db_session.refresh(factura)
+
+    borrado = client.delete(f"{API}/{client_id}", headers=headers)
+    assert borrado.status_code == 409
+    assert client.get(f"{API}/{client_id}", headers=headers).status_code == 200
+    assert db_session.get(Invoice, factura.id) is not None
+
+
+def test_borrado_cliente_con_animal_concurrente_devuelve_409(
+    client: TestClient,
+    admin_user: User,
+    admin_password: str,
+    auth_headers: Callable[[str, str], dict[str, str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    headers = auth_headers(admin_user.username, admin_password)
+    client_id = client.post(API, json=_payload(), headers=headers).json()["id"]
+
+    def _commit_en_colision(*_args, **_kwargs):
+        raise IntegrityError(
+            "DELETE FROM clients",
+            {},
+            Exception("insert or update on table animals violates foreign key constraint"),
+        )
+
+    monkeypatch.setattr(Session, "commit", _commit_en_colision)
+    borrado = client.delete(f"{API}/{client_id}", headers=headers)
+    monkeypatch.undo()
+
+    assert borrado.status_code == 409
+    assert client.get(f"{API}/{client_id}", headers=headers).status_code == 200
 
 
 def test_borrado_y_export_csv(

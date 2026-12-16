@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from datetime import UTC, datetime, time, timedelta
 from typing import Annotated
 from zoneinfo import ZoneInfo
@@ -123,6 +124,14 @@ def _integrity_to_http(exc: IntegrityError) -> HTTPException | DomainError:
     return HTTPException(status.HTTP_409_CONFLICT, "Datos inválidos para la cita.")
 
 
+def _commit_or_integrity_error[T](db: Session, commit: Callable[[], T]) -> T:
+    try:
+        return commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise _integrity_to_http(exc) from exc
+
+
 @router.get("/pulse", response_model=PulseOut)
 def pulse(
     db: Annotated[Session, Depends(get_db)],
@@ -154,6 +163,8 @@ def pulse(
             (AppointmentStatus.ATTENDED.value, AppointmentStatus.IN_CONSULTATION.value),
         ),
         Appointment.start_at >= now,
+        Appointment.start_at >= start,
+        Appointment.start_at < end,
     )
     filtro = filtro_visible_para(user)
     if filtro is not None:
@@ -466,13 +477,16 @@ def transition_appointment(
                 body=body,
                 commit=False,
             )
-        cached = idempotency.commit_or_replay(
+        cached = _commit_or_integrity_error(
             db,
-            key=key,
-            user_id=user.id,
-            method=request.method,
-            path=request.url.path,
-            request_hash=request_hash,
+            lambda: idempotency.commit_or_replay(
+                db,
+                key=key,
+                user_id=user.id,
+                method=request.method,
+                path=request.url.path,
+                request_hash=request_hash,
+            ),
         )
     except IntegrityError as exc:
         db.rollback()
@@ -498,6 +512,11 @@ def delete_appointment(
     `result` (`deleted` o `cancelled`) — #40
     """
     appointment = _get_appointment(db, appointment_id, user)
+    if appointment.status == AppointmentStatus.ATTENDED.value:
+        raise DomainError(
+            "No se puede eliminar una cita atendida.",
+            code="APPOINTMENT_ATTENDED_LOCKED",
+        )
     if appointment.consultation_id is not None:
         appointment.status = AppointmentStatus.CANCELLED.value
         db.commit()
