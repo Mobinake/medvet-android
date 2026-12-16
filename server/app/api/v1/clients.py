@@ -151,9 +151,9 @@ def create_client(
     db: Annotated[Session, Depends(get_db)],
     user: Annotated[User, Depends(require_permission(ADD))],
 ) -> Response | Client:
-    key = request.headers.get("Idempotency-Key")
+    key = idempotency.header_key(request.headers.get("Idempotency-Key"))
     request_hash = idempotency.fingerprint(payload.model_dump(mode="json"))
-    if key:
+    if key is not None:
         cached = idempotency.replay(
             db,
             key=key,
@@ -171,31 +171,44 @@ def create_client(
     try:
         db.flush()
         _replace_contacts(db, client, [contact.model_dump() for contact in payload.contacts])
-        db.commit()
-    except IntegrityError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Cédula duplicada o datos inválidos.",
-        ) from exc
-    db.refresh(client)
-
-    warnings = ["duplicate_name"] if _duplicate_name(db, client) else []
-    body = ClientWriteOut(
-        **ClientOut.model_validate(client).model_dump(),
-        warnings=warnings,
-    ).model_dump(mode="json")
-    if key:
-        idempotency.remember(
+        db.flush()
+        db.refresh(client)
+        warnings = ["duplicate_name"] if _duplicate_name(db, client) else []
+        body = ClientWriteOut(
+            **ClientOut.model_validate(client).model_dump(),
+            warnings=warnings,
+        ).model_dump(mode="json")
+        if key is not None:
+            idempotency.remember(
+                db,
+                key=key,
+                user_id=user.id,
+                method=request.method,
+                path=request.url.path,
+                request_hash=request_hash,
+                status_code=status.HTTP_201_CREATED,
+                body=body,
+                commit=False,
+            )
+        cached = idempotency.commit_or_replay(
             db,
             key=key,
             user_id=user.id,
             method=request.method,
             path=request.url.path,
             request_hash=request_hash,
-            status_code=status.HTTP_201_CREATED,
-            body=body,
         )
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Cédula duplicada o datos inválidos.",
+        ) from exc
+    except Exception:
+        db.rollback()
+        raise
+    if cached is not None:
+        return JSONResponse(status_code=cached.status_code, content=cached.body)
     return JSONResponse(status_code=status.HTTP_201_CREATED, content=body)
 
 
@@ -216,9 +229,9 @@ def update_client(
     db: Annotated[Session, Depends(get_db)],
     user: Annotated[User, Depends(require_permission(CHANGE))],
 ) -> Response | Client:
-    key = request.headers.get("Idempotency-Key")
+    key = idempotency.header_key(request.headers.get("Idempotency-Key"))
     request_hash = idempotency.fingerprint(payload.model_dump(mode="json"))
-    if key:
+    if key is not None:
         cached = idempotency.replay(
             db,
             key=key,
@@ -238,31 +251,44 @@ def update_client(
         _replace_contacts(db, client, contacts)
         client.updated_at = datetime.now(UTC)
     try:
-        db.commit()
-    except IntegrityError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Cédula duplicada o datos inválidos.",
-        ) from exc
-    db.refresh(client)
-
-    warnings = ["duplicate_name"] if _duplicate_name(db, client) else []
-    body = ClientWriteOut(
-        **ClientOut.model_validate(client).model_dump(),
-        warnings=warnings,
-    ).model_dump(mode="json")
-    if key:
-        idempotency.remember(
+        db.flush()
+        db.refresh(client)
+        warnings = ["duplicate_name"] if _duplicate_name(db, client) else []
+        body = ClientWriteOut(
+            **ClientOut.model_validate(client).model_dump(),
+            warnings=warnings,
+        ).model_dump(mode="json")
+        if key is not None:
+            idempotency.remember(
+                db,
+                key=key,
+                user_id=user.id,
+                method=request.method,
+                path=request.url.path,
+                request_hash=request_hash,
+                status_code=status.HTTP_200_OK,
+                body=body,
+                commit=False,
+            )
+        cached = idempotency.commit_or_replay(
             db,
             key=key,
             user_id=user.id,
             method=request.method,
             path=request.url.path,
             request_hash=request_hash,
-            status_code=status.HTTP_200_OK,
-            body=body,
         )
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Cédula duplicada o datos inválidos.",
+        ) from exc
+    except Exception:
+        db.rollback()
+        raise
+    if cached is not None:
+        return JSONResponse(status_code=cached.status_code, content=cached.body)
     return JSONResponse(status_code=status.HTTP_200_OK, content=body)
 
 

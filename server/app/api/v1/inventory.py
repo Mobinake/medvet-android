@@ -346,7 +346,7 @@ def create_product(
     db: Annotated[Session, Depends(get_db)],
     user: Annotated[User, Depends(require_permission(ADD_PRODUCT))],
 ) -> Response:
-    key = request.headers.get("Idempotency-Key")
+    key = idempotency.header_key(request.headers.get("Idempotency-Key"))
     request_hash = idempotency.fingerprint(payload.model_dump(mode="json"))
     if key:
         cached = idempotency.replay(
@@ -530,7 +530,7 @@ def create_movement(
     db: Annotated[Session, Depends(get_db)],
     user: Annotated[User, Depends(require_permission(ADD_MOVEMENT))],
 ) -> Response:
-    key = request.headers.get("Idempotency-Key")
+    key = idempotency.header_key(request.headers.get("Idempotency-Key"))
     request_hash = idempotency.fingerprint(payload.model_dump(mode="json"))
     if key:
         cached = idempotency.replay(

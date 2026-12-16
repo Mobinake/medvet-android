@@ -108,14 +108,6 @@ def _assert_professional(db: Session, professional_id: int | None) -> None:
         )
 
 
-def _commit_or_integrity_error(db: Session) -> None:
-    try:
-        db.commit()
-    except IntegrityError as exc:
-        db.rollback()
-        raise _integrity_to_http(exc) from exc
-
-
 def _integrity_to_http(exc: IntegrityError) -> HTTPException | DomainError:
     code = getattr(exc.orig, "sqlstate", None) or getattr(exc.orig, "pgcode", None)
     detail = str(exc.orig).lower()
@@ -227,9 +219,9 @@ def create_appointment(
     db: Annotated[Session, Depends(get_db)],
     user: Annotated[User, Depends(require_permission(ADD))],
 ) -> Response | Appointment:
-    key = request.headers.get("Idempotency-Key")
+    key = idempotency.header_key(request.headers.get("Idempotency-Key"))
     request_hash = idempotency.fingerprint(payload.model_dump(mode="json"))
-    if key:
+    if key is not None:
         cached = idempotency.replay(
             db,
             key=key,
@@ -254,31 +246,48 @@ def create_appointment(
         professional_id=payload.professional_id,
     )
 
-    appointment = Appointment(
-        animal_id=payload.animal_id,
-        professional_id=payload.professional_id,
-        consultation_type_name=payload.consultation_type_name,
-        start_at=start,
-        end_at=end,
-        status=AppointmentStatus.PENDING.value,
-        notes=payload.notes,
-    )
-    db.add(appointment)
-    _commit_or_integrity_error(db)
-    db.refresh(appointment)
-
-    body = AppointmentOut.model_validate(appointment).model_dump(mode="json")
-    if key:
-        idempotency.remember(
+    try:
+        appointment = Appointment(
+            animal_id=payload.animal_id,
+            professional_id=payload.professional_id,
+            consultation_type_name=payload.consultation_type_name,
+            start_at=start,
+            end_at=end,
+            status=AppointmentStatus.PENDING.value,
+            notes=payload.notes,
+        )
+        db.add(appointment)
+        db.flush()
+        db.refresh(appointment)
+        body = AppointmentOut.model_validate(appointment).model_dump(mode="json")
+        if key is not None:
+            idempotency.remember(
+                db,
+                key=key,
+                user_id=user.id,
+                method=request.method,
+                path=request.url.path,
+                request_hash=request_hash,
+                status_code=status.HTTP_201_CREATED,
+                body=body,
+                commit=False,
+            )
+        cached = idempotency.commit_or_replay(
             db,
             key=key,
             user_id=user.id,
             method=request.method,
             path=request.url.path,
             request_hash=request_hash,
-            status_code=status.HTTP_201_CREATED,
-            body=body,
         )
+    except IntegrityError as exc:
+        db.rollback()
+        raise _integrity_to_http(exc) from exc
+    except Exception:
+        db.rollback()
+        raise
+    if cached is not None:
+        return JSONResponse(status_code=cached.status_code, content=cached.body)
     return JSONResponse(status_code=status.HTTP_201_CREATED, content=body)
 
 
@@ -299,9 +308,9 @@ def update_appointment(
     db: Annotated[Session, Depends(get_db)],
     user: Annotated[User, Depends(require_permission(CHANGE))],
 ) -> Response | Appointment:
-    key = request.headers.get("Idempotency-Key")
+    key = idempotency.header_key(request.headers.get("Idempotency-Key"))
     request_hash = idempotency.fingerprint(payload.model_dump(mode="json"))
-    if key:
+    if key is not None:
         cached = idempotency.replay(
             db,
             key=key,
@@ -349,26 +358,42 @@ def update_appointment(
             exclude_id=appointment.id,
         )
 
-    for field, value in data.items():
-        setattr(appointment, field, value)
-    appointment.start_at = start
-    appointment.end_at = end
-
-    _commit_or_integrity_error(db)
-    db.refresh(appointment)
-
-    body = AppointmentOut.model_validate(appointment).model_dump(mode="json")
-    if key:
-        idempotency.remember(
+    try:
+        for field, value in data.items():
+            setattr(appointment, field, value)
+        appointment.start_at = start
+        appointment.end_at = end
+        db.flush()
+        db.refresh(appointment)
+        body = AppointmentOut.model_validate(appointment).model_dump(mode="json")
+        if key is not None:
+            idempotency.remember(
+                db,
+                key=key,
+                user_id=user.id,
+                method=request.method,
+                path=request.url.path,
+                request_hash=request_hash,
+                status_code=status.HTTP_200_OK,
+                body=body,
+                commit=False,
+            )
+        cached = idempotency.commit_or_replay(
             db,
             key=key,
             user_id=user.id,
             method=request.method,
             path=request.url.path,
             request_hash=request_hash,
-            status_code=status.HTTP_200_OK,
-            body=body,
         )
+    except IntegrityError as exc:
+        db.rollback()
+        raise _integrity_to_http(exc) from exc
+    except Exception:
+        db.rollback()
+        raise
+    if cached is not None:
+        return JSONResponse(status_code=cached.status_code, content=cached.body)
     return JSONResponse(status_code=status.HTTP_200_OK, content=body)
 
 
@@ -380,9 +405,9 @@ def transition_appointment(
     db: Annotated[Session, Depends(get_db)],
     user: Annotated[User, Depends(require_permission(CHANGE))],
 ) -> Response | Appointment:
-    key = request.headers.get("Idempotency-Key")
+    key = idempotency.header_key(request.headers.get("Idempotency-Key"))
     request_hash = idempotency.fingerprint(payload.model_dump(mode="json"))
-    if key:
+    if key is not None:
         cached = idempotency.replay(
             db,
             key=key,
@@ -424,22 +449,39 @@ def transition_appointment(
             exclude_id=appointment.id,
         )
 
-    appointment.status = nuevo
-    db.commit()
-    db.refresh(appointment)
-
-    body = AppointmentOut.model_validate(appointment).model_dump(mode="json")
-    if key:
-        idempotency.remember(
+    try:
+        appointment.status = nuevo
+        db.flush()
+        db.refresh(appointment)
+        body = AppointmentOut.model_validate(appointment).model_dump(mode="json")
+        if key is not None:
+            idempotency.remember(
+                db,
+                key=key,
+                user_id=user.id,
+                method=request.method,
+                path=request.url.path,
+                request_hash=request_hash,
+                status_code=status.HTTP_200_OK,
+                body=body,
+                commit=False,
+            )
+        cached = idempotency.commit_or_replay(
             db,
             key=key,
             user_id=user.id,
             method=request.method,
             path=request.url.path,
             request_hash=request_hash,
-            status_code=status.HTTP_200_OK,
-            body=body,
         )
+    except IntegrityError as exc:
+        db.rollback()
+        raise _integrity_to_http(exc) from exc
+    except Exception:
+        db.rollback()
+        raise
+    if cached is not None:
+        return JSONResponse(status_code=cached.status_code, content=cached.body)
     return JSONResponse(status_code=status.HTTP_200_OK, content=body)
 
 
@@ -478,9 +520,9 @@ def attend_appointment(
     db: Annotated[Session, Depends(get_db)],
     user: Annotated[User, Depends(require_permission(ADD_CONSULTATION))],
 ) -> Response | AttendOut:
-    key = request.headers.get("Idempotency-Key")
+    key = idempotency.header_key(request.headers.get("Idempotency-Key"))
     request_hash = idempotency.fingerprint(payload.model_dump(mode="json"))
-    if key:
+    if key is not None:
         cached = idempotency.replay(
             db,
             key=key,
@@ -520,36 +562,48 @@ def attend_appointment(
             "La consulta no puede enlazarse a otra cita.",
         )
 
-    consultation = build_consultation(
-        db,
-        animal,
-        payload.model_copy(update={"appointment_id": appointment.id}),
-        user,
-    )
     try:
-        db.commit()
-    except IntegrityError as exc:
-        db.rollback()
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            "No se pudo atender la cita: ya tiene una consulta asociada.",
-        ) from exc
-
-    db.refresh(appointment)
-    db.refresh(consultation)
-    body = AttendOut(
-        appointment=AppointmentOut.model_validate(appointment),
-        consultation=ConsultationOut.model_validate(consultation),
-    ).model_dump(mode="json")
-    if key:
-        idempotency.remember(
+        consultation = build_consultation(
+            db,
+            animal,
+            payload.model_copy(update={"appointment_id": appointment.id}),
+            user,
+        )
+        db.refresh(appointment)
+        db.refresh(consultation)
+        body = AttendOut(
+            appointment=AppointmentOut.model_validate(appointment),
+            consultation=ConsultationOut.model_validate(consultation),
+        ).model_dump(mode="json")
+        if key is not None:
+            idempotency.remember(
+                db,
+                key=key,
+                user_id=user.id,
+                method=request.method,
+                path=request.url.path,
+                request_hash=request_hash,
+                status_code=status.HTTP_200_OK,
+                body=body,
+                commit=False,
+            )
+        cached = idempotency.commit_or_replay(
             db,
             key=key,
             user_id=user.id,
             method=request.method,
             path=request.url.path,
             request_hash=request_hash,
-            status_code=status.HTTP_200_OK,
-            body=body,
         )
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "No se pudo atender la cita: ya tiene una consulta asociada.",
+        ) from exc
+    except Exception:
+        db.rollback()
+        raise
+    if cached is not None:
+        return JSONResponse(status_code=cached.status_code, content=cached.body)
     return JSONResponse(status_code=status.HTTP_200_OK, content=body)
