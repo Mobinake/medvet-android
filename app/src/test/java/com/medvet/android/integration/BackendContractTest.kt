@@ -452,6 +452,18 @@ class BackendContractTest {
                 timeline.map { it.kind }.toSet(),
             )
             assertTrue(timeline.all { it.date.isNotBlank() })
+
+            val deleteCheck = client.animalDeleteCheck(fixture.animalId)
+            assertTrue(
+                "delete-check no reporta los servicios clínicos del animal",
+                deleteCheck.total >= 3,
+            )
+            val (codigoBorrado, _) = call(
+                "DELETE",
+                "api/v1/animals/${fixture.animalId}",
+                token,
+            )
+            assertEquals(409, codigoBorrado)
         } finally {
             cleanup(client, fixture)
         }
@@ -1111,7 +1123,7 @@ class BackendContractTest {
 
     private suspend fun cleanup(client: MedVetApi, fixture: Fixture) {
         // why: el alta deja datos en el backend de desarrollo; el borrado es best-effort porque un
-        // animal con servicios clínicos responde 409 y ese 409 ya está cubierto por delete-check.
+        // animal con citas o servicios clínicos responde 409 y delete-check los reporta.
         runCatching { client.deleteAnimal(fixture.animalId) }
         runCatching { client.deleteClient(fixture.clientId) }
     }
