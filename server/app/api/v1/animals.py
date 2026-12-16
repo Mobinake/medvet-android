@@ -111,9 +111,9 @@ def create_animal(
     db: Annotated[Session, Depends(get_db)],
     user: Annotated[User, Depends(require_permission(ADD))],
 ) -> Response | Animal:
-    key = request.headers.get("Idempotency-Key")
+    key = idempotency.header_key(request.headers.get("Idempotency-Key"))
     request_hash = idempotency.fingerprint(payload.model_dump(mode="json"))
-    if key:
+    if key is not None:
         cached = idempotency.replay(
             db,
             key=key,
@@ -135,27 +135,40 @@ def create_animal(
     animal = Animal(**payload.model_dump())
     db.add(animal)
     try:
-        db.commit()
-    except IntegrityError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Microchip duplicado o datos inválidos.",
-        ) from exc
-    db.refresh(animal)
-
-    body = AnimalOut.model_validate(animal).model_dump(mode="json")
-    if key:
-        idempotency.remember(
+        db.flush()
+        db.refresh(animal)
+        body = AnimalOut.model_validate(animal).model_dump(mode="json")
+        if key is not None:
+            idempotency.remember(
+                db,
+                key=key,
+                user_id=user.id,
+                method=request.method,
+                path=request.url.path,
+                request_hash=request_hash,
+                status_code=status.HTTP_201_CREATED,
+                body=body,
+                commit=False,
+            )
+        cached = idempotency.commit_or_replay(
             db,
             key=key,
             user_id=user.id,
             method=request.method,
             path=request.url.path,
             request_hash=request_hash,
-            status_code=status.HTTP_201_CREATED,
-            body=body,
         )
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Microchip duplicado o datos inválidos.",
+        ) from exc
+    except Exception:
+        db.rollback()
+        raise
+    if cached is not None:
+        return JSONResponse(status_code=cached.status_code, content=cached.body)
     return JSONResponse(status_code=status.HTTP_201_CREATED, content=body)
 
 
@@ -176,9 +189,9 @@ def update_animal(
     db: Annotated[Session, Depends(get_db)],
     user: Annotated[User, Depends(require_permission(CHANGE))],
 ) -> Response | Animal:
-    key = request.headers.get("Idempotency-Key")
+    key = idempotency.header_key(request.headers.get("Idempotency-Key"))
     request_hash = idempotency.fingerprint(payload.model_dump(mode="json"))
-    if key:
+    if key is not None:
         cached = idempotency.replay(
             db,
             key=key,
@@ -203,27 +216,40 @@ def update_animal(
         setattr(animal, field, value)
 
     try:
-        db.commit()
-    except IntegrityError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Microchip duplicado o datos inválidos.",
-        ) from exc
-    db.refresh(animal)
-
-    body = AnimalOut.model_validate(animal).model_dump(mode="json")
-    if key:
-        idempotency.remember(
+        db.flush()
+        db.refresh(animal)
+        body = AnimalOut.model_validate(animal).model_dump(mode="json")
+        if key is not None:
+            idempotency.remember(
+                db,
+                key=key,
+                user_id=user.id,
+                method=request.method,
+                path=request.url.path,
+                request_hash=request_hash,
+                status_code=status.HTTP_200_OK,
+                body=body,
+                commit=False,
+            )
+        cached = idempotency.commit_or_replay(
             db,
             key=key,
             user_id=user.id,
             method=request.method,
             path=request.url.path,
             request_hash=request_hash,
-            status_code=status.HTTP_200_OK,
-            body=body,
         )
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Microchip duplicado o datos inválidos.",
+        ) from exc
+    except Exception:
+        db.rollback()
+        raise
+    if cached is not None:
+        return JSONResponse(status_code=cached.status_code, content=cached.body)
     return JSONResponse(status_code=status.HTTP_200_OK, content=body)
 
 
