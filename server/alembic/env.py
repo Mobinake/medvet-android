@@ -1,6 +1,7 @@
 from logging.config import fileConfig
 
 from sqlalchemy import engine_from_config, pool
+from sqlalchemy.engine import Connection
 
 from alembic import context
 from app.core.config import get_settings
@@ -16,6 +17,17 @@ target_metadata = Base.metadata
 
 def get_url() -> str:
     return get_settings().sqlalchemy_database_url
+
+
+def _set_sqlite_foreign_keys(connection: Connection, enabled: bool) -> None:
+    if connection.dialect.name != "sqlite":
+        return
+    raw = connection.connection.dbapi_connection
+    if raw is None:
+        return
+    cursor = raw.cursor()
+    cursor.execute(f"PRAGMA foreign_keys={'ON' if enabled else 'OFF'}")
+    cursor.close()
 
 
 def run_migrations_offline() -> None:
@@ -41,10 +53,16 @@ def run_migrations_online() -> None:
     )
 
     with connectable.connect() as connection:
-        context.configure(connection=connection, target_metadata=target_metadata)
+        _set_sqlite_foreign_keys(connection, enabled=False)
+        try:
+            context.configure(connection=connection, target_metadata=target_metadata)
 
-        with context.begin_transaction():
-            context.run_migrations()
+            with context.begin_transaction():
+                context.run_migrations()
+        finally:
+            if connection.in_transaction():
+                connection.rollback()
+            _set_sqlite_foreign_keys(connection, enabled=True)
 
 
 if context.is_offline_mode():

@@ -32,6 +32,8 @@ def upgrade() -> None:
     op.create_index("ix_appointment_day_locks_id", "appointment_day_locks", ["id"])
     op.create_index("ix_appointment_day_locks_day", "appointment_day_locks", ["day"])
 
+    op.execute("UPDATE appointments SET notes = '' WHERE notes IS NULL")
+
     with op.batch_alter_table("appointments") as batch:
         batch.add_column(sa.Column("consultation_id", sa.Integer(), nullable=True))
         batch.alter_column(
