@@ -233,7 +233,7 @@ Ventana: `booster <= hoy + days`; con `overdue=false` además `booster >= hoy`; 
 - Extensiones: `pdf`, `jpg`, `jpeg`, `png`, `webp` (`422` si no).
 - Tamaño máximo **5 MB** (`413` si se supera); archivo vacío → `422`.
 - `attachment_url` = `/api/v1/exams/{exam_id}/attachment`.
-- El POST reemplaza el adjunto anterior (borra el archivo previo).
+- El POST reemplaza el adjunto anterior (borra el archivo previo solo después de que el commit en DB tiene éxito; si el commit falla, el archivo previo sigue en disco). El nombre saneado preserva la extensión aunque el original sea solo la extensión (`.pdf` → `archivo.pdf`).
 
 ### 2.9 Citas
 
@@ -389,7 +389,7 @@ Reglas de cobro (paridad `payment/views.py::payment_new`):
 
 - **`paid` es derivado, nunca se escribe**: con cobro → `fully_paid` (cuotas registradas ≥ `installment`); sin cobro → `True` si hay factura o si `service_cost == 0`; `service_cost` NULL → `False`. `Service.unpaid_qs()` replica la regla en ORM: sin cobro y costo NULL o ≠ 0 y sin factura, o con cobro con cuotas pendientes.
 - **`POST /payments` es atómico**: `SELECT FOR UPDATE` sobre los servicios, todos del mismo cliente (`422 PAYMENT_INVALID`), ninguno ya cobrado/facturado (`409 PAYMENT_ALREADY_SETTLED`), total recalculado en servidor (`service_cost` congelado), `|discount_or_increase| <= total` y `total_final >= 0` (`422 PAYMENT_INVALID`), cuotas 1..6 con el residuo en la última (`installment_values` suma exactamente el total).
-- **Serie vigente**: `active`, `valid_from <= hoy <= valid_until`. Sin serie → `409 INVOICING_NO_SERIE` y se revierte el cobro entero. Si la única serie vigente es el timbrado placeholder `00000000`, el cobro se registra sin factura (`invoice: null`, `invoice_pending_timbrado: true`).
+- **Serie vigente**: `active`, `valid_from <= hoy <= valid_until`. Sin serie → `409 INVOICING_NO_SERIE` y se revierte el cobro entero. Si la única serie vigente es el timbrado placeholder `00000000`, el cobro se registra sin factura (`invoice: null`, `invoice_pending_timbrado: true`). La serie se revalida bajo lock de fila al reservar el número: si otra transacción la desactivó, cambió su vigencia o la volvió placeholder, el cobro falla con `409 INVOICING_NO_SERIE` y no deja rastro.
 - **Numeración**: `f"{serie}-{current_number:07d}"` reservado bajo lock de la fila de la serie; sólo avanza. El número es único **dentro de la serie** (`uq_invoices_serie_number`), así una renovación de timbrado con el mismo prefijo `serie` puede reiniciar el correlativo sin chocar con la serie anterior.
 - **Factura**: una `InvoiceLine` por servicio (`{tipo} - {animal} - {fecha}`, cantidad 1) más una línea de descuento/recargo si `discount_or_increase != 0`; el medio de pago de la factura se deriva del método de la primera cuota.
 - `PaymentRegisterOut {id, client_id, client_name, installment, discount_or_increase, total, installment_value, installment_values[], note, fully_paid, invoice?, invoice_pending_timbrado, payments[], services[], created_at}`; importes como string con 2 decimales.
@@ -407,7 +407,7 @@ Reglas de cobro (paridad `payment/views.py::payment_new`):
 | `POST` | `/api/v1/inventory/units` | `inventory.add_unit` | `{name}`; `201`. |
 | `PATCH` | `/api/v1/inventory/units/{id}` | `inventory.change_unit` | `{name}`. |
 | `DELETE` | `/api/v1/inventory/units/{id}` | `inventory.delete_unit` | `204`; con productos → `409`. |
-| `GET` | `/api/v1/inventory/products` | `inventory.view_product` | `q`, `active` (default `true`), `category_id`, `limit`, `offset` → `[ProductOut]`. |
+| `GET` | `/api/v1/inventory/products` | `inventory.view_product` | `q` (escapa `%` y `_` como literales), `active` (default `true`), `category_id`, `limit` (default `100`, 1–500), `offset` → `[ProductOut]`. |
 | `POST` | `/api/v1/inventory/products` | `inventory.add_product` | `ProductIn {name, category_id, unit_id, description?, cost_price, sale_price, stock_quantity?, min_stock, barcode?, is_medication}`; el stock inicial se acepta solo en el alta. |
 | `GET` | `/api/v1/inventory/products/{id}` | `inventory.view_product` | `ProductDetailOut {product, batches[] (solo cantidad > 0), movements[] (últimos 50)}`. |
 | `PATCH` | `/api/v1/inventory/products/{id}` | `inventory.change_product` | `stock_quantity` → `422 INVALID_STOCK_MOVEMENT` (el stock solo cambia por movimientos); `active=false` es la baja lógica. |
@@ -419,7 +419,9 @@ Reglas de cobro (paridad `payment/views.py::payment_new`):
 Reglas de movimientos (paridad `inventory/models.py::StockBatch.apply_movement`):
 
 - El signo se valida contra el tipo: `entry` positivo, `sale`/`loss` negativo, `adjustment` distinto de cero → `422 INVALID_STOCK_MOVEMENT`.
-- **FIFO**: el consumo ordena los lotes por `(expiry_date NULLS LAST, created_at, id)`. En `sale` los lotes vencidos no se despachan; si los consumibles no alcanzan → `409 INSUFFICIENT_STOCK`.
+- Un producto con `active=false` no admite movimientos → `422 INVALID_STOCK_MOVEMENT`.
+- **FIFO**: el consumo ordena los lotes por `(expiry_date NULLS LAST, created_at, id)`. En `sale` los lotes vencidos no se despachan y `lot_number` no se admite (`422 INVALID_STOCK_MOVEMENT`: la venta siempre es FIFO); si los consumibles no alcanzan → `409 INSUFFICIENT_STOCK`.
+- **Lote puntual en salidas**: en `loss` y `adjustment` negativo, si se envía `lot_number` se descuenta de ese lote (debe existir → `422 INVALID_STOCK_MOVEMENT` y tener stock suficiente → `409 INSUFFICIENT_STOCK`); sin `lot_number` aplica el FIFO global.
 - **Trazabilidad**: un producto con lotes exige `lot_number` en las entradas (`422 LOT_REQUIRED`). Al adoptar lotes, el stock previo se conserva como lote `INICIAL-SIN-LOTE` sin vencimiento; si la entrada ya usa ese lote, el stock previo se suma al mismo lote (nunca se crean dos). Ese lote sintético no admite `expiry_date` (`422 INVALID_STOCK_MOVEMENT`).
 - `stock_quantity` se reescribe como suma de lotes cuando el producto está trazado; con `CheckConstraint stock_quantity >= 0` como backstop.
 - `POST /movements` es atómico y bloquea el producto con `SELECT FOR UPDATE` antes de calcular el FIFO.
