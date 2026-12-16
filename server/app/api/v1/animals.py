@@ -15,6 +15,7 @@ from app.models.animal import Animal
 from app.models.appointment import Appointment
 from app.models.catalog import Breed, Color, Specie
 from app.models.client import Client
+from app.models.service import Service
 from app.models.user import User
 from app.schemas.animals import (
     AnimalIn,
@@ -253,6 +254,22 @@ def update_animal(
     return JSONResponse(status_code=status.HTTP_200_OK, content=body)
 
 
+def _delete_counts(db: Session, animal_id: int) -> tuple[int, int]:
+    citas = (
+        db.scalar(
+            select(func.count()).select_from(Appointment).where(Appointment.animal_id == animal_id),
+        )
+        or 0
+    )
+    servicios = (
+        db.scalar(
+            select(func.count()).select_from(Service).where(Service.animal_id == animal_id),
+        )
+        or 0
+    )
+    return citas, servicios
+
+
 @router.get("/{animal_id}/delete-check", response_model=DeleteDetailOut)
 def animal_delete_check(
     animal_id: int,
@@ -260,13 +277,8 @@ def animal_delete_check(
     _: Annotated[User, Depends(require_permission(READ))],
 ) -> DeleteDetailOut:
     animal = _get_animal(db, animal_id)
-    citas = (
-        db.scalar(
-            select(func.count()).select_from(Appointment).where(Appointment.animal_id == animal.id),
-        )
-        or 0
-    )
-    return DeleteDetailOut(citas=citas, total=citas)
+    citas, servicios = _delete_counts(db, animal.id)
+    return DeleteDetailOut(citas=citas, servicios=servicios, total=citas + servicios)
 
 
 @router.delete("/{animal_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -276,16 +288,16 @@ def delete_animal(
     _: Annotated[User, Depends(require_permission(DELETE))],
 ) -> Response:
     animal = _get_animal(db, animal_id)
-    citas = (
-        db.scalar(
-            select(func.count()).select_from(Appointment).where(Appointment.animal_id == animal.id),
-        )
-        or 0
-    )
-    if citas:
+    citas, servicios = _delete_counts(db, animal.id)
+    if citas or servicios:
+        partes = []
+        if citas:
+            partes.append(f"{citas} cita(s)")
+        if servicios:
+            partes.append(f"{servicios} servicio(s) clínico(s)")
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=f"El animal tiene {citas} cita(s) asociada(s): no se puede eliminar.",
+            detail=f"El animal tiene {' y '.join(partes)} asociado(s): no se puede eliminar.",
         )
     db.delete(animal)
     db.commit()

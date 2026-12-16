@@ -3,14 +3,18 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.api.v1 import appointments as appointments_api
 from app.core.config import get_settings
 from app.models.appointment import Appointment
 from app.models.service import Consultation, ConsultationType
 from app.models.user import User
+from app.schemas.appointments import AppointmentOut
 
 API = "/api/v1/appointments"
 
@@ -311,6 +315,136 @@ def test_borrado_conserva_consulta(
     assert borrado.status_code == 200
     assert borrado.json()["result"] == "cancelled"
     assert borrado.json()["appointment"]["status"] == "cancelled"
+
+
+def test_borrado_cita_atendida_bloqueado(
+    client: TestClient,
+    db_session: Session,
+    catalog_refs: dict[str, int],
+    sample_client: dict[str, int],
+    admin_user: User,
+    admin_password: str,
+    auth_headers: Callable[[str, str], dict[str, str]],
+) -> None:
+    headers = auth_headers(admin_user.username, admin_password)
+    animal_id = _animal(client, headers, catalog_refs, sample_client["id"])
+    start, end = _slot(444)
+    cita_id = client.post(API, json=_payload(animal_id, start, end), headers=headers).json()["id"]
+    cita = db_session.get(Appointment, cita_id)
+    assert cita is not None
+    cita.consultation_id = _consulta(db_session, animal_id)
+    db_session.commit()
+
+    atendida = client.post(
+        f"{API}/{cita_id}/transition", json={"status": "attended"}, headers=headers
+    )
+    assert atendida.status_code == 200, atendida.text
+
+    borrado = client.delete(f"{API}/{cita_id}", headers=headers)
+    assert borrado.status_code == 409
+    assert borrado.json()["code"] == "APPOINTMENT_ATTENDED_LOCKED"
+
+    sigue = client.get(f"{API}/{cita_id}", headers=headers)
+    assert sigue.status_code == 200
+    assert sigue.json()["status"] == "attended"
+
+    # El slot de una cita atendida sigue ocupado.
+    assert (
+        client.post(API, json=_payload(animal_id, start, end), headers=headers).status_code == 409
+    )
+
+
+def test_pulse_acota_next_al_dia_consultado(
+    client: TestClient,
+    catalog_refs: dict[str, int],
+    sample_client: dict[str, int],
+    admin_user: User,
+    admin_password: str,
+    auth_headers: Callable[[str, str], dict[str, str]],
+) -> None:
+    headers = auth_headers(admin_user.username, admin_password)
+    animal_id = _animal(client, headers, catalog_refs, sample_client["id"])
+    tz = ZoneInfo(get_settings().timezone)
+    hoy = datetime.now(tz).date()
+    manana = hoy + timedelta(days=1)
+    inicio = datetime(manana.year, manana.month, manana.day, 12, 0, tzinfo=tz)
+    fin = inicio + timedelta(minutes=30)
+
+    cita = client.post(
+        API,
+        json=_payload(animal_id, inicio.isoformat(), fin.isoformat()),
+        headers=headers,
+    )
+    assert cita.status_code == 201, cita.text
+    cita_id = cita.json()["id"]
+
+    pulso_hoy = client.get(f"{API}/pulse", params={"date": hoy.isoformat()}, headers=headers)
+    assert pulso_hoy.status_code == 200
+    assert pulso_hoy.json()["counts"]["pending"] == 0
+    assert pulso_hoy.json()["next"] == []
+
+    pulso_manana = client.get(f"{API}/pulse", params={"date": manana.isoformat()}, headers=headers)
+    assert pulso_manana.status_code == 200
+    assert pulso_manana.json()["counts"]["pending"] == 1
+    assert [item["id"] for item in pulso_manana.json()["next"]] == [cita_id]
+
+
+def test_transition_colision_unica_devuelve_409(
+    client: TestClient,
+    catalog_refs: dict[str, int],
+    sample_client: dict[str, int],
+    admin_user: User,
+    admin_password: str,
+    auth_headers: Callable[[str, str], dict[str, str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    headers = auth_headers(admin_user.username, admin_password)
+    animal_id = _animal(client, headers, catalog_refs, sample_client["id"])
+    start, end = _slot(468)
+    cita_id = client.post(API, json=_payload(animal_id, start, end), headers=headers).json()["id"]
+
+    class _UniqueViolation(Exception):
+        sqlstate = "23505"
+
+    def _commit_en_colision(*_args, **_kwargs):
+        raise IntegrityError(
+            "UPDATE appointments",
+            {},
+            _UniqueViolation("duplicate key value violates unique constraint"),
+        )
+
+    monkeypatch.setattr(appointments_api.idempotency, "commit_or_replay", _commit_en_colision)
+
+    respuesta = client.post(
+        f"{API}/{cita_id}/transition", json={"status": "confirmed"}, headers=headers
+    )
+    assert respuesta.status_code == 409
+    assert respuesta.json()["code"] == "CONFLICT_APPOINTMENT_OVERLAP"
+
+    monkeypatch.undo()
+    sigue = client.get(f"{API}/{cita_id}", headers=headers)
+    assert sigue.status_code == 200
+    assert sigue.json()["status"] == "pending"
+
+
+def test_appointment_out_serializa_timestamps_en_iso_utc() -> None:
+    inicio_naive = datetime(2030, 1, 10, 10, 0, 0)
+    inicio_aware = datetime(2030, 1, 10, 10, 0, 0, tzinfo=UTC)
+    for inicio in (inicio_naive, inicio_aware):
+        salida = AppointmentOut(
+            id=1,
+            animal_id=2,
+            professional_id=None,
+            consultation_type_name="Consulta general",
+            start_at=inicio,
+            end_at=inicio + timedelta(minutes=30),
+            status="pending",
+            notes="",
+            consultation_id=None,
+        )
+        cuerpo = salida.model_dump(mode="json")
+        assert cuerpo["start_at"] == "2030-01-10T10:00:00.000000Z"
+        assert cuerpo["end_at"] == "2030-01-10T10:30:00.000000Z"
 
 
 def test_pulso_y_dashboard(

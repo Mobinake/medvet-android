@@ -174,4 +174,5 @@ class AnimalListOut(BaseModel):
 
 class DeleteDetailOut(BaseModel):
     citas: int
+    servicios: int = 0
     total: int
