@@ -4,14 +4,16 @@ Plan incremental por fases para construir el cliente Android nativo y expandir e
 
 ---
 
-## Fase 0 — Bootstrap, Documentación y Servidor Base *(Actual)*
+## Fase 0 — Bootstrap, Documentación y Servidor Base
+**Estado: completada.** Bootstrap inicial del repositorio, documentación fundacional, bosquejo del servidor FastAPI y proyecto Railway.
 - [x] Crear repositorio privado `Mobinake/medvet-android` con flujo `dev -> main`.
 - [x] Documentación fundacional: `CONTEXT.md`, `ARCHITECTURE_ANDROID.md`, `DOMAIN_AND_PARITY.md`, `API_CONTRACT.md`, `RAILWAY.md` y ADR-0001.
 - [x] Bosquejo del servidor `server/` con FastAPI, SQLAlchemy 2, Alembic, PyJWT + Argon2, Dockerfile y tests base.
 - [x] Segundo proyecto en Railway (`medvet-android-api`) con PostgreSQL conectado y `/health` verificado por HTTPS.
 
 ## Fase 1 — Shell Android + Auth + Clientes y Animales
-- **Backend (`server/`)**:
+**Estado: completada.**
+- **Backend (`server/`):**
   - Completar CRUD de `clients` (+ `client_contacts`) y `animals`, catálogos (`species`, `breeds`, `colors`), filtro `updated_since`, `Idempotency-Key` y enforcement de permisos por rol (`veterinario` no elimina animales).
   - Rate limit / lockout en `POST /api/v1/auth/login`.
 - **Android (`app/`)**:
@@ -20,7 +22,8 @@ Plan incremental por fases para construir el cliente Android nativo y expandir e
   - Listado, búsqueda y alta/edición de **Clientes** y **Animales** usando Room como SSOT, con cola persistente `PendingSyncOpEntity` + `SyncWorker` (`WorkManager`) y resolución básica de conflictos (`409`) para sincronizar altas/ediciones offline.
 
 ## Fase 2 — Agenda de Citas, Pulso del Día y WhatsApp
-- **Backend (`server/`)**:
+**Estado: completada.**
+- **Backend (`server/`):**
   - Validación transaccional anti-solapamiento (`BLOCKING_STATUSES` vs `CLOSED_STATUSES`), transiciones de estado y endpoint `/api/v1/appointments/pulse`.
 - **Android (`app/`)**:
   - Dashboard **Pulso del día** con conteo por estado y próximas citas.
@@ -28,7 +31,8 @@ Plan incremental por fases para construir el cliente Android nativo y expandir e
   - Recordatorios por WhatsApp vía `Intent` (`https://wa.me/...`).
 
 ## Fase 3 — Servicios Clínicos, Historia y Sync Avanzado
-- **Backend (`server/`)**:
+**Estado: completada.**
+- **Backend (`server/`):**
   - Modelos `Service`, `Consultation`, `Vaccine`, `Exam` + catálogos de precios; cálculo de `service_cost` en dominio; historial cronológico por animal; endpoints `/sync/pull` y `/sync/push` + adjuntos.
 - **Android (`app/`)**:
   - Pantallas de **Consulta**, **Vacuna** (con fecha de refuerzo) y **Examen** (Photo Picker + copia a `filesDir`) siempre en rebanada vertical bajo `Animal`.
@@ -45,6 +49,7 @@ Plan incremental por fases para construir el cliente Android nativo y expandir e
   - Generación/compartición de PDFs locales (`PdfDocument` + `FileProvider`) y notificaciones locales (`POST_NOTIFICATIONS`).
 
 ## Fase 5 — Calidad, Hardening y Release
-- Suite de unit tests (`ViewModel` + `Repository` con fakes + `Turbine`), tests de migraciones Room, tests de UI Compose en flujos críticos y tests de integración FastAPI contra PostgreSQL.
+**Estado: completada.**
+- Suite de unit tests JVM/Robolectric (`ViewModel` + `Repository` con fakes y `kotlinx-coroutines-test`), tests de migraciones Room (`RoomMigrationTest`), tests de UI Compose (`LoginScreenTest` instrumentado) y suite FastAPI que corre contra PostgreSQL cuando `DATABASE_URL` apunta a Postgres. En CI (`.github/workflows/ci.yml`) el job `server` levanta un service `postgres:18` y define `DATABASE_URL`, y `server/tests/conftest.py` usa ese engine PostgreSQL con transacciones/savepoints; en local sin `DATABASE_URL` de Postgres la misma suite corre sobre SQLite en memoria.
 - Pruebas reales de rotación, *Process Death* (`adb shell am kill`) y modo avión.
-- Configuración R8/ProGuard, firma de keystore fuera de Git y generación de APK/AAB `release` validado en dispositivo físico.
+- Configuración R8/ProGuard, firma de keystore fuera de Git y generación de APK/AAB `release` validado en dispositivo físico (ver `docs/RELEASE.md`).
