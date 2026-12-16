@@ -162,12 +162,14 @@ class RemindersViewModelTest {
     )
 
     @Test
-    fun `el veterinario no ve la seccion de recordatorios`() {
+    fun `el veterinario con client view client ve la seccion de recordatorios`() {
         val vet = user(UserRole.VETERINARIO, setOf(Permissions.CLIENT_VIEW, Permissions.ANIMAL_VIEW))
+        val vetSinPermiso = user(UserRole.VETERINARIO, setOf(Permissions.ANIMAL_VIEW))
         val recepcion = user(UserRole.RECEPCION, setOf(Permissions.CLIENT_VIEW))
 
-        assertFalse(NavSection.REMINDERS.isVisibleFor(vet))
-        assertFalse(visibleSections(vet).contains(NavSection.REMINDERS))
+        assertTrue(NavSection.REMINDERS.isVisibleFor(vet))
+        assertTrue(visibleSections(vet).contains(NavSection.REMINDERS))
+        assertFalse(NavSection.REMINDERS.isVisibleFor(vetSinPermiso))
         assertTrue(NavSection.REMINDERS.isVisibleFor(recepcion))
         assertFalse(NavSection.REMINDERS.isVisibleFor(user(UserRole.RECEPCION, setOf(Permissions.ANIMAL_VIEW))))
     }

@@ -31,6 +31,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.SavedStateHandle
@@ -45,6 +47,7 @@ import com.medvet.android.data.repository.AnimalRepository
 import com.medvet.android.data.repository.ClientDraft
 import com.medvet.android.data.repository.ClientRepository
 import com.medvet.android.data.repository.ContactDraft
+import com.medvet.android.domain.model.canRetryWrite
 import com.medvet.android.feature.animals.ageLabel
 import com.medvet.android.ui.RefreshableContent
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -394,12 +397,15 @@ class ClientDetailViewModel @Inject constructor(
 @Composable
 fun ClientsScreen(
     canAdd: Boolean,
+    canChange: Boolean,
     onOpen: (String) -> Unit,
     onNew: () -> Unit,
     viewModel: ClientsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val refreshing by viewModel.refreshing.collectAsStateWithLifecycle()
+    val newClientDescription = stringResource(R.string.fab_new_client)
+    val canRetry = canRetryWrite(canAdd = canAdd, canChange = canChange)
 
     Box(modifier = Modifier.fillMaxSize()) {
         RefreshableContent(
@@ -441,8 +447,10 @@ fun ClientsScreen(
                                 text = "${item.client.name}: ${error.ifBlank { stringResource(R.string.sync_conflict) }}",
                                 style = MaterialTheme.typography.bodySmall,
                             )
-                            TextButton(onClick = { viewModel.retry(item.client.localId) }) {
-                                Text(stringResource(R.string.retry))
+                            if (canRetry) {
+                                TextButton(onClick = { viewModel.retry(item.client.localId) }) {
+                                    Text(stringResource(R.string.retry))
+                                }
                             }
                         }
                     }
@@ -484,7 +492,8 @@ fun ClientsScreen(
                 onClick = onNew,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(16.dp),
+                    .padding(16.dp)
+                    .semantics { contentDescription = newClientDescription },
             ) { Text("+") }
         }
     }

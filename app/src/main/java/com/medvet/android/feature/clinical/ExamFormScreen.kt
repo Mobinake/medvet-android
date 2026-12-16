@@ -278,6 +278,7 @@ private val ATTACHMENT_MIME_FILTER = arrayOf("image/*", "application/pdf")
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ExamFormScreen(
+    canQuickCreateName: Boolean,
     onDone: () -> Unit,
     viewModel: ExamFormViewModel = hiltViewModel(),
 ) {
@@ -356,12 +357,14 @@ fun ExamFormScreen(
                     color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodySmall,
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(onClick = { viewModel.retryExamName(name.localId) }) {
-                        Text(stringResource(R.string.retry))
-                    }
-                    TextButton(onClick = { viewModel.editExamName(name) }) {
-                        Text(stringResource(R.string.users_edit))
+                if (canQuickCreateName) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton(onClick = { viewModel.retryExamName(name.localId) }) {
+                            Text(stringResource(R.string.retry))
+                        }
+                        TextButton(onClick = { viewModel.editExamName(name) }) {
+                            Text(stringResource(R.string.users_edit))
+                        }
                     }
                 }
             }
@@ -392,49 +395,51 @@ fun ExamFormScreen(
             }
         }
 
-        SectionTitle(stringResource(R.string.clinical_exam_quick_create))
-        if (state.editingNameId != null) {
-            Text(
-                stringResource(R.string.clinical_exam_name_editing, state.quickName),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.tertiary,
-            )
-        }
-        OutlinedTextField(
-            value = state.quickName,
-            onValueChange = { value -> viewModel.update { it.copy(quickName = value) } },
-            label = { Text(stringResource(R.string.clinical_exam_name)) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        OutlinedTextField(
-            value = state.quickPrice,
-            onValueChange = { value -> viewModel.update { it.copy(quickPrice = value) } },
-            label = { Text(stringResource(R.string.clinical_exam_price)) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Selector(
-            label = stringResource(R.string.clinical_exam_category),
-            options = catalog.categories.map { it.id.toString() to it.name },
-            selectedKey = state.quickCategoryId?.toString(),
-            onSelect = { key -> viewModel.update { it.copy(quickCategoryId = key.toInt()) } },
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            TextButton(onClick = viewModel::quickCreate) {
+        if (canQuickCreateName) {
+            SectionTitle(stringResource(R.string.clinical_exam_quick_create))
+            if (state.editingNameId != null) {
                 Text(
-                    stringResource(
-                        if (state.editingNameId == null) {
-                            R.string.clinical_exam_quick_create_action
-                        } else {
-                            R.string.save
-                        },
-                    ),
+                    stringResource(R.string.clinical_exam_name_editing, state.quickName),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.tertiary,
                 )
             }
-            if (state.editingNameId != null) {
-                TextButton(onClick = viewModel::cancelEditExamName) {
-                    Text(stringResource(R.string.cancel))
+            OutlinedTextField(
+                value = state.quickName,
+                onValueChange = { value -> viewModel.update { it.copy(quickName = value) } },
+                label = { Text(stringResource(R.string.clinical_exam_name)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = state.quickPrice,
+                onValueChange = { value -> viewModel.update { it.copy(quickPrice = value) } },
+                label = { Text(stringResource(R.string.clinical_exam_price)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Selector(
+                label = stringResource(R.string.clinical_exam_category),
+                options = catalog.categories.map { it.id.toString() to it.name },
+                selectedKey = state.quickCategoryId?.toString(),
+                onSelect = { key -> viewModel.update { it.copy(quickCategoryId = key.toInt()) } },
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = viewModel::quickCreate) {
+                    Text(
+                        stringResource(
+                            if (state.editingNameId == null) {
+                                R.string.clinical_exam_quick_create_action
+                            } else {
+                                R.string.save
+                            },
+                        ),
+                    )
+                }
+                if (state.editingNameId != null) {
+                    TextButton(onClick = viewModel::cancelEditExamName) {
+                        Text(stringResource(R.string.cancel))
+                    }
                 }
             }
         }
