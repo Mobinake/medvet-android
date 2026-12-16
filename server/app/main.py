@@ -1,10 +1,11 @@
+import logging
 from contextlib import asynccontextmanager
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -16,23 +17,39 @@ from app.core.security import hash_password
 from app.models.user import User, UserRole
 from app.schemas.health import HealthOut
 
+logger = logging.getLogger(__name__)
+
 
 def _normalized_email(value: str | None) -> str | None:
     clean = (value or "").strip().lower()
     return clean or None
 
 
+def _admin_already_exists(db: Session, admin_username: str) -> bool:
+    return (
+        db.scalar(
+            select(User.id).where(
+                or_(
+                    User.username == admin_username,
+                    User.inactive_username == admin_username,
+                )
+            )
+        )
+        is not None
+    )
+
+
 def _bootstrap_admin_if_configured() -> None:
     settings = get_settings()
-    if not settings.medvet_admin_user or not settings.medvet_admin_password:
+    admin_username = (settings.medvet_admin_user or "").strip()
+    if not admin_username or not settings.medvet_admin_password:
         return
 
     with SessionLocal() as db:
-        existing = db.scalar(select(User).where(User.username == settings.medvet_admin_user))
-        if existing is not None:
+        if _admin_already_exists(db, admin_username):
             return
         admin = User(
-            username=settings.medvet_admin_user,
+            username=admin_username,
             email=_normalized_email(settings.medvet_admin_email),
             full_name="Administrador MedVet",
             hashed_password=hash_password(settings.medvet_admin_password),
@@ -43,8 +60,13 @@ def _bootstrap_admin_if_configured() -> None:
         try:
             db.commit()
         except IntegrityError:
-            # Otro worker/instancia creó el usuario admin en paralelo
             db.rollback()
+            if _admin_already_exists(db, admin_username):
+                return
+            logger.exception(
+                "No se pudo crear el admin inicial; posible colisión de email inesperada."
+            )
+            raise
 
 
 @asynccontextmanager

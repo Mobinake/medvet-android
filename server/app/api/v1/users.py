@@ -196,6 +196,7 @@ def update_user(
             )
         if new_role.value != target.role:
             target.token_version += 1
+            _revoke_refresh_tokens(db, target.id)
         target.role = new_role.value
 
     try:
@@ -232,6 +233,7 @@ def deactivate_user(
     target.inactive_username = target.username
     target.username = _inactive_username(db, target)
     target.is_active = False
+    target.token_version += 1
     _revoke_refresh_tokens(db, target.id)
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
