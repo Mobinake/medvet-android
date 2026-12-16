@@ -114,6 +114,8 @@ Un editor con rol `administracion` no puede gestionar cuentas `admin` (`403`) ni
 | `POST` | `/api/v1/catalogs/exam-names` | `services.add_examname` | `{name, price, category_id}`; `422` categoría inexistente. |
 
 > El nombre exacto de los permisos de catálogo clínico no lleva guion bajo entre modelo y tipo: `add_consultationtype`, `add_vaccinetype`, `add_examcategory`, `add_examname`.
+>
+> El ABM de catálogos globales (`species`, `breeds`, `colors`) queda reservado a `admin` y `administracion`: `veterinario` y `recepcion` reciben `403` en `POST`/`PATCH`/`DELETE`. El alta de catálogos clínicos (`services.add_*`) sí está habilitada para `veterinario`; `recepcion` solo tiene lectura (`services.view_*`).
 
 ### 2.6 Clientes
 
@@ -237,8 +239,8 @@ Ventana: `booster <= hoy + days`; con `overdue=false` además `booster >= hoy`; 
 
 | Método | Ruta | Permiso | Notas |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/api/v1/appointments/pulse?date=` | `appointment.view_appointment` | `{date, counts{por estado}, next[AppointmentOut]}`: conteo del día (citas que lo solapan) + próximas 8 bloqueantes no atendidas ni en consulta. `veterinario` solo las suyas. |
-| `GET` | `/api/v1/appointments` | `appointment.view_appointment` | `date`, `view=day\|week` (semana lunes–domingo del ancla), `status`, `professional_id`, `updated_since`, `limit` (100, 1–500), `offset`. `veterinario` solo las suyas. |
+| `GET` | `/api/v1/appointments/pulse?date=` | `appointment.view_appointment` | `{date, counts{por estado}, next[AppointmentOut]}`: conteo del día (citas que lo solapan) + próximas 8 bloqueantes no atendidas ni en consulta. `veterinario` solo las propias o sin profesional asignado. |
+| `GET` | `/api/v1/appointments` | `appointment.view_appointment` | `date`, `view=day\|week` (semana lunes–domingo del ancla), `status`, `professional_id`, `updated_since`, `limit` (100, 1–500), `offset`. `veterinario` solo las propias o sin profesional asignado. |
 | `POST` | `/api/v1/appointments` | `appointment.add_appointment` | `AppointmentIn {animal_id, professional_id?, consultation_type_name, start_at, end_at, notes}`; `Idempotency-Key` opcional; `201`. |
 | `GET` | `/api/v1/appointments/{id}` | `appointment.view_appointment` | `AppointmentOut`; cita de otro profesional → `404`. |
 | `PATCH` | `/api/v1/appointments/{id}` | `appointment.change_appointment` | Parcial; `null` en NOT NULL → `422`; `409 APPOINTMENT_ATTENDED_LOCKED` si ya fue atendida; `Idempotency-Key` opcional. |
@@ -251,14 +253,14 @@ Reglas de agenda:
 - Solapamiento bloqueante (`pending`, `confirmed`, `in_consultation`, `attended`) → `409` con `code: CONFLICT_APPOINTMENT_OVERLAP`. Se evalúan las citas del profesional indicado **y** las que no tienen profesional; si la cita nueva tampoco lleva `professional_id`, cualquier cita bloqueante del rango choca.
 - `AppointmentOut {id, animal_id, professional_id, consultation_type_name, start_at, end_at, status, notes, consultation_id}`.
 - Estados: `pending`, `confirmed`, `in_consultation`, `attended`, `cancelled`, `no_show`. Cerrados: `cancelled`, `no_show`.
-- Un `veterinario` que pide una cita ajena por ID recibe `404` (no se filtra su existencia).
+- Un `veterinario` que pide una cita de otro profesional por ID recibe `404` (no se filtra su existencia); las citas sin profesional asignado sí son visibles para él.
 
 ### 2.10 Panel, búsqueda y recordatorios
 
 | Método | Ruta | Permiso | Notas |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/api/v1/dashboard/summary?date=` | `appointment.view_appointment` | `{date, counts, total, blocking, closed}` del día; `veterinario` solo sus citas. |
-| `GET` | `/api/v1/search?q=` | Cualquiera de `client.view_client`, `animal.view_animal`, `appointment.view_appointment` | `q` ≤100 (vacío devuelve `q:""` y listas vacías). `{q, clients[], animals[], appointments[]}`, 20 ítems máx. por sección (`SearchItemOut {id, type, label, subtitle}`). Cada sección solo se completa si el rol tiene su permiso. |
+| `GET` | `/api/v1/dashboard/summary?date=` | `appointment.view_appointment` | `{date, counts, total, blocking, closed}` del día; `veterinario` solo las propias o sin profesional asignado. |
+| `GET` | `/api/v1/search?q=` | Cualquiera de `client.view_client`, `animal.view_animal`, `appointment.view_appointment` | `q` ≤100 (vacío devuelve `q:""` y listas vacías). `{q, clients[], animals[], appointments[]}`, 20 ítems máx. por sección (`SearchItemOut {id, type, label, subtitle}`). Cada sección solo se completa si el rol tiene su permiso; en citas, `veterinario` solo ve las propias o sin profesional asignado. |
 | `GET` | `/api/v1/reminders/whatsapp` | `client.view_client` | `booster_days` (0), `unpaid_days` (30), ambos 0–3650. Ver §2.10.2. |
 
 #### 2.10.1 Búsqueda global
@@ -293,7 +295,7 @@ Reglas de agenda:
 
 | Método | Ruta | Permiso | Request | Response |
 | :--- | :--- | :--- | :--- | :--- |
-| `POST` | `/api/v1/sync/pull` | Cualquiera de `services.view_consultation`, `services.view_vaccine`, `services.view_exam` | `{since?, animal_id?, limit?, cursor?}` | `{server_time, consultations[], vaccines[], exams[], next_cursor?}` |
+| `POST` | `/api/v1/sync/pull` | Cualquiera de `services.view_consultation`, `services.view_vaccine`, `services.view_exam` | `{since?, animal_id?, limit?, cursor?}` | `{server_time, consultations[], vaccines[], exams[], next_cursor?}` (cada colección solo si el rol tiene su permiso de lectura) |
 | `POST` | `/api/v1/sync/push` | Cabecera `Idempotency-Key` **obligatoria**; permiso de endpoint cualquiera de `services.add_*`/`services.change_*`; **cada operación valida el suyo** | `{operations: [SyncOperationIn]}` (1–200) | `200 {results: [SyncResultOut]}` |
 
 #### `POST /api/v1/sync/pull`
@@ -305,6 +307,7 @@ Reglas de agenda:
 - `limit` (1–1000) acota **cada colección** por separado, no el total; el orden es `(updated_at, id)`.
 - `cursor` es opaco (base64url). Al enviarlo **se ignora `since`**: el cursor ya lleva el corte de la página anterior.
 - `next_cursor` aparece **solo si queda otra página** en alguna colección; un cliente que no envía `limit`/`cursor` recibe el volcado completo, como antes.
+- Cada colección se devuelve solo si el rol tiene su permiso de lectura (`services.view_consultation`, `services.view_vaccine`, `services.view_exam`); las no permitidas van vacías y no se consultan.
 - `server_time` se captura antes de las tres consultas: lo que cambie durante la lectura entra en el próximo pull.
 - `cursor` inválido → `422`.
 
@@ -342,7 +345,7 @@ Reglas de agenda:
 - **Costos autoritativos**: create y update recalculan `service_cost` desde el catálogo (`consultation_types.price`, `vaccine_types.price`, suma de `exam_names.price`; `0.00` en `request`/`annex`). Lo que mande el cliente en `service_cost` se ignora.
 - **Timestamps del servidor**: en `create`, `created_at`/`updated_at` los pone el servidor; un `updated_at` del cliente en el payload se ignora.
 - **Control de versión en `update`**: si el payload trae `updated_at` y no coincide con el del servidor → resultado `conflict` (no se aplica). Si no lo trae, se aplica.
-- Validaciones por ítem: cita/consulta/tipo/especie inválidos, `server_id` de otro animal, examen pagado con cambios en la lista de exámenes → `rejected` con `detail`.
+- Validaciones por ítem: cita/consulta/tipo/especie inválidos, `server_id` de otro animal, examen pagado con cambios en la lista de exámenes → `rejected` con `detail`. Para `veterinario`, una cita de otro profesional también se rechaza (misma regla de visibilidad que `POST /appointments/{id}/attend`).
 - **Todo el lote es una transacción**. Un `IntegrityError` real (carrera) revierte el lote y devuelve `409`; el reintento con la misma `Idempotency-Key` vuelve a aplicar.
 - Respuesta por ítem: `{local_id, status: "applied"|"conflict"|"rejected", server_id?, detail?}`. `200` incluso con ítems rechazados.
 - Permiso insuficiente por operación → ese ítem `rejected` (`"Permiso insuficiente: <codename>."`), no un `403` global.
@@ -358,7 +361,7 @@ Rechazos:
 | Cita `cancelled` o `no_show` | `422` | "La cita está {status}: no se puede asociar una consulta." |
 | Cita ya `attended` | `422` (POST consulta) / `409` (attend) | "La cita ya fue atendida." |
 | Otra consulta ya enlazada | `409` | "La cita ya tiene una consulta asociada." (en `attend`: "No se pudo atender la cita: ya tiene una consulta asociada." si gana la carrera) |
-| Cita inexistente / de otro animal | `422` (POST consulta) / `404` (attend) | "La cita indicada no existe." / "Cita inexistente." |
+| Cita inexistente / de otro animal / de otro profesional (veterinario) | `422` (POST consulta) / `404` (attend) | "La cita indicada no existe." / "Cita inexistente." |
 | `attend` con `appointment_id` distinto en el body | `422` | "La consulta no puede enlazarse a otra cita." |
 
 `transition` a `attended` **no** crea la consulta: exige que ya exista una enlazada (`409 APPOINTMENT_REQUIRES_CONSULTATION`).
@@ -431,12 +434,12 @@ Espejo de `medvet/custom_user` (`GRUPOS` + `PERMISOS_EXCLUIDOS`), servida en `GE
 | :--- | :--- | :--- |
 | `admin` | Todos los codenames (superusuario). | — |
 | `administracion` | `client`, `animal`, `appointment`, `services`, `payment`, `inventory`, `invoicing`, `custom_user`, `configuration` | No gestiona cuentas `admin` ni cambia roles (`403`). |
-| `veterinario` | `client`, `animal`, `appointment`, `services` | `animal.delete_animal` (`403`); sus citas: listados/pulse filtran y el acceso por ID ajeno da `404`. |
-| `recepcion` | `client`, `animal`, `appointment`, `services`, `payment` | **Sin escritura clínica**: se excluyen todos los `services.add_*`, `services.change_*` y `services.delete_*`; conserva `services.view_*`. |
+| `veterinario` | `client`, `animal`, `appointment`, `services` | `animal.delete_animal` (`403`) y ABM de catálogos globales (`animal.add_specie`, `animal.change_specie`, `animal.delete_specie`, `animal.add_breed`, `animal.add_color` → `403`); conserva `services.add_*` para catálogos clínicos y servicios clínicos; sus citas: listados/pulse/search filtran propias o sin profesional asignado y el acceso por ID ajeno da `404`. |
+| `recepcion` | `client`, `animal`, `appointment`, `services`, `payment` | **Sin escritura clínica**: se excluyen todos los `services.add_*`, `services.change_*` y `services.delete_*`; conserva `services.view_*`. También se excluye el ABM de catálogos globales (`animal.add_specie`, `animal.change_specie`, `animal.delete_specie`, `animal.add_breed`, `animal.add_color` → `403`). |
 
 - La app clínica es **`services`** (plural): `services.view_consultation`, `services.add_vaccine`, `services.change_exam`, `services.view_vaccinetype`, etc.
 - `service.*` (singular) solo se acepta como **alias de compatibilidad** en `core/permissions.py`; ningún decorador ni respuesta pública lo emite.
-- Consecuencia práctica: `recepcion` puede agendar/editar citas y cobrar (`payment.*`), pero **no** atender citas ni crear consultas/vacunas/exámenes ni tocar inventario ni series de facturación; `veterinario` sí puede crear y editar servicios clínicos, y también gestionar clientes, animales (salvo borrar) y catálogos clínicos.
+- Consecuencia práctica: `recepcion` puede agendar/editar citas y cobrar (`payment.*`), pero **no** atender citas ni crear consultas/vacunas/exámenes ni mutar catálogos globales (especies/razas/colores) ni tocar inventario ni series de facturación; `veterinario` sí puede crear y editar servicios clínicos y alta de catálogos clínicos (`consultation-types`, `vaccine-types`, `exam-categories`, `exam-names`), y también gestionar clientes y animales (salvo borrar), pero **no** mutar catálogos globales.
 
 ---
 

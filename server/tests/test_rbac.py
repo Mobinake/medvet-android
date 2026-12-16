@@ -33,6 +33,18 @@ def test_veterinario_excluye_borrado_de_animal(
     assert "services.view_service" in permissions
     assert "animal.delete_animal" not in permissions
     assert "payment.view_payment" not in permissions
+    for codename in (
+        "animal.add_specie",
+        "animal.change_specie",
+        "animal.delete_specie",
+        "animal.add_breed",
+        "animal.add_color",
+    ):
+        assert codename not in permissions
+    assert "services.add_consultationtype" in permissions
+    assert "services.add_vaccinetype" in permissions
+    assert "services.add_examcategory" in permissions
+    assert "services.add_examname" in permissions
 
 
 def test_recepcion_ve_pagos_pero_no_inventario(
@@ -47,6 +59,14 @@ def test_recepcion_ve_pagos_pero_no_inventario(
     assert "client.view_client" in permissions
     assert "inventory.view_product" not in permissions
     assert "custom_user.view_user" not in permissions
+    for codename in (
+        "animal.add_specie",
+        "animal.change_specie",
+        "animal.delete_specie",
+        "animal.add_breed",
+        "animal.add_color",
+    ):
+        assert codename not in permissions
 
 
 def test_users_requiere_permiso_custom_user(

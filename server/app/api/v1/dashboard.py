@@ -7,6 +7,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_permission
+from app.core.appointment_access import filtro_visible_para
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.datetimes import naive_utc, query_date
@@ -16,7 +17,7 @@ from app.models.appointment import (
     Appointment,
     AppointmentStatus,
 )
-from app.models.user import User, UserRole
+from app.models.user import User
 from app.schemas.appointments import DashboardSummaryOut
 
 router = APIRouter(prefix="/dashboard", tags=["dashboard"])
@@ -40,8 +41,9 @@ def dashboard_summary(
         Appointment.start_at < end,
         Appointment.end_at > start,
     )
-    if user.role == UserRole.VETERINARIO.value:
-        stmt = stmt.where(Appointment.professional_id == user.id)
+    filtro = filtro_visible_para(user)
+    if filtro is not None:
+        stmt = stmt.where(filtro)
     rows = db.execute(stmt.group_by(Appointment.status)).all()
 
     counts = {item.value: 0 for item in AppointmentStatus}

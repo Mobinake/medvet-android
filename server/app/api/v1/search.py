@@ -6,6 +6,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.api.deps import require_any_permission
+from app.core.appointment_access import filtro_visible_para
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.datetimes import as_local
@@ -147,12 +148,17 @@ def global_search(
             condiciones.append(
                 Appointment.consultation_type_name.icontains(tipo, autoescape=True),
             )
-        citas = db.scalars(
+        stmt = (
             select(Appointment)
             .join(Animal, Appointment.animal_id == Animal.id)
             .join(Client, Animal.owner_id == Client.id)
             .where(or_(*condiciones))
-            .options(selectinload(Appointment.animal).selectinload(Animal.owner))
+        )
+        filtro = filtro_visible_para(user)
+        if filtro is not None:
+            stmt = stmt.where(filtro)
+        citas = db.scalars(
+            stmt.options(selectinload(Appointment.animal).selectinload(Animal.owner))
             .order_by(Appointment.start_at.desc(), Appointment.id.desc())
             .limit(LIMIT),
         ).all()

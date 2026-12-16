@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import require_permission
 from app.api.v1.services import ADD_CONSULTATION, build_consultation
 from app.core import idempotency
+from app.core.appointment_access import filtro_visible_para, visible_para
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.datetimes import as_local, naive_utc, query_date
@@ -23,7 +24,7 @@ from app.models.appointment import (
     Appointment,
     AppointmentStatus,
 )
-from app.models.user import User, UserRole
+from app.models.user import User
 from app.schemas.appointments import (
     AppointmentIn,
     AppointmentListOut,
@@ -59,18 +60,10 @@ def _detalle_choque(conflict: Appointment) -> str:
     )
 
 
-def _visible_para(user: User, appointment: Appointment) -> bool:
-    """El veterinario solo opera sus citas; igual que `list_appointments` y `pulse`."""
-    return (
-        user.role != UserRole.VETERINARIO.value
-        or appointment.professional_id == user.id
-    )
-
-
 def _get_appointment(db: Session, appointment_id: int, user: User) -> Appointment:
     appointment = db.get(Appointment, appointment_id)
     # why: 404 y no 403 para no filtrar la existencia de citas de otro profesional.
-    if appointment is None or not _visible_para(user, appointment):
+    if appointment is None or not visible_para(user, appointment):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Cita inexistente.")
     return appointment
 
@@ -154,8 +147,9 @@ def pulse(
         Appointment.start_at < end,
         Appointment.end_at > start,
     )
-    if user.role == UserRole.VETERINARIO.value:
-        stmt = stmt.where(Appointment.professional_id == user.id)
+    filtro = filtro_visible_para(user)
+    if filtro is not None:
+        stmt = stmt.where(filtro)
     rows = db.scalars(stmt).all()
     counts = {item.value: 0 for item in AppointmentStatus}
     for row in rows:
@@ -169,8 +163,9 @@ def pulse(
         ),
         Appointment.start_at >= now,
     )
-    if user.role == UserRole.VETERINARIO.value:
-        proximas_stmt = proximas_stmt.where(Appointment.professional_id == user.id)
+    filtro = filtro_visible_para(user)
+    if filtro is not None:
+        proximas_stmt = proximas_stmt.where(filtro)
     proximas = db.scalars(proximas_stmt.order_by(Appointment.start_at).limit(8)).all()
 
     return PulseOut(
@@ -209,8 +204,9 @@ def list_appointments(
         stmt = stmt.where(Appointment.status == status_filter)
     if professional_id is not None:
         stmt = stmt.where(Appointment.professional_id == professional_id)
-    if user.role == UserRole.VETERINARIO.value:
-        stmt = stmt.where(Appointment.professional_id == user.id)
+    filtro = filtro_visible_para(user)
+    if filtro is not None:
+        stmt = stmt.where(filtro)
     if updated_since is not None:
         stmt = stmt.where(Appointment.updated_at > naive_utc(updated_since))
 
@@ -500,7 +496,7 @@ def attend_appointment(
     if db.get_bind().dialect.name == "postgresql":
         stmt = stmt.with_for_update()
     appointment = db.scalar(stmt)
-    if appointment is None or not _visible_para(user, appointment):
+    if appointment is None or not visible_para(user, appointment):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Cita inexistente.")
     if appointment.status == AppointmentStatus.ATTENDED.value:
         raise HTTPException(status.HTTP_409_CONFLICT, "La cita ya fue atendida.")
@@ -528,6 +524,7 @@ def attend_appointment(
         db,
         animal,
         payload.model_copy(update={"appointment_id": appointment.id}),
+        user,
     )
     try:
         db.commit()

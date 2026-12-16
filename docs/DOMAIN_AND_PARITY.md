@@ -37,8 +37,10 @@ Respeta los grupos de negocio definidos en `medvet/custom_user/apps.py`:
 | **Crear / editar clientes y animales** | Sí | Sí | Sí | Sí |
 | **Eliminar animal** | Sí | Sí | **No** *(excluido)* | Sí |
 | **Ver y crear/editar citas** | Sí | Sí | Sí | Sí |
-| **Ver citas de otros profesionales por ID (`GET`/`PATCH`/`DELETE`/`transition`/`attend`)** | Sí | Sí | **No** *(solo las propias: 404)* | Sí |
-| **Atender cita y registrar Consulta / Vacuna / Examen (`services.add_*` / `services.change_*`)** | Sí | **Sí** | **Sí** | **No** — solo lectura de agenda y catálogos (`services.view_*`) |
+| **Ver citas de otros profesionales por ID (`GET`/`PATCH`/`DELETE`/`transition`/`attend`)** | Sí | Sí | **No** *(solo propias o sin profesional asignado: 404)* | Sí |
+| **Atender cita y registrar Consulta / Vacuna / Examen (`services.add_*` / `services.change_*`)** | Sí | **Sí** | **Sí** | **No** — solo lectura de agenda y catálogos clínicos (`services.view_*`) |
+| **ABM de catálogos globales (`species`, `breeds`, `colors`: `animal.add_specie`, `animal.change_specie`, `animal.delete_specie`, `animal.add_breed`, `animal.add_color`)** | **Sí** | **Sí** | **No** *(excluido)* | **No** *(excluido)* |
+| **Alta de catálogos clínicos (`services.add_consultationtype`, `services.add_vaccinetype`, `services.add_examcategory`, `services.add_examname`)** | **Sí** | **Sí** | **Sí** | **No** *(excluido)* |
 | **Ver servicios impagos y registrar cobros (`PaymentRegister`)** | Sí | **Sí** | Según permiso | **Sí** |
 | **Ver inventario (`inventory.view_product`)** | Sí | **Sí** | Opcional lectura | Opcional lectura |
 | **Registrar entradas/salidas/ajustes de stock** | Sí | **Sí** | No | Según permiso |

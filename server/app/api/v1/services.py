@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.api.deps import require_any_permission, require_permission
 from app.core import idempotency
+from app.core.appointment_access import visible_para
 from app.core.clinical import (
     ALLOWED_ATTACHMENT_EXTENSIONS,
     FREE_EXAM_TYPES,
@@ -126,6 +127,7 @@ def _assert_appointment_ref(
     db: Session,
     animal: Animal,
     appointment_id: int | None,
+    user: User,
     *,
     permitir_consultation_id: int | None = None,
 ) -> Appointment | None:
@@ -133,7 +135,7 @@ def _assert_appointment_ref(
     if appointment_id is None:
         return None
     appointment = db.get(Appointment, appointment_id)
-    if appointment is None:
+    if appointment is None or not visible_para(user, appointment):
         raise _invalid("La cita indicada no existe.")
     if appointment.animal_id != animal.id:
         raise _invalid("La cita indicada pertenece a otro animal.")
@@ -214,14 +216,19 @@ def _load_exam_names(db: Session, exam_name_ids: list[int]) -> list[ExamName]:
     return rows
 
 
-def build_consultation(db: Session, animal: Animal, payload: ConsultationIn) -> Consultation:
+def build_consultation(
+    db: Session,
+    animal: Animal,
+    payload: ConsultationIn,
+    user: User,
+) -> Consultation:
     """Crea la consulta sin commitear; el costo queda congelado desde el catálogo.
 
     Si viene `appointment_id`, enlaza la cita en la misma transacción y la marca
     `attended`: la consulta y la cita no pueden quedar desincronizadas (#46).
     """
     consultation_type = tipo_consulta(db, payload.consultation_type_id)
-    appointment = _assert_appointment_ref(db, animal, payload.appointment_id)
+    appointment = _assert_appointment_ref(db, animal, payload.appointment_id, user)
 
     data = payload.model_dump(
         exclude={"date", "appointment_id", "consultation_type_id"},
@@ -328,7 +335,7 @@ def create_consultation(
             return JSONResponse(status_code=cached.status_code, content=cached.body)
 
     animal = _get_animal(db, animal_id)
-    consultation = build_consultation(db, animal, payload)
+    consultation = build_consultation(db, animal, payload, user)
     _commit(db)
     db.refresh(consultation)
 
