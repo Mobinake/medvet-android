@@ -52,11 +52,14 @@ data class StockProductFormUiState(
 @HiltViewModel
 class StockProductFormViewModel @Inject constructor(
     private val repository: InventoryRepository,
-    savedStateHandle: SavedStateHandle,
+    private val savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
     private val productId: Int? = savedStateHandle.get<Int>(KEY_PRODUCT_ID)
+    private val restored = restoreDraft(productId)
 
-    private val _state = MutableStateFlow(StockProductFormUiState(productId = productId))
+    private val _state = MutableStateFlow(
+        restored ?: StockProductFormUiState(productId = productId, loading = productId != null),
+    )
     val state: StateFlow<StockProductFormUiState> = _state.asStateFlow()
 
     init {
@@ -74,9 +77,7 @@ class StockProductFormViewModel @Inject constructor(
             repository.refreshCategories()
             repository.refreshUnits()
         }
-        if (productId == null) {
-            _state.update { it.copy(loading = false) }
-        } else {
+        if (restored == null && productId != null) {
             loadProduct(productId)
         }
     }
@@ -86,7 +87,11 @@ class StockProductFormViewModel @Inject constructor(
      * encima de los datos reales; hasta que termine la carga se ignora la edicion — #16
      */
     private fun editable(update: (StockProductFormUiState) -> StockProductFormUiState) {
-        _state.update { current -> if (current.loading) current else update(current) }
+        val current = _state.value
+        if (current.loading) return
+        val next = update(current)
+        _state.value = next
+        persist(next)
     }
 
     fun onNameChange(value: String) = editable { it.copy(name = value, errorRes = null) }
@@ -150,6 +155,7 @@ class StockProductFormViewModel @Inject constructor(
             result.fold(
                 onSuccess = {
                     _state.update { it.copy(saving = false, saved = true) }
+                    clearDraft()
                 },
                 onFailure = { error ->
                     _state.update {
@@ -201,7 +207,56 @@ class StockProductFormViewModel @Inject constructor(
         return value.setScale(2, java.math.RoundingMode.HALF_UP)
     }
 
+    private fun restoreDraft(productId: Int?): StockProductFormUiState? {
+        if (!savedStateHandle.contains(KEY_DRAFT_NAME)) return null
+        return StockProductFormUiState(
+            productId = productId,
+            name = savedStateHandle.get<String>(KEY_DRAFT_NAME).orEmpty(),
+            categoryId = savedStateHandle.get<Int>(KEY_DRAFT_CATEGORY_ID),
+            unitId = savedStateHandle.get<Int>(KEY_DRAFT_UNIT_ID),
+            description = savedStateHandle.get<String>(KEY_DRAFT_DESCRIPTION).orEmpty(),
+            costPrice = savedStateHandle.get<String>(KEY_DRAFT_COST_PRICE).orEmpty(),
+            salePrice = savedStateHandle.get<String>(KEY_DRAFT_SALE_PRICE).orEmpty(),
+            minStock = savedStateHandle.get<String>(KEY_DRAFT_MIN_STOCK).orEmpty(),
+            initialStock = savedStateHandle.get<String>(KEY_DRAFT_INITIAL_STOCK).orEmpty(),
+            barcode = savedStateHandle.get<String>(KEY_DRAFT_BARCODE).orEmpty(),
+            isMedication = savedStateHandle.get<Boolean>(KEY_DRAFT_IS_MEDICATION) ?: false,
+            loading = false,
+        )
+    }
+
+    private fun persist(state: StockProductFormUiState) {
+        savedStateHandle[KEY_DRAFT_NAME] = state.name
+        savedStateHandle[KEY_DRAFT_CATEGORY_ID] = state.categoryId
+        savedStateHandle[KEY_DRAFT_UNIT_ID] = state.unitId
+        savedStateHandle[KEY_DRAFT_DESCRIPTION] = state.description
+        savedStateHandle[KEY_DRAFT_COST_PRICE] = state.costPrice
+        savedStateHandle[KEY_DRAFT_SALE_PRICE] = state.salePrice
+        savedStateHandle[KEY_DRAFT_MIN_STOCK] = state.minStock
+        savedStateHandle[KEY_DRAFT_INITIAL_STOCK] = state.initialStock
+        savedStateHandle[KEY_DRAFT_BARCODE] = state.barcode
+        savedStateHandle[KEY_DRAFT_IS_MEDICATION] = state.isMedication
+    }
+
+    private fun clearDraft() {
+        listOf(
+            KEY_DRAFT_NAME, KEY_DRAFT_CATEGORY_ID, KEY_DRAFT_UNIT_ID, KEY_DRAFT_DESCRIPTION,
+            KEY_DRAFT_COST_PRICE, KEY_DRAFT_SALE_PRICE, KEY_DRAFT_MIN_STOCK,
+            KEY_DRAFT_INITIAL_STOCK, KEY_DRAFT_BARCODE, KEY_DRAFT_IS_MEDICATION,
+        ).forEach { savedStateHandle.remove<Any>(it) }
+    }
+
     private companion object {
         const val KEY_PRODUCT_ID = "productId"
+        const val KEY_DRAFT_NAME = "draft_product_name"
+        const val KEY_DRAFT_CATEGORY_ID = "draft_product_category_id"
+        const val KEY_DRAFT_UNIT_ID = "draft_product_unit_id"
+        const val KEY_DRAFT_DESCRIPTION = "draft_product_description"
+        const val KEY_DRAFT_COST_PRICE = "draft_product_cost_price"
+        const val KEY_DRAFT_SALE_PRICE = "draft_product_sale_price"
+        const val KEY_DRAFT_MIN_STOCK = "draft_product_min_stock"
+        const val KEY_DRAFT_INITIAL_STOCK = "draft_product_initial_stock"
+        const val KEY_DRAFT_BARCODE = "draft_product_barcode"
+        const val KEY_DRAFT_IS_MEDICATION = "draft_product_is_medication"
     }
 }

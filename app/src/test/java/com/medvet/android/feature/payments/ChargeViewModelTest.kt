@@ -309,6 +309,61 @@ class ChargeViewModelTest {
         assertEquals(9, viewModel.state.value.selectedMethodId ?: 0)
     }
 
+    @Test
+    fun `restaura el borrador del cobro al recrear el viewmodel`() = runTest {
+        val handle = savedStateHandleFor(ChargeRoute(
+            serviceIds = "10,11",
+            total = "100000.00",
+            clientId = 3,
+            clientName = "Ana Vera",
+        )).apply {
+            set("draft_charge_installment", 3)
+            set("draft_charge_adjustment", "-5000")
+            set("draft_charge_note", "control")
+            set("draft_charge_method_id", 2)
+        }
+
+        val viewModel = ChargeViewModel(repository, handle)
+        advanceUntilIdle()
+
+        val state = viewModel.state.value
+        assertEquals(3, state.installment)
+        assertEquals("-5000", state.adjustment)
+        assertEquals("control", state.note)
+        assertEquals(2, state.selectedMethodId ?: 0)
+        assertEquals("95000.00", state.totalFinal)
+        assertEquals(listOf("31666.67", "31666.67", "31666.66"), state.installmentValues)
+    }
+
+    @Test
+    fun `el borrador del cobro se persiste al editar y se limpia al confirmar`() = runTest {
+        val handle = savedStateHandleFor(ChargeRoute(
+            serviceIds = "10,11",
+            total = "100000.00",
+            clientId = 3,
+            clientName = "Ana Vera",
+        ))
+        val viewModel = ChargeViewModel(repository, handle)
+        advanceUntilIdle()
+
+        viewModel.setInstallment(3)
+        viewModel.onAdjustmentChange("-5000")
+        viewModel.onNoteChange("control")
+        viewModel.selectMethod(2)
+
+        assertEquals(3, handle.get<Int>("draft_charge_installment"))
+        assertEquals("-5000", handle.get<String>("draft_charge_adjustment"))
+        assertEquals("control", handle.get<String>("draft_charge_note"))
+        assertEquals(2, handle.get<Int>("draft_charge_method_id"))
+
+        viewModel.confirm()
+        advanceUntilIdle()
+
+        assertTrue(viewModel.state.value.receipt != null)
+        assertFalse(handle.contains("draft_charge_installment"))
+        assertFalse(handle.contains("draft_charge_note"))
+    }
+
     private fun viewModel(
         serviceIds: String = "10,11",
         total: String = "100000.00",

@@ -1,5 +1,6 @@
 package com.medvet.android.feature.payments
 
+import androidx.lifecycle.SavedStateHandle
 import com.medvet.android.R
 import com.medvet.android.data.remote.dto.PaymentMethodDto
 import com.medvet.android.data.remote.dto.PaymentRegisterDto
@@ -133,11 +134,54 @@ class PaymentDetailViewModelTest {
         assertFalse(viewModel.state.value.saving)
     }
 
-    private fun viewModel(): PaymentDetailViewModel =
-        PaymentDetailViewModel(
-            repository,
-            savedStateHandleFor(PaymentDetailRoute(paymentId = 100)),
+    private fun viewModel(
+        handle: SavedStateHandle = savedStateHandleFor(PaymentDetailRoute(paymentId = 100)),
+    ): PaymentDetailViewModel =
+        PaymentDetailViewModel(repository, handle)
+
+    @Test
+    fun `restaura la nota y el metodo del borrador al recrear el viewmodel`() = runTest {
+        api.paymentMethodsList = listOf(
+            PaymentMethodDto(1, "Efectivo"),
+            PaymentMethodDto(2, "Tarjeta"),
         )
+        val handle = savedStateHandleFor(PaymentDetailRoute(paymentId = 100)).apply {
+            set("draft_payment_detail_note", "borrador local")
+            set("draft_payment_detail_method_id", 2)
+        }
+
+        val viewModel = viewModel(handle)
+        advanceUntilIdle()
+
+        val state = viewModel.state.value
+        assertEquals("borrador local", state.note)
+        assertEquals(2, state.selectedMethodId ?: 0)
+        assertEquals("nota original", state.payment?.note)
+    }
+
+    @Test
+    fun `la nota y el metodo del detalle se persisten y guardar la nota limpia el borrador`() = runTest {
+        api.paymentMethodsList = listOf(
+            PaymentMethodDto(1, "Efectivo"),
+            PaymentMethodDto(2, "Tarjeta"),
+        )
+        val handle = savedStateHandleFor(PaymentDetailRoute(paymentId = 100))
+        val viewModel = viewModel(handle)
+        advanceUntilIdle()
+
+        viewModel.onNoteChange("borrador local")
+        viewModel.selectMethod(2)
+
+        assertEquals("borrador local", handle.get<String>("draft_payment_detail_note"))
+        assertEquals(2, handle.get<Int>("draft_payment_detail_method_id"))
+
+        viewModel.saveNote()
+        advanceUntilIdle()
+
+        assertTrue(viewModel.state.value.noteSaved)
+        assertFalse(handle.contains("draft_payment_detail_note"))
+        assertEquals(2, handle.get<Int>("draft_payment_detail_method_id"))
+    }
 
     @Test
     fun `mientras el refresh de red sigue en vuelo el detalle sigue cargando`() = runTest {

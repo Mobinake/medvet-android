@@ -57,14 +57,15 @@ data class StockMovementUiState(
 @HiltViewModel
 class StockMovementViewModel @Inject constructor(
     private val repository: InventoryRepository,
-    savedStateHandle: SavedStateHandle,
+    private val savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
     private val productId: Int = savedStateHandle.get<Int>(KEY_PRODUCT_ID) ?: 0
     private val initialType: MovementType =
         MovementType.fromWire(savedStateHandle.get<String>(KEY_TYPE).orEmpty()) ?: MovementType.ENTRY
+    private val restored = restoreDraft()
 
     private val _state = MutableStateFlow(
-        StockMovementUiState(productId = productId, type = initialType),
+        restored ?: StockMovementUiState(productId = productId, type = initialType),
     )
     val state: StateFlow<StockMovementUiState> = _state.asStateFlow()
 
@@ -81,21 +82,27 @@ class StockMovementViewModel @Inject constructor(
         }
     }
 
-    fun selectType(type: MovementType) = _state.update {
+    private fun update(transform: (StockMovementUiState) -> StockMovementUiState) {
+        val next = transform(_state.value)
+        _state.value = next
+        persist(next)
+    }
+
+    fun selectType(type: MovementType) = update {
         it.copy(type = type, errorRes = null, errorDetail = null)
     }
 
-    fun onQuantityChange(value: String) = _state.update {
+    fun onQuantityChange(value: String) = update {
         it.copy(quantity = value, errorRes = null, errorDetail = null)
     }
 
-    fun onReferenceChange(value: String) = _state.update { it.copy(reference = value) }
+    fun onReferenceChange(value: String) = update { it.copy(reference = value) }
 
-    fun onNoteChange(value: String) = _state.update { it.copy(note = value) }
+    fun onNoteChange(value: String) = update { it.copy(note = value) }
 
-    fun onLotChange(value: String) = _state.update { it.copy(lotNumber = value, errorRes = null) }
+    fun onLotChange(value: String) = update { it.copy(lotNumber = value, errorRes = null) }
 
-    fun onExpiryChange(value: String) = _state.update {
+    fun onExpiryChange(value: String) = update {
         it.copy(expiryDate = value, errorRes = null)
     }
 
@@ -148,6 +155,7 @@ class StockMovementViewModel @Inject constructor(
             repository.registerMovement(draft).fold(
                 onSuccess = {
                     _state.update { it.copy(submitting = false, done = true) }
+                    clearDraft()
                 },
                 onFailure = { error ->
                     _state.update {
@@ -162,8 +170,46 @@ class StockMovementViewModel @Inject constructor(
         }
     }
 
+    private fun restoreDraft(): StockMovementUiState? {
+        if (!savedStateHandle.contains(KEY_DRAFT_QUANTITY)) return null
+        val type = savedStateHandle.get<String>(KEY_DRAFT_TYPE)
+            ?.let { MovementType.fromWire(it) }
+            ?: initialType
+        return StockMovementUiState(
+            productId = productId,
+            type = type,
+            quantity = savedStateHandle.get<String>(KEY_DRAFT_QUANTITY).orEmpty(),
+            reference = savedStateHandle.get<String>(KEY_DRAFT_REFERENCE).orEmpty(),
+            note = savedStateHandle.get<String>(KEY_DRAFT_NOTE).orEmpty(),
+            lotNumber = savedStateHandle.get<String>(KEY_DRAFT_LOT).orEmpty(),
+            expiryDate = savedStateHandle.get<String>(KEY_DRAFT_EXPIRY).orEmpty(),
+        )
+    }
+
+    private fun persist(state: StockMovementUiState) {
+        savedStateHandle[KEY_DRAFT_TYPE] = state.type.wire
+        savedStateHandle[KEY_DRAFT_QUANTITY] = state.quantity
+        savedStateHandle[KEY_DRAFT_REFERENCE] = state.reference
+        savedStateHandle[KEY_DRAFT_NOTE] = state.note
+        savedStateHandle[KEY_DRAFT_LOT] = state.lotNumber
+        savedStateHandle[KEY_DRAFT_EXPIRY] = state.expiryDate
+    }
+
+    private fun clearDraft() {
+        listOf(
+            KEY_DRAFT_TYPE, KEY_DRAFT_QUANTITY, KEY_DRAFT_REFERENCE, KEY_DRAFT_NOTE,
+            KEY_DRAFT_LOT, KEY_DRAFT_EXPIRY,
+        ).forEach { savedStateHandle.remove<Any>(it) }
+    }
+
     private companion object {
         const val KEY_PRODUCT_ID = "productId"
         const val KEY_TYPE = "movementType"
+        const val KEY_DRAFT_TYPE = "draft_movement_type"
+        const val KEY_DRAFT_QUANTITY = "draft_movement_quantity"
+        const val KEY_DRAFT_REFERENCE = "draft_movement_reference"
+        const val KEY_DRAFT_NOTE = "draft_movement_note"
+        const val KEY_DRAFT_LOT = "draft_movement_lot"
+        const val KEY_DRAFT_EXPIRY = "draft_movement_expiry"
     }
 }
