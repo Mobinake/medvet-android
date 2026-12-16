@@ -37,3 +37,7 @@ captures/
 Thumbs.db
 *.swp
 *~
+
+# Artefactos locales de gates y KGP
+artifacts/
+.kotlin/
