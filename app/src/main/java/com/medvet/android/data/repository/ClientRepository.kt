@@ -108,8 +108,7 @@ class ClientRepository @Inject constructor(
         val keepKey = previousKey != null && existing != null &&
             existing.client.mismoCuerpo(entity) && existing.contacts.mismosContactos(contacts)
         clientDao.upsert(entity)
-        clientDao.clearContacts(localId)
-        clientDao.upsertContacts(contacts)
+        clientDao.replaceContacts(localId, contacts)
         enqueueSingleOp(
             localId,
             if (status == SyncStatus.PENDING_CREATE) SyncEngine.OP_CREATE else SyncEngine.OP_UPDATE,

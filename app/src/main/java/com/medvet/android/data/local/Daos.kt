@@ -91,8 +91,17 @@ interface ClientDao {
     @Query("DELETE FROM client_contacts WHERE clientLocalId = :localId")
     suspend fun clearContacts(localId: String)
 
+    @Transaction
+    suspend fun replaceContacts(localId: String, contacts: List<ClientContactEntity>) {
+        clearContacts(localId)
+        upsertContacts(contacts)
+    }
+
     @Query("DELETE FROM clients WHERE localId = :localId")
     suspend fun delete(localId: String)
+
+    @Query("UPDATE clients SET serverId = :serverId WHERE localId = :localId")
+    suspend fun setServerId(localId: String, serverId: Int)
 
     @Query("UPDATE clients SET serverId = :serverId, syncStatus = 'SYNCED' WHERE localId = :localId")
     suspend fun markSynced(localId: String, serverId: Int)
@@ -129,6 +138,12 @@ interface AnimalDao {
 
     @Query("DELETE FROM animals WHERE localId = :localId")
     suspend fun delete(localId: String)
+
+    @Query("DELETE FROM animals WHERE ownerLocalId = :ownerLocalId")
+    suspend fun deleteByOwner(ownerLocalId: String)
+
+    @Query("UPDATE animals SET serverId = :serverId WHERE localId = :localId")
+    suspend fun setServerId(localId: String, serverId: Int)
 
     @Query("UPDATE animals SET serverId = :serverId, syncStatus = 'SYNCED' WHERE localId = :localId")
     suspend fun markSynced(localId: String, serverId: Int)
@@ -170,6 +185,9 @@ interface AppointmentDao {
 
     @Query("DELETE FROM appointments WHERE localId = :localId")
     suspend fun delete(localId: String)
+
+    @Query("UPDATE appointments SET serverId = :serverId WHERE localId = :localId")
+    suspend fun setServerId(localId: String, serverId: Int)
 
     @Query("UPDATE appointments SET serverId = :serverId, syncStatus = 'SYNCED' WHERE localId = :localId")
     suspend fun markSynced(localId: String, serverId: Int)

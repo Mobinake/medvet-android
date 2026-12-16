@@ -686,6 +686,10 @@ private class FakeClientDao : ClientDao {
         rows[localId] = rows.getValue(localId).copy(serverId = serverId, syncStatus = SyncStatus.SYNCED)
     }
 
+    override suspend fun setServerId(localId: String, serverId: Int) {
+        rows[localId] = rows.getValue(localId).copy(serverId = serverId)
+    }
+
     override suspend fun markStatus(localId: String, status: SyncStatus) {
         rows[localId] = rows.getValue(localId).copy(syncStatus = status)
     }
@@ -721,12 +725,20 @@ private class FakeAnimalDao : AnimalDao {
         rows[localId] = rows.getValue(localId).copy(serverId = serverId, syncStatus = SyncStatus.SYNCED)
     }
 
+    override suspend fun setServerId(localId: String, serverId: Int) {
+        rows[localId] = rows.getValue(localId).copy(serverId = serverId)
+    }
+
     override suspend fun markStatus(localId: String, status: SyncStatus) {
         rows[localId] = rows.getValue(localId).copy(syncStatus = status)
     }
 
     override suspend fun delete(localId: String) {
         rows.remove(localId)
+    }
+
+    override suspend fun deleteByOwner(ownerLocalId: String) {
+        rows.entries.removeAll { (_, row) -> row.ownerLocalId == ownerLocalId }
     }
 
     override suspend fun reassignOwner(localId: String, ownerLocalId: String) {
