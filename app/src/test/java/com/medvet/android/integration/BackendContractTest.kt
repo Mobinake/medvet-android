@@ -1,5 +1,7 @@
 package com.medvet.android.integration
 
+import com.medvet.android.data.remote.ExportApi
+import com.medvet.android.data.remote.InventoryApi
 import com.medvet.android.data.remote.MedVetApi
 import com.medvet.android.data.remote.dto.AnimalWriteDto
 import com.medvet.android.data.remote.dto.AppointmentCreateDto
@@ -16,7 +18,21 @@ import com.medvet.android.data.remote.dto.ExamDto
 import com.medvet.android.data.remote.dto.ExamNameDto
 import com.medvet.android.data.remote.dto.ExamNameWriteDto
 import com.medvet.android.data.remote.dto.ExamWriteDto
+import com.medvet.android.data.remote.dto.InventoryCategoryDto
+import com.medvet.android.data.remote.dto.InventoryUnitDto
+import com.medvet.android.data.remote.dto.InvoiceDto
+import com.medvet.android.data.remote.dto.InvoiceSerieDto
+import com.medvet.android.data.remote.dto.InvoiceSeriePatchDto
+import com.medvet.android.data.remote.dto.InvoiceSerieWriteDto
 import com.medvet.android.data.remote.dto.LoginRequestDto
+import com.medvet.android.data.remote.dto.MovementInDto
+import com.medvet.android.data.remote.dto.PaymentCreateDto
+import com.medvet.android.data.remote.dto.PaymentMethodWriteDto
+import com.medvet.android.data.remote.dto.PaymentRowWriteDto
+import com.medvet.android.data.remote.dto.PaymentUpdateDto
+import com.medvet.android.data.remote.dto.ProductInDto
+import com.medvet.android.data.remote.dto.ProductPatchDto
+import com.medvet.android.data.remote.dto.ProductUpdateDto
 import com.medvet.android.data.remote.dto.RefreshRequestDto
 import com.medvet.android.data.remote.dto.SpecieDto
 import com.medvet.android.data.remote.dto.SyncPullRequestDto
@@ -26,6 +42,7 @@ import com.medvet.android.data.remote.dto.TimelineItemDto
 import com.medvet.android.data.remote.dto.VaccineDto
 import com.medvet.android.data.remote.dto.VaccineTypeDto
 import com.medvet.android.data.remote.dto.VaccineWriteDto
+import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.time.ZoneId
@@ -47,13 +64,16 @@ import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.ResponseBody
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import retrofit2.HttpException
+import retrofit2.Response
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
 
@@ -61,8 +81,9 @@ import retrofit2.converter.kotlinx.serialization.asConverterFactory
  * Contrato real contra el backend de `server/`.
  * Se ejecuta solo si MEDVET_API_URL, MEDVET_API_USER y MEDVET_API_PASSWORD están definidos.
  *
- * Cubre Fase 1 (auth, usuarios, config), Fase 2 (clientes/animales, agenda, catálogos clínicos) y
- * Fase 3 (servicios, timeline, refuerzos, búsqueda, recordatorios, sync y adjuntos).
+ * Cubre Fase 1 (auth, usuarios, config), Fase 2 (clientes/animales, agenda, catálogos clínicos),
+ * Fase 3 (servicios, timeline, refuerzos, búsqueda, recordatorios, sync y adjuntos) y Fase 4
+ * (cobros, métodos de pago, series de facturación, inventario, movimientos, alertas y exports CSV).
  * Las credenciales nunca se escriben en el código: salen del entorno del proceso.
  */
 class BackendContractTest {
@@ -72,7 +93,7 @@ class BackendContractTest {
 
     private val json = Json {
         ignoreUnknownKeys = true
-        explicitNulls = false
+        explicitNulls = true
         encodeDefaults = true
     }
     private val http = OkHttpClient()
@@ -86,7 +107,7 @@ class BackendContractTest {
         )
     }
 
-    private fun api(token: String? = null): MedVetApi {
+    private fun retrofit(token: String? = null): Retrofit {
         val client = OkHttpClient.Builder()
             .apply {
                 if (token != null) {
@@ -105,8 +126,16 @@ class BackendContractTest {
             .client(client)
             .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
             .build()
-            .create(MedVetApi::class.java)
     }
+
+    private fun api(token: String? = null): MedVetApi =
+        retrofit(token).create(MedVetApi::class.java)
+
+    private fun inventoryApi(token: String? = null): InventoryApi =
+        retrofit(token).create(InventoryApi::class.java)
+
+    private fun exportApi(token: String? = null): ExportApi =
+        retrofit(token).create(ExportApi::class.java)
 
     @Test
     fun `login real, me con permisos, usuarios y config clinica`() = runBlocking {
@@ -635,6 +664,404 @@ class BackendContractTest {
         }
     }
 
+    @Test
+    fun `fase 4 cobros metodos de pago series de facturacion y export de facturas`() = runBlocking {
+        val token = login()
+        val client = api(token)
+        val fixture = createClientAndAnimal(client, token)
+        val unico = UUID.randomUUID().toString().take(8)
+        val hoy = LocalDate.now(zone)
+        val serieCodigo = "C$unico-01"
+        val serie = client.createInvoiceSerie(
+            InvoiceSerieWriteDto(
+                timbrado = Random.nextInt(10_000_000, 100_000_000).toString(),
+                serie = serieCodigo,
+                name = "Serie contrato $unico",
+                startNumber = 5,
+                currentNumber = null,
+                validFrom = hoy.toString(),
+                validUntil = hoy.plusDays(30).toString(),
+                active = true,
+            ),
+        )
+        try {
+            assertEquals(serieCodigo, serie.serie)
+            assertEquals(5, serie.currentNumber)
+            assertFalse(serie.isPlaceholder)
+            assertEquals(serie.id, client.invoiceSerie(serie.id).id)
+            assertTrue(client.invoiceSeries().any { it.id == serie.id })
+
+            // PATCH con el cuerpo completo, igual que InvoiceSerieRepository con explicitNulls=true.
+            val renombrada = client.updateInvoiceSerie(
+                serie.id,
+                InvoiceSeriePatchDto(
+                    timbrado = serie.timbrado,
+                    serie = serie.serie,
+                    name = "Serie contrato $unico editada",
+                    startNumber = serie.startNumber,
+                    currentNumber = serie.currentNumber,
+                    validFrom = serie.validFrom,
+                    validUntil = serie.validUntil,
+                    active = true,
+                ),
+            )
+            assertEquals("Serie contrato $unico editada", renombrada.name)
+            assertEquals(serie.currentNumber, renombrada.currentNumber)
+
+            val metodo = client.createPaymentMethod(PaymentMethodWriteDto("Efectivo contrato $unico"))
+            assertTrue(client.paymentMethods().any { it.id == metodo.id && it.name == metodo.name })
+
+            val tipoConsulta = ensureConsultationType(client, token)
+            val (codigoConsulta, jsonConsulta) = call(
+                "POST",
+                "api/v1/animals/${fixture.animalId}/consultations",
+                token,
+                json.encodeToString(
+                    ConsultationWriteDto(
+                        consultationTypeId = tipoConsulta,
+                        date = hoy.toString(),
+                        title = "Consulta contrato fase 4",
+                        bodyCondition = "2",
+                    ),
+                ),
+                mapOf("Idempotency-Key" to idempotency()),
+            )
+            assertEquals(201, codigoConsulta)
+            val consulta = json.decodeFromString<ConsultationDto>(jsonConsulta)
+
+            val impago = client.unpaidServices(clientId = fixture.clientId)
+                .firstOrNull { it.serviceId == consulta.id }
+            assertNotNull("la consulta del contrato no aparece en /payments/unpaid", impago)
+            val servicioImpago = impago!!
+            assertEquals("consultation", servicioImpago.serviceType)
+            assertEquals(fixture.clientName, servicioImpago.clientName)
+            assertTrue(servicioImpago.serviceCost.isNotBlank())
+
+            val claveCobro = idempotency()
+            val cobroBody = PaymentCreateDto(
+                serviceIds = listOf(servicioImpago.serviceId),
+                installment = 2,
+                discountOrIncrease = null,
+                note = "cobro contrato fase 4",
+                payments = listOf(PaymentRowWriteDto(metodo.id, hoy.toString())),
+            )
+            val cobro = client.createPayment(claveCobro, cobroBody)
+            val replayCobro = client.createPayment(claveCobro, cobroBody)
+            assertEquals(cobro.id, replayCobro.id)
+            assertEquals("el replay del cobro duplicó cuotas", 1, replayCobro.payments.size)
+            assertEquals(servicioImpago.serviceCost, cobro.total)
+            assertEquals(2, cobro.installment)
+            assertEquals(2, cobro.installmentValues.size)
+            val sumaCuotas = cobro.installmentValues.fold(BigDecimal.ZERO) { acc, valor ->
+                acc.add(BigDecimal(valor))
+            }
+            assertEquals(BigDecimal(cobro.total), sumaCuotas)
+            assertFalse(cobro.fullyPaid)
+            assertTrue(cobro.payments.any { it.paymentMethodId == metodo.id })
+            assertTrue(cobro.services.any { it.id == servicioImpago.serviceId })
+            assertTrue("created_at debe salir en ISO UTC con Z", cobro.createdAt.endsWith("Z"))
+
+            val factura = cobro.invoice
+            assertNotNull("el cobro con serie vigente debe emitir factura", factura)
+            val facturaEmitida = factura!!
+            assertEquals(serie.id, facturaEmitida.serieId)
+            assertEquals("$serieCodigo-0000005", facturaEmitida.number)
+            assertEquals(servicioImpago.serviceCost, facturaEmitida.totalAmount)
+            assertTrue("la factura no trae líneas", facturaEmitida.lines.isNotEmpty())
+            assertTrue(facturaEmitida.paymentMethod.isNotBlank())
+
+            assertEquals(cobro.id, client.payment(cobro.id).id)
+            assertEquals(facturaEmitida.number, client.payment(cobro.id).invoice?.number)
+
+            val claveCuota = idempotency()
+            val cuota = PaymentUpdateDto(
+                note = "segunda cuota contrato",
+                payments = listOf(PaymentRowWriteDto(metodo.id, hoy.toString())),
+            )
+            val pagado = client.updatePayment(cobro.id, claveCuota, cuota)
+            val replayCuota = client.updatePayment(cobro.id, claveCuota, cuota)
+            assertEquals("segunda cuota contrato", pagado.note)
+            assertEquals(2, pagado.payments.size)
+            assertTrue("el cobro de 2 cuotas debe quedar fully_paid", pagado.fullyPaid)
+            assertEquals(pagado.payments, replayCuota.payments)
+
+            val (codigoExtra, cuerpoExtra) = call(
+                "PATCH",
+                "api/v1/payments/${cobro.id}",
+                token,
+                """{"total":"1.00"}""",
+            )
+            assertEquals(422, codigoExtra)
+            assertEquals("PAYMENT_INVALID", codigo(cuerpoExtra))
+
+            val (codigoFacturas, cuerpoFacturas) = call(
+                "GET",
+                "api/v1/invoicing/invoices?client_id=${fixture.clientId}",
+                token,
+            )
+            assertEquals(200, codigoFacturas)
+            val facturas = json.decodeFromString(
+                ListSerializer(InvoiceDto.serializer()),
+                cuerpoFacturas,
+            )
+            assertTrue(facturas.any { it.id == facturaEmitida.id && it.number == facturaEmitida.number })
+            val (codigoFactura, cuerpoFactura) = call(
+                "GET",
+                "api/v1/invoicing/invoices/${facturaEmitida.id}",
+                token,
+            )
+            assertEquals(200, codigoFactura)
+            val detalleFactura = json.decodeFromString<InvoiceDto>(cuerpoFactura)
+            assertEquals(facturaEmitida.number, detalleFactura.number)
+            assertTrue(detalleFactura.lines.isNotEmpty())
+
+            val csvFacturas = callRaw(
+                "GET",
+                "api/v1/invoicing/invoices/export?client_id=${fixture.clientId}",
+                token,
+            )
+            assertEquals(200, csvFacturas.code)
+            assertTrue(csvFacturas.headers["content-type"].orEmpty().startsWith("text/csv"))
+            assertTrue(csvFacturas.headers["content-disposition"].orEmpty().contains("facturas.csv"))
+            assertTrue(csvFacturas.body.startsWith("\uFEFF"))
+            assertTrue(csvFacturas.body.contains("Serie,Número,Fecha"))
+            assertTrue(csvFacturas.body.contains(facturaEmitida.number))
+
+            val (codigoRegresion, cuerpoRegresion) = call(
+                "PATCH",
+                "api/v1/invoicing/series/${serie.id}",
+                token,
+                """{"current_number":${serie.currentNumber}}""",
+            )
+            assertEquals(422, codigoRegresion)
+            assertEquals("INVOICING_NUMBER_REGRESSION", codigo(cuerpoRegresion))
+
+            val (codigoEnUso, cuerpoEnUso) = call(
+                "DELETE",
+                "api/v1/invoicing/series/${serie.id}",
+                token,
+            )
+            assertEquals(409, codigoEnUso)
+            assertEquals("INVOICING_SERIE_IN_USE", codigo(cuerpoEnUso))
+
+            val actual = client.invoiceSerie(serie.id)
+            val desactivada = client.updateInvoiceSerie(
+                serie.id,
+                InvoiceSeriePatchDto(
+                    timbrado = actual.timbrado,
+                    serie = actual.serie,
+                    name = actual.name,
+                    startNumber = actual.startNumber,
+                    currentNumber = actual.currentNumber,
+                    validFrom = actual.validFrom,
+                    validUntil = actual.validUntil,
+                    active = false,
+                ),
+            )
+            assertFalse(desactivada.active)
+
+            val borrable = client.createInvoiceSerie(
+                InvoiceSerieWriteDto(
+                    timbrado = Random.nextInt(10_000_000, 100_000_000).toString(),
+                    serie = "T$unico-01",
+                    name = "Serie temporal $unico",
+                    startNumber = 1,
+                    currentNumber = null,
+                    validFrom = hoy.toString(),
+                    validUntil = hoy.plusDays(30).toString(),
+                    active = false,
+                ),
+            )
+            client.deleteInvoiceSerie(borrable.id)
+            val (codigoBorrada, _) = call("GET", "api/v1/invoicing/series/${borrable.id}", token)
+            assertEquals(404, codigoBorrada)
+        } finally {
+            cleanup(client, fixture)
+        }
+    }
+
+    @Test
+    fun `fase 4 inventario movimientos alertas y exports de clientes y productos`() = runBlocking {
+        val token = login()
+        val client = api(token)
+        val inventory = inventoryApi(token)
+        val exports = exportApi(token)
+        val fixture = createClientAndAnimal(client, token)
+        val unico = UUID.randomUUID().toString().take(8)
+        val hoy = LocalDate.now(zone)
+        val categoria: InventoryCategoryDto = inventory.inventoryCategories().firstOrNull()
+            ?: crear("api/v1/inventory/categories", token, """{"name":"Contrato $unico"}""")
+        val unidad: InventoryUnitDto = inventory.inventoryUnits().firstOrNull()
+            ?: crear("api/v1/inventory/units", token, """{"name":"U$unico"}""")
+        try {
+            val nombreProducto = "Producto contrato $unico"
+            val barcode = "BC-$unico"
+            val alta = ProductInDto(
+                name = nombreProducto,
+                categoryId = categoria.id,
+                unitId = unidad.id,
+                description = "alta contrato #103",
+                costPrice = "10.00",
+                salePrice = "25.00",
+                stockQuantity = "0.00",
+                minStock = "20.00",
+                barcode = barcode,
+                isMedication = false,
+                active = true,
+            )
+            val claveProducto = idempotency()
+            val producto = inventory.createProduct(claveProducto, alta)
+            val replayProducto = inventory.createProduct(claveProducto, alta)
+            assertEquals("el replay del alta duplicó el producto", producto.id, replayProducto.id)
+            assertEquals(nombreProducto, producto.name)
+            assertEquals(categoria.id, producto.categoryId)
+            assertEquals(unidad.id, producto.unitId)
+            assertEquals(categoria.name, producto.categoryName)
+            assertEquals(unidad.name, producto.unitName)
+            assertEquals("10.00", producto.costPrice)
+            assertEquals("25.00", producto.salePrice)
+            assertEquals("0.00", producto.stockQuantity)
+            assertEquals("20.00", producto.minStock)
+            assertEquals(barcode, producto.barcode)
+            assertTrue(producto.active)
+            assertTrue("created_at debe salir en ISO UTC con Z", producto.createdAt.endsWith("Z"))
+
+            val listado = inventory.inventoryProducts(
+                query = nombreProducto,
+                active = true,
+                categoryId = categoria.id,
+            )
+            assertEquals(listOf(producto.id), listado.map { it.id })
+            assertTrue(inventory.inventoryCategories().any { it.id == categoria.id })
+            assertTrue(inventory.inventoryUnits().any { it.id == unidad.id })
+
+            val inicial = inventory.productDetail(producto.id)
+            assertEquals(producto.id, inicial.product.id)
+            assertTrue(inicial.batches.isEmpty())
+            assertTrue(inicial.movements.isEmpty())
+
+            val lote = "L-$unico"
+            val vencimiento = hoy.plusDays(10).toString()
+            val entradaIn = MovementInDto(
+                productId = producto.id,
+                quantity = "10.00",
+                movementType = "entry",
+                reference = "contrato #103",
+                note = "entrada contrato",
+                lotNumber = lote,
+                expiryDate = vencimiento,
+            )
+            val claveEntrada = idempotency()
+            val entrada = inventory.createStockMovement(claveEntrada, entradaIn)
+            val replayEntrada = inventory.createStockMovement(claveEntrada, entradaIn)
+            assertEquals("el replay del movimiento duplicó la entrada", entrada.id, replayEntrada.id)
+            assertEquals(producto.id, entrada.productId)
+            assertEquals("entry", entrada.movementType)
+            assertEquals("10.00", entrada.stockAfter)
+            assertEquals("10.00", replayEntrada.stockAfter)
+            assertNotNull("el movimiento no trae user_id", entrada.userId)
+            assertTrue(entrada.date.isNotBlank())
+
+            val conEntrada = inventory.productDetail(producto.id)
+            assertEquals("10.00", conEntrada.product.stockQuantity)
+            val loteCreado = conEntrada.batches.firstOrNull { it.lotNumber == lote }
+            assertNotNull("la entrada con lote no aparece en la ficha", loteCreado)
+            assertEquals("10.00", loteCreado!!.quantity)
+            assertEquals(vencimiento, loteCreado.expiryDate)
+            assertFalse(loteCreado.isExpired)
+            assertTrue(conEntrada.movements.any { it.id == entrada.id })
+
+            val salida = inventory.createStockMovement(
+                idempotency(),
+                MovementInDto(
+                    productId = producto.id,
+                    quantity = "-3.00",
+                    movementType = "sale",
+                    reference = "contrato #103",
+                    note = "venta contrato",
+                    lotNumber = null,
+                    expiryDate = null,
+                ),
+            )
+            assertEquals("sale", salida.movementType)
+            assertEquals("7.00", salida.stockAfter)
+            val despuesVenta = inventory.productDetail(producto.id)
+            assertEquals("7.00", despuesVenta.product.stockQuantity)
+            assertEquals("7.00", despuesVenta.batches.first { it.lotNumber == lote }.quantity)
+
+            val alertas = inventory.inventoryAlerts()
+            assertTrue(
+                "el producto bajo min_stock no aparece en alertas",
+                alertas.lowStock.any { it.productId == producto.id && it.stockQuantity == "7.00" },
+            )
+            val loteAlerta = alertas.allExpiring().firstOrNull {
+                it.productId == producto.id && it.lotNumber == lote
+            }
+            assertNotNull("el lote próximo a vencer no aparece en alertas", loteAlerta)
+            assertTrue(loteAlerta!!.daysRemaining in 0..30)
+            assertEquals(0, loteAlerta.expiredDays)
+            assertEquals("7.00", loteAlerta.quantity)
+
+            val csvClientes = exports.clientsCsv()
+            assertTrue(csvClientes.isSuccessful)
+            assertTrue(
+                csvClientes.headers()["Content-Disposition"].orEmpty().contains("clientes.csv"),
+            )
+            val textoClientes = leerCsv(csvClientes)
+            assertTrue(textoClientes.startsWith("\uFEFF"))
+            assertTrue(textoClientes.contains(fixture.clientName))
+
+            val csvProductos = exports.productsCsv()
+            assertTrue(csvProductos.isSuccessful)
+            assertTrue(
+                csvProductos.headers()["Content-Disposition"].orEmpty().contains("productos.csv"),
+            )
+            val textoProductos = leerCsv(csvProductos)
+            assertTrue(textoProductos.startsWith("\uFEFF"))
+            assertTrue(textoProductos.contains("Nombre,Categoría"))
+            assertTrue(textoProductos.contains(nombreProducto))
+
+            val (codigoStock, cuerpoStock) = call(
+                "PATCH",
+                "api/v1/inventory/products/${producto.id}",
+                token,
+                """{"stock_quantity":"99.00"}""",
+            )
+            assertEquals(422, codigoStock)
+            assertEquals("INVALID_STOCK_MOVEMENT", codigo(cuerpoStock))
+
+            val editado = inventory.updateProduct(
+                producto.id,
+                ProductUpdateDto(
+                    name = nombreProducto,
+                    categoryId = categoria.id,
+                    unitId = unidad.id,
+                    description = "editado contrato #103",
+                    costPrice = "12.00",
+                    salePrice = "30.00",
+                    minStock = "15.00",
+                    barcode = barcode,
+                    isMedication = false,
+                ),
+            )
+            assertEquals("12.00", editado.costPrice)
+            assertEquals("30.00", editado.salePrice)
+            assertEquals("15.00", editado.minStock)
+            assertEquals("editado contrato #103", editado.description)
+
+            val (codigoDelete, _) = call(
+                "DELETE",
+                "api/v1/inventory/products/${producto.id}",
+                token,
+            )
+            assertEquals("el producto con historial debe responder 409 al borrar", 409, codigoDelete)
+            val desactivado = inventory.deactivateProduct(producto.id, ProductPatchDto(active = false))
+            assertFalse(desactivado.active)
+        } finally {
+            cleanup(client, fixture)
+        }
+    }
+
     // ---------------------------------------------------------------------------------------------
 
     private class Fixture(
@@ -750,14 +1177,20 @@ class BackendContractTest {
         return dia.format(formatter) to dia.plusHours(1).format(formatter)
     }
 
+    private data class RawResponse(
+        val code: Int,
+        val headers: Map<String, String>,
+        val body: String,
+    )
+
     /** Petición cruda para endpoints del contrato que la app todavía no declara en `MedVetApi`. */
-    private fun call(
+    private fun callRaw(
         method: String,
         path: String,
         token: String,
         body: String? = null,
         headers: Map<String, String> = emptyMap(),
-    ): Pair<Int, String> {
+    ): RawResponse {
         val builder = Request.Builder()
             .url(baseUrl.trimEnd('/') + "/" + path.trimStart('/'))
             .header("Authorization", "Bearer $token")
@@ -766,9 +1199,42 @@ class BackendContractTest {
         val cuerpo = body?.toRequestBody("application/json".toMediaType())
         val request = builder.method(method, cuerpo).build()
         return http.newCall(request).execute().use { respuesta ->
-            respuesta.code to respuesta.body.string()
+            val cabeceras = respuesta.headers.names().associate { nombre ->
+                nombre.lowercase() to respuesta.header(nombre).orEmpty()
+            }
+            // why: `body.string()` de OkHttp consume el BOM UTF-8; leer bytes lo conserva — #103
+            val bytes = respuesta.body.bytes()
+            RawResponse(respuesta.code, cabeceras, String(bytes, Charsets.UTF_8))
         }
     }
+
+    private fun leerCsv(respuesta: Response<ResponseBody>): String {
+        val cuerpo = respuesta.body() ?: error("respuesta CSV sin body")
+        val bytes = cuerpo.use { it.bytes() }
+        assertTrue(
+            "el CSV no empieza con BOM UTF-8",
+            bytes.size >= 3 &&
+                bytes[0] == 0xEF.toByte() &&
+                bytes[1] == 0xBB.toByte() &&
+                bytes[2] == 0xBF.toByte(),
+        )
+        return String(bytes, Charsets.UTF_8)
+    }
+
+    private fun call(
+        method: String,
+        path: String,
+        token: String,
+        body: String? = null,
+        headers: Map<String, String> = emptyMap(),
+    ): Pair<Int, String> {
+        val respuesta = callRaw(method, path, token, body, headers)
+        return respuesta.code to respuesta.body
+    }
+
+    private fun codigo(body: String): String? =
+        runCatching { json.parseToJsonElement(body).jsonObject["code"]?.jsonPrimitive?.contentOrNull }
+            .getOrNull()
 
     private fun idempotency(): String = UUID.randomUUID().toString()
 }
