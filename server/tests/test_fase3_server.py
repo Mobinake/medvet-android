@@ -115,10 +115,12 @@ def _cita(
     horas: int,
     *,
     status: str = "pending",
+    professional_id: int | None = None,
 ) -> Appointment:
     inicio = datetime.now(UTC).replace(second=0, microsecond=0) + timedelta(hours=horas)
     cita = Appointment(
         animal_id=animal_id,
+        professional_id=professional_id,
         consultation_type_name="Consulta general",
         start_at=naive_utc(inicio),
         end_at=naive_utc(inicio + timedelta(minutes=30)),
@@ -804,6 +806,167 @@ def test_sync_push_reintento_idempotente(
     assert distinto.status_code in (409, 422)
 
 
+def test_sync_push_veterinario_rechaza_cita_ajena(
+    client: TestClient,
+    db_session: Session,
+    catalog_refs: dict[str, int],
+    admin_user: User,
+    vet_user: User,
+    vet_password: str,
+    auth_headers: Callable[[str, str], dict[str, str]],
+) -> None:
+    datos = _entorno(db_session, catalog_refs)
+    animal = datos.animal
+    cita_ajena = _cita(
+        db_session,
+        animal.id,
+        horas=18,
+        professional_id=admin_user.id,
+    )
+    cita_libre = _cita(db_session, animal.id, horas=20)
+
+    vet_headers = auth_headers(vet_user.username, vet_password)
+    respuesta = _push(
+        client,
+        vet_headers,
+        "vet-cita-ajena",
+        [
+            _operacion(
+                "ajena-1",
+                "consultation",
+                "create",
+                animal.id,
+                {
+                    "consultation_type_id": datos.consulta.id,
+                    "appointment_id": cita_ajena.id,
+                },
+            ),
+            _operacion(
+                "libre-1",
+                "consultation",
+                "create",
+                animal.id,
+                {
+                    "consultation_type_id": datos.consulta.id,
+                    "appointment_id": cita_libre.id,
+                },
+            ),
+        ],
+    )
+    assert respuesta.status_code == 200, respuesta.text
+    resultados = respuesta.json()["results"]
+    assert [item["status"] for item in resultados] == ["rejected", "applied"]
+    assert "no existe" in resultados[0]["detail"]
+
+    db_session.expire_all()
+    assert db_session.get(Appointment, cita_ajena.id).status == "pending"
+    assert db_session.get(Appointment, cita_ajena.id).consultation_id is None
+    assert db_session.get(Appointment, cita_libre.id).status == "attended"
+
+
+def test_veterinario_no_enlaza_consulta_a_cita_ajena(
+    client: TestClient,
+    db_session: Session,
+    catalog_refs: dict[str, int],
+    admin_user: User,
+    vet_user: User,
+    vet_password: str,
+    auth_headers: Callable[[str, str], dict[str, str]],
+) -> None:
+    datos = _entorno(db_session, catalog_refs)
+    animal = datos.animal
+    cita_ajena = _cita(
+        db_session,
+        animal.id,
+        horas=22,
+        professional_id=admin_user.id,
+    )
+    cita_propia = _cita(
+        db_session,
+        animal.id,
+        horas=24,
+        professional_id=vet_user.id,
+    )
+    vet_headers = auth_headers(vet_user.username, vet_password)
+
+    rechazo = client.post(
+        f"{API}/animals/{animal.id}/consultations",
+        json={
+            "consultation_type_id": datos.consulta.id,
+            "appointment_id": cita_ajena.id,
+        },
+        headers=vet_headers,
+    )
+    assert rechazo.status_code == 422, rechazo.text
+    assert "no existe" in rechazo.json()["detail"]
+
+    db_session.expire_all()
+    assert db_session.get(Appointment, cita_ajena.id).status == "pending"
+    assert db_session.get(Appointment, cita_ajena.id).consultation_id is None
+
+    propia = client.post(
+        f"{API}/animals/{animal.id}/consultations",
+        json={
+            "consultation_type_id": datos.consulta.id,
+            "appointment_id": cita_propia.id,
+        },
+        headers=vet_headers,
+    )
+    assert propia.status_code == 201, propia.text
+    db_session.expire_all()
+    assert db_session.get(Appointment, cita_propia.id).status == "attended"
+
+
+def test_sync_pull_filtra_colecciones_por_permiso(
+    client: TestClient,
+    db_session: Session,
+    catalog_refs: dict[str, int],
+    headers: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    datos = _entorno(db_session, catalog_refs)
+    animal = datos.animal
+    client.post(
+        f"{API}/animals/{animal.id}/consultations",
+        json={"consultation_type_id": datos.consulta.id},
+        headers=headers,
+    )
+    client.post(
+        f"{API}/animals/{animal.id}/vaccines",
+        json={"vaccine_type_id": datos.vacuna.id},
+        headers=headers,
+    )
+    client.post(
+        f"{API}/animals/{animal.id}/exams",
+        json={"exam_name_ids": datos.examenes, "exam_type": "collect"},
+        headers=headers,
+    )
+
+    monkeypatch.setattr(
+        sync,
+        "has_permission",
+        lambda _role, codename: codename == "services.view_consultation",
+    )
+    respuesta = client.post(f"{API}/sync/pull", json={}, headers=headers)
+    assert respuesta.status_code == 200, respuesta.text
+    cuerpo = respuesta.json()
+    assert len(cuerpo["consultations"]) == 1
+    assert cuerpo["vaccines"] == []
+    assert cuerpo["exams"] == []
+
+    monkeypatch.setattr(
+        sync,
+        "has_permission",
+        lambda _role, codename: codename == "services.view_vaccine",
+    )
+    solo_vacunas = client.post(f"{API}/sync/pull", json={}, headers=headers)
+    assert solo_vacunas.status_code == 200, solo_vacunas.text
+    cuerpo_vacunas = solo_vacunas.json()
+    assert cuerpo_vacunas["consultations"] == []
+    assert len(cuerpo_vacunas["vaccines"]) == 1
+    assert cuerpo_vacunas["exams"] == []
+
+
 def test_permiso_insuficiente_en_rebanada_clinica(
     client: TestClient,
     db_session: Session,
@@ -1168,11 +1331,11 @@ def test_sync_push_es_atomico_ante_un_error_inesperado(
     original = sync._crear
     llamadas = {"total": 0}
 
-    def _crear_que_falla(db: Session, animal: Animal, op) -> object:
+    def _crear_que_falla(db: Session, animal: Animal, op, user: User) -> object:
         llamadas["total"] += 1
         if llamadas["total"] == 2:
             raise RuntimeError("fallo inesperado a mitad del lote")
-        return original(db, animal, op)
+        return original(db, animal, op, user)
 
     monkeypatch.setattr(sync, "_crear", _crear_que_falla)
     operaciones = [

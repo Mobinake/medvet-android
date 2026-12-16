@@ -53,6 +53,18 @@ _ROLE_APPS: dict[str, tuple[str, ...]] = {
     ),
 }
 
+# ABM de catálogos globales: reservado a `admin` y `administracion`; ni
+# `veterinario` ni `recepcion` mutan especies/razas/colores (#106).
+_CATALOGOS_GLOBALES_ABM = frozenset(
+    {
+        "animal.add_specie",
+        "animal.change_specie",
+        "animal.delete_specie",
+        "animal.add_breed",
+        "animal.add_color",
+    }
+)
+
 # Recepción agenda y cobra, pero no firma actos clínicos: sin `add/change/delete`
 # de la app `services` (solo `view_*`). #47
 _RECEPCION_SERVICIOS_LECTURA = frozenset(
@@ -62,8 +74,9 @@ _RECEPCION_SERVICIOS_LECTURA = frozenset(
 )
 
 _EXCLUDED: dict[str, frozenset[str]] = {
-    UserRole.VETERINARIO.value: frozenset({"animal.delete_animal"}),
-    UserRole.RECEPCION.value: _RECEPCION_SERVICIOS_LECTURA,
+    UserRole.VETERINARIO.value: frozenset({"animal.delete_animal"})
+    | _CATALOGOS_GLOBALES_ABM,
+    UserRole.RECEPCION.value: _RECEPCION_SERVICIOS_LECTURA | _CATALOGOS_GLOBALES_ABM,
 }
 
 

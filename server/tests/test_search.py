@@ -44,9 +44,17 @@ def _crear_animal(
     return animal
 
 
-def _crear_cita(db: Session, animal_id: int, inicio: datetime, tipo: str) -> Appointment:
+def _crear_cita(
+    db: Session,
+    animal_id: int,
+    inicio: datetime,
+    tipo: str,
+    *,
+    professional_id: int | None = None,
+) -> Appointment:
     cita = Appointment(
         animal_id=animal_id,
+        professional_id=professional_id,
         consultation_type_name=tipo,
         start_at=naive_utc(inicio),
         end_at=naive_utc(inicio + timedelta(minutes=30)),
@@ -224,3 +232,46 @@ def test_buscador_requiere_permiso(
     respuesta = client.get(API, params={"q": "algo"}, headers=headers)
 
     assert respuesta.status_code == 403
+
+
+def test_buscador_veterinario_no_ve_citas_de_otros(
+    client: TestClient,
+    db_session: Session,
+    catalog_refs: dict[str, int],
+    vet_user: User,
+    vet_password: str,
+    admin_user: User,
+    auth_headers: Callable[[str, str], dict[str, str]],
+) -> None:
+    headers = auth_headers(vet_user.username, vet_password)
+    dueno = _crear_cliente(db_session, "Dueno Filtro Vet")
+    animal = _crear_animal(db_session, dueno.id, catalog_refs, "Mascota Filtro Vet")
+    base = datetime.now(UTC) + timedelta(days=5)
+    propia = _crear_cita(
+        db_session,
+        animal.id,
+        base,
+        "Filtro Propia",
+        professional_id=vet_user.id,
+    )
+    ajena = _crear_cita(
+        db_session,
+        animal.id,
+        base + timedelta(hours=1),
+        "Filtro Ajena",
+        professional_id=admin_user.id,
+    )
+    sin_profesional = _crear_cita(
+        db_session,
+        animal.id,
+        base + timedelta(hours=2),
+        "Filtro Libre",
+    )
+
+    respuesta = client.get(API, params={"q": "Filtro"}, headers=headers)
+
+    assert respuesta.status_code == 200, respuesta.text
+    ids = {item["id"] for item in respuesta.json()["appointments"]}
+    assert propia.id in ids
+    assert sin_profesional.id in ids
+    assert ajena.id not in ids

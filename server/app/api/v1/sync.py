@@ -128,7 +128,12 @@ def _payload_actual(entity: Service, op: SyncOperationIn) -> dict:
     return base
 
 
-def _aplicar_consulta(db: Session, entity: Consultation, data: ConsultationIn) -> None:
+def _aplicar_consulta(
+    db: Session,
+    entity: Consultation,
+    data: ConsultationIn,
+    user: User,
+) -> None:
     """Aplica un update recalculando el costo desde el catálogo (nunca del cliente)."""
     if data.date is None:
         raise _invalid("La fecha de la consulta no puede ser nula.")
@@ -137,6 +142,7 @@ def _aplicar_consulta(db: Session, entity: Consultation, data: ConsultationIn) -
         db,
         entity.animal,
         data.appointment_id,
+        user,
         permitir_consultation_id=entity.id,
     )
     if data.appointment_id != entity.appointment_id:
@@ -185,19 +191,27 @@ def _rechazado(op: SyncOperationIn, detalle: str) -> SyncResultOut:
     return SyncResultOut(local_id=op.local_id, status="rejected", detail=detalle)
 
 
-def _crear(db: Session, animal: Animal, op: SyncOperationIn) -> SyncResultOut:
+def _crear(db: Session, animal: Animal, op: SyncOperationIn, user: User) -> SyncResultOut:
     """Crea sin commitear: la transacción y la idempotencia las cierra `sync_push`.
 
     why: `created_at`/`updated_at` son autoritativos del servidor; los del cliente
     se ignoran para que el delta sync multi-dispositivo no viaje al pasado (#46).
     """
     schema = ENTITY_SCHEMAS[op.entity].model_validate(op.payload)
-    entidad = BUILDERS[op.entity](db, animal, schema)
+    if op.entity == "consultation":
+        entidad = build_consultation(db, animal, schema, user)
+    else:
+        entidad = BUILDERS[op.entity](db, animal, schema)
     db.flush()
     return SyncResultOut(local_id=op.local_id, status="applied", server_id=entidad.id)
 
 
-def _actualizar(db: Session, animal: Animal, op: SyncOperationIn) -> SyncResultOut:
+def _actualizar(
+    db: Session,
+    animal: Animal,
+    op: SyncOperationIn,
+    user: User,
+) -> SyncResultOut:
     if op.server_id is None:
         return _rechazado(op, "server_id es obligatorio para actualizar un registro.")
     entidad = db.get(ENTITY_MODELS[op.entity], op.server_id)
@@ -224,7 +238,7 @@ def _actualizar(db: Session, animal: Animal, op: SyncOperationIn) -> SyncResultO
 
     data = ENTITY_SCHEMAS[op.entity].model_validate(_payload_actual(entidad, op))
     if op.entity == "consultation":
-        _aplicar_consulta(db, entidad, data)
+        _aplicar_consulta(db, entidad, data, user)
     elif op.entity == "vaccine":
         _aplicar_vacuna(db, entidad, data)
     else:
@@ -248,8 +262,8 @@ def _aplicar_operacion(db: Session, user: User, op: SyncOperationIn) -> SyncResu
     # que revierte el lote entero — nunca un 500 con datos a medio commitear (#46).
     try:
         if op.op == "create":
-            return _crear(db, animal, op)
-        return _actualizar(db, animal, op)
+            return _crear(db, animal, op, user)
+        return _actualizar(db, animal, op, user)
     except HTTPException as exc:
         return _rechazado(op, str(exc.detail))
     except ValidationError as exc:
@@ -314,7 +328,7 @@ def _filas_paginadas(
 def sync_pull(
     payload: SyncPullIn,
     db: Annotated[Session, Depends(get_db)],
-    _: Annotated[User, Depends(require_any_permission(*PULL_PERMISSIONS))],
+    user: Annotated[User, Depends(require_any_permission(*PULL_PERMISSIONS))],
 ) -> SyncPullOut:
     """Delta pull clínico.
 
@@ -328,6 +342,7 @@ def sync_pull(
     - `limit` acota cada colección (no el total) y el orden es `(updated_at, id)`.
     - `cursor` es opaco; al enviarlo se ignora `since` porque el cursor ya lleva
       el corte de la página anterior.
+    - Cada colección se consulta solo si el rol tiene su permiso de lectura.
     """
     server_time = datetime.now(UTC)
     estado = _decodificar_cursor(payload.cursor)
@@ -344,27 +359,38 @@ def sync_pull(
             stmt = stmt.where(modelo.animal_id == payload.animal_id)
         return stmt
 
-    consultas, mas_consultas = _filas_paginadas(
-        db,
-        _base(Consultation).options(selectinload(Consultation.consultation_type)),
-        Consultation,
-        limite=payload.limit,
-        marca=_marca_cursor(estado, "consultation"),
-    )
-    vacunas, mas_vacunas = _filas_paginadas(
-        db,
-        _base(Vaccine).options(selectinload(Vaccine.vaccine_type)),
-        Vaccine,
-        limite=payload.limit,
-        marca=_marca_cursor(estado, "vaccine"),
-    )
-    examenes, mas_examenes = _filas_paginadas(
-        db,
-        _base(Exam).options(selectinload(Exam.exam_names)),
-        Exam,
-        limite=payload.limit,
-        marca=_marca_cursor(estado, "exam"),
-    )
+    if has_permission(user.role, READ_CONSULTATION):
+        consultas, mas_consultas = _filas_paginadas(
+            db,
+            _base(Consultation).options(selectinload(Consultation.consultation_type)),
+            Consultation,
+            limite=payload.limit,
+            marca=_marca_cursor(estado, "consultation"),
+        )
+    else:
+        consultas, mas_consultas = [], False
+
+    if has_permission(user.role, READ_VACCINE):
+        vacunas, mas_vacunas = _filas_paginadas(
+            db,
+            _base(Vaccine).options(selectinload(Vaccine.vaccine_type)),
+            Vaccine,
+            limite=payload.limit,
+            marca=_marca_cursor(estado, "vaccine"),
+        )
+    else:
+        vacunas, mas_vacunas = [], False
+
+    if has_permission(user.role, READ_EXAM):
+        examenes, mas_examenes = _filas_paginadas(
+            db,
+            _base(Exam).options(selectinload(Exam.exam_names)),
+            Exam,
+            limite=payload.limit,
+            marca=_marca_cursor(estado, "exam"),
+        )
+    else:
+        examenes, mas_examenes = [], False
 
     next_cursor = None
     if mas_consultas or mas_vacunas or mas_examenes:
