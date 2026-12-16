@@ -116,6 +116,9 @@ class ClinicalCatalogRepository @Inject constructor(
 
     fun examNames(): Flow<List<ExamNameEntity>> = dao.observeExamNames()
 
+    fun failedExamNames(): Flow<List<PendingSyncOpEntity>> =
+        pendingOpDao.observeFailedOps(SyncEngine.ENTITY_EXAM_NAME)
+
     suspend fun quickCreateExamName(name: String, price: String, categoryId: Int): Result<String> {
         // why: un precio no numerico o con mas de 2 decimales rompia el cobro al guardar — #49
         val normalizedPrice = normalizePriceOrNull(price)
@@ -129,6 +132,45 @@ class ClinicalCatalogRepository @Inject constructor(
                 categoryId = categoryId,
             ),
         )
+        enqueueExamName(localId)
+        scheduler.requestSync()
+        return Result.success(localId)
+    }
+
+    /** Reintenta subir un nombre de examen rechazado sin tener que recrearlo. */
+    suspend fun retryExamName(localId: String) {
+        val existing = dao.examName(localId) ?: return
+        if (existing.serverId != null) return
+        enqueueExamName(localId)
+        scheduler.requestSync()
+    }
+
+    /** Corrige un nombre de examen rechazado y lo reenvia con los datos nuevos. */
+    suspend fun updateExamName(
+        localId: String,
+        name: String,
+        price: String,
+        categoryId: Int,
+    ): Result<Unit> {
+        val trimmed = name.trim()
+        if (trimmed.isBlank()) return Result.failure(IllegalStateException(ERROR_NAME))
+        val normalizedPrice = normalizePriceOrNull(price)
+            ?: return Result.failure(IllegalStateException(ERROR_PRICE))
+        val existing = dao.examName(localId)
+            ?: return Result.failure(IllegalStateException(ERROR_UNAVAILABLE))
+        if (existing.serverId != null) return Result.success(Unit)
+        dao.upsertExamName(
+            existing.copy(name = trimmed, price = normalizedPrice, categoryId = categoryId),
+        )
+        enqueueExamName(localId)
+        scheduler.requestSync()
+        return Result.success(Unit)
+    }
+
+    private suspend fun enqueueExamName(localId: String) {
+        pendingOpDao.forEntity(localId)
+            .filter { it.entityType == SyncEngine.ENTITY_EXAM_NAME }
+            .forEach { pendingOpDao.delete(it.id) }
         pendingOpDao.insert(
             PendingSyncOpEntity(
                 id = UUID.randomUUID().toString(),
@@ -139,8 +181,11 @@ class ClinicalCatalogRepository @Inject constructor(
                 createdAt = System.currentTimeMillis(),
             ),
         )
-        scheduler.requestSync()
-        return Result.success(localId)
+    }
+
+    private companion object {
+        const val ERROR_NAME = "Completá el nombre del examen."
+        const val ERROR_UNAVAILABLE = "El examen ya no está disponible."
     }
 }
 
@@ -204,9 +249,16 @@ class ClinicalRepository @Inject constructor(
                 indications = draft.indications.trim(),
             ),
         )
-        enqueue(localId, SyncEngine.ENTITY_CONSULTATION)
-        draft.appointmentLocalId?.let { appointmentLocalId ->
-            attend(appointmentLocalId, localId)
+        val appointmentLocalId = draft.appointmentLocalId
+        if (appointmentLocalId == null || appointments.get(appointmentLocalId)?.serverId == null) {
+            enqueue(localId, SyncEngine.ENTITY_CONSULTATION)
+            return Result.success(localId)
+        }
+        // why: con la cita ya en el servidor, attend() crea y enlaza la consulta en una sola
+        // transaccion; encolar tambien /sync/push hacia que ambos endpoints compitieran por la
+        // misma cita y el segundo devolviera 409 — #111
+        if (!attend(appointmentLocalId, localId)) {
+            enqueue(localId, SyncEngine.ENTITY_CONSULTATION)
         }
         return Result.success(localId)
     }
@@ -217,15 +269,16 @@ class ClinicalRepository @Inject constructor(
      * why: el servidor enlaza la consulta y marca la cita atendida en la misma transaccion; si no hay
      * red la creacion queda encolada con `appointment_id` y el sync hace lo mismo despues — #48
      */
-    private suspend fun attend(appointmentLocalId: String, consultationLocalId: String) {
-        val row = consultationDao.get(consultationLocalId) ?: return
-        appointments.attend(appointmentLocalId, row.toWriteDto(appointmentServerId = null))
+    private suspend fun attend(appointmentLocalId: String, consultationLocalId: String): Boolean {
+        val row = consultationDao.get(consultationLocalId) ?: return false
+        return appointments.attend(appointmentLocalId, row.toWriteDto(appointmentServerId = null))
             .onSuccess { attended ->
                 consultationDao.markSynced(consultationLocalId, attended.consultation.id)
                 pendingOpDao.deleteForEntity(consultationLocalId)
             }
-        // onFailure: la operacion encolada resuelve el enlace cuando vuelva la red o el servidor
-        // acepte el dato; el conflicto queda visible en la cola con el detail del servidor
+            .isSuccess
+        // onFailure: quien llama encola la operacion para que el sync la resuelva o muestre el
+        // conflicto en la cola con el detail del servidor
     }
 
     suspend fun saveVaccine(draft: VaccineDraft): Result<String> {
@@ -301,10 +354,13 @@ class ClinicalRepository @Inject constructor(
     }
 
     suspend fun retry(kind: String, localId: String) {
+        if (kind == SyncEngine.ENTITY_EXAM) {
+            retryExam(localId)
+            return
+        }
         when (kind) {
             SyncEngine.ENTITY_CONSULTATION -> consultationDao.markStatus(localId, SyncStatus.PENDING_CREATE)
             SyncEngine.ENTITY_VACCINE -> vaccineDao.markStatus(localId, SyncStatus.PENDING_CREATE)
-            else -> examDao.markStatus(localId, SyncStatus.PENDING_CREATE)
         }
         // why: la operacion vieja quedo terminal con el error; se reemplaza solo esa para no perder
         // el adjunto pendiente del mismo examen — #48
@@ -312,6 +368,55 @@ class ClinicalRepository @Inject constructor(
             .filter { it.entityType == kind }
             .forEach { pendingOpDao.delete(it.id) }
         enqueue(localId, kind)
+        scheduler.requestSync()
+    }
+
+    /**
+     * Si el examen ya existe en el servidor el conflicto viene del adjunto rechazado: se reencola
+     * solo la subida sobre ese `serverId` en vez de crear un examen duplicado — #111
+     */
+    private suspend fun retryExam(localId: String) {
+        val exam = examDao.get(localId) ?: run {
+            scheduler.requestSync()
+            return
+        }
+        val attachmentPending = exam.attachmentLocalPath != null && !exam.attachmentUploaded
+        if (exam.serverId != null) {
+            pendingOpDao.forEntity(localId).forEach { pendingOpDao.delete(it.id) }
+            examDao.markStatus(
+                localId,
+                if (attachmentPending) SyncStatus.PENDING_UPDATE else SyncStatus.SYNCED,
+            )
+            if (attachmentPending) {
+                enqueue(localId, SyncEngine.ENTITY_EXAM_ATTACHMENT)
+            }
+            scheduler.requestSync()
+            return
+        }
+        examDao.markStatus(localId, SyncStatus.PENDING_CREATE)
+        pendingOpDao.forEntity(localId)
+            .filter { op ->
+                op.entityType == SyncEngine.ENTITY_EXAM ||
+                    (attachmentPending && op.entityType == SyncEngine.ENTITY_EXAM_ATTACHMENT)
+            }
+            .forEach { pendingOpDao.delete(it.id) }
+        examDao.nameLocalIds(localId).forEach { nameLocalId ->
+            val name = catalogDao.examName(nameLocalId) ?: return@forEach
+            if (name.serverId != null) return@forEach
+            val failedName = pendingOpDao.forEntity(nameLocalId).any {
+                it.entityType == SyncEngine.ENTITY_EXAM_NAME && it.terminal
+            }
+            if (failedName) {
+                pendingOpDao.forEntity(nameLocalId)
+                    .filter { it.entityType == SyncEngine.ENTITY_EXAM_NAME }
+                    .forEach { pendingOpDao.delete(it.id) }
+                enqueue(nameLocalId, SyncEngine.ENTITY_EXAM_NAME)
+            }
+        }
+        enqueue(localId, SyncEngine.ENTITY_EXAM)
+        if (attachmentPending) {
+            enqueue(localId, SyncEngine.ENTITY_EXAM_ATTACHMENT)
+        }
         scheduler.requestSync()
     }
 

@@ -29,7 +29,7 @@ Este documento establece qué funcionalidades del sistema web **MedVet** se port
 
 ## 2. Matriz de permisos por rol
 
-Respeta los grupos de negocio definidos en `medvet/custom_user/apps.py`:
+Respeta los grupos de negocio definidos en `medvet/custom_user/apps.py` y la matriz implementada en `server/app/core/permissions.py` (validada en cada endpoint por `require_permission`/`require_any_permission`):
 
 | Capacidad / Recurso | `admin` (superuser) | `administracion` | `veterinario` | `recepcion` |
 | :--- | :---: | :---: | :---: | :---: |
@@ -37,12 +37,16 @@ Respeta los grupos de negocio definidos en `medvet/custom_user/apps.py`:
 | **Crear / editar clientes y animales** | Sí | Sí | Sí | Sí |
 | **Eliminar animal** | Sí | Sí | **No** *(excluido)* | Sí |
 | **Ver y crear/editar citas** | Sí | Sí | Sí | Sí |
-| **Ver citas de otros profesionales por ID (`GET`/`PATCH`/`DELETE`/`transition`/`attend`)** | Sí | Sí | **No** *(solo las propias: 404)* | Sí |
-| **Atender cita y registrar Consulta / Vacuna / Examen (`services.add_*` / `services.change_*`)** | Sí | **Sí** | **Sí** | **No** — solo lectura de agenda y catálogos (`services.view_*`) |
-| **Ver servicios impagos y registrar cobros (`PaymentRegister`)** | Sí | **Sí** | Según permiso | **Sí** |
-| **Ver inventario (`inventory.view_product`)** | Sí | **Sí** | Opcional lectura | Opcional lectura |
-| **Registrar entradas/salidas/ajustes de stock** | Sí | **Sí** | No | Según permiso |
-| **Gestionar usuarios / catálogos globales / configuración** | **Sí** | Sí (no puede crear/promover `admin` ni gestionar cuentas `admin`) | No | No |
+| **Ver citas de otros profesionales por ID (`GET`/`PATCH`/`DELETE`/`transition`/`attend`)** | Sí | Sí | **No** *(solo propias o sin profesional asignado: 404)* | Sí |
+| **Ver catálogos clínicos y servicios clínicos (`services.view_*`)** | Sí | Sí | Sí | Sí |
+| **Atender cita y registrar Consulta / Vacuna / Examen (`services.add_*` / `services.change_*`)** | Sí | **Sí** | **Sí** | **No** — solo lectura de agenda y catálogos clínicos (`services.view_*`) |
+| **ABM de catálogos globales (`species`, `breeds`, `colors`: `animal.add_specie`, `animal.change_specie`, `animal.delete_specie`, `animal.add_breed`, `animal.add_color`)** | **Sí** | **Sí** | **No** *(excluido)* | **No** *(excluido)* |
+| **Alta de catálogos clínicos (`services.add_consultationtype`, `services.add_vaccinetype`, `services.add_examcategory`, `services.add_examname`)** | **Sí** | **Sí** | **Sí** | **No** *(excluido)* |
+| **Ver servicios impagos y registrar cobros (`payment.*`: `payment.view_paymentregister`, `payment.add_paymentregister`, `payment.change_paymentregister`, etc.)** | Sí | **Sí** | **No** *(sin app `payment`)* | **Sí** |
+| **Ver inventario (`inventory.view_*`)** | Sí | **Sí** | **No** *(sin app `inventory`)* | **No** *(sin app `inventory`)* |
+| **Gestionar inventario y movimientos de stock (`inventory.add_*` / `inventory.change_*` / `inventory.delete_*`)** | Sí | **Sí** | **No** | **No** |
+| **Gestionar facturación (`invoicing.*`: series, facturas)** | Sí | **Sí** | **No** *(sin app `invoicing`)* | **No** *(sin app `invoicing`)* |
+| **Gestionar usuarios y configuración (`custom_user.*`, `configuration.*`)** | **Sí** | Sí (no puede crear/promover `admin`, cambiar roles ni modificar cuentas `admin`) | **No** *(sin app `custom_user`/`configuration`)* | **No** *(sin app `custom_user`/`configuration`)* |
 
 > **Codenames canónicos**: el backend, `GET /api/v1/auth/me` y el cliente Android comparan
 > `<app_label>.<accion>_<modelo>` con el app label Django. La app clínica es **`services`**
@@ -56,15 +60,21 @@ Respeta los grupos de negocio definidos en `medvet/custom_user/apps.py`:
 
 ## 3. Mapeo lógico PostgreSQL (`server/`) ↔ Room (`app/`)
 
+Entidades Room reales relevadas de `app/src/main/java/com/medvet/android/data/local/` (`Entities.kt`, `ClinicalEntities.kt`, `InventoryEntities.kt`, `PaymentEntities.kt`):
+
 | Tabla PostgreSQL (`server/`) | Entidad Room (`app/`) | Clave primaria / Sync |
 | :--- | :--- | :--- |
-| `users` | `UserSessionEntity` (solo perfil actual + lista ligera de profesionales) | `id` (`INTEGER` servidor) |
-| `clients` | `ClientEntity` | `local_id` (UUID) + `server_id` (nullable), `sync_status`, `updated_at` |
-| `client_contacts` *(Fase 1)* | `ClientContactEntity` | FK `client_local_id` CASCADE |
-| `species`, `breeds`, `colors` *(Fase 1)* | `SpecieEntity`, `BreedEntity`, `ColorEntity` | Catálogos solo-lectura en móvil (`updated_at`) |
-| `animals` | `AnimalEntity` | `local_id` + `server_id`, FK `owner_local_id`, `sync_status`, `updated_at` |
-| `appointments` | `AppointmentEntity` | `local_id` + `server_id`, FK `animal_local_id`, `status`, `start_at`, `end_at`, `sync_status` |
-| `services` + `consultations` / `vaccines` / `exams` *(Fase 3)* | `ServiceEntity` + tablas detalle o vista normalizada | FK `animal_local_id`, `service_type`, `service_cost`, `is_paid`, `sync_status` |
-| `payment_registers`, `payments` *(Fase 4)* | Caché de lectura `PaymentSummaryEntity` | Solo lectura/caché; creación online-only |
-| `products`, `stock_batches` *(Fase 4)* | `ProductEntity`, `StockBatchEntity` | Caché de lectura + movimientos online-only |
-| *(solo local)* | `PendingSyncOpEntity` | Cola ordenada para `WorkManager` (`idempotency_key`, `entity_type`, `payload_json`, `retry_count`) |
+| `users` | Sin entidad Room (la sesión y los tokens viven en `SessionStore`/Preferences DataStore + Android Keystore; el perfil y permisos se mantienen en memoria) | `id` (`INTEGER` servidor) |
+| `clients` | `ClientEntity` | `localId` (UUID) + `serverId` (nullable), `syncStatus`, `updatedAt` |
+| `client_contacts` | `ClientContactEntity` | FK `clientLocalId` CASCADE |
+| `species`, `breeds`, `colors` | `SpecieEntity`, `BreedEntity`, `ColorEntity` | PK `id` servidor; catálogos solo-lectura en móvil |
+| `animals` | `AnimalEntity` | `localId` + `serverId`, FK `ownerLocalId`, `syncStatus`, `updatedAt` |
+| `appointments` | `AppointmentEntity` | `localId` + `serverId`, FK `animalLocalId`, `status`, `startAt`, `endAt`, `syncStatus` |
+| `consultation_types`, `vaccine_types`, `exam_categories`, `exam_names` | `ConsultationTypeEntity`, `VaccineTypeEntity`, `ExamCategoryEntity`, `ExamNameEntity` | Catálogos clínicos solo-lectura (`ExamNameEntity` usa `localId` + `serverId`) |
+| `services` + `consultations` / `vaccines` / `exams` | `ConsultationEntity`, `VaccineEntity`, `ExamEntity` (y `ExamNameRefEntity` para la relación N:M de exámenes; `ServiceEntity` es una proyección en memoria sin `@Entity`) | `localId` + `serverId`, FK `animalLocalId`, `serviceType`, `date`, `serviceCost`, `paid`, `syncStatus`, `updatedAt` |
+| `payment_methods` | `PaymentMethodEntity` | PK `id` servidor; solo lectura |
+| `payment_registers`, `payments` | `PaymentRegisterEntity`, `PaymentInstallmentEntity`, `PaymentServiceEntity`, `UnpaidServiceEntity` | Caché de lectura; cobro y cuotas online-only |
+| `inventory_categories`, `inventory_units` | `InventoryCategoryEntity`, `InventoryUnitEntity` | Caché de lectura (PK `id` servidor, `cachedAt`) |
+| `products`, `stock_batches`, `stock_movements` | `ProductEntity`, `StockBatchEntity`, `StockMovementEntity` | Caché de lectura; altas/ediciones y movimientos online-only |
+| `invoice_series`, `invoices`, `invoice_lines` | Sin entidad Room (facturación solo backend; la app muestra el número de factura en `PaymentRegisterEntity.invoiceNumber`) | Solo servidor |
+| *(solo local)* | `PendingSyncOpEntity` | Cola ordenada para `WorkManager` (`idempotencyKey`, `entityType`, `entityLocalId`, `operation`, `attempts`, `lastError`, `terminal`) |

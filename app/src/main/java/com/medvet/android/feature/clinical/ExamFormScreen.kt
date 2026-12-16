@@ -61,6 +61,7 @@ data class ExamFormState(
     val quickName: String = "",
     val quickPrice: String = "",
     val quickCategoryId: Int? = null,
+    val editingNameId: String? = null,
     val error: String? = null,
     val saved: Boolean = false,
 )
@@ -79,7 +80,17 @@ class ExamFormViewModel @Inject constructor(
     val catalogState: StateFlow<ExamCatalogState> = combine(
         catalog.examCategories(),
         catalog.examNames(),
-    ) { categories, names -> ExamCatalogState(categories, names) }
+        catalog.failedExamNames(),
+    ) { categories, names, failed ->
+        ExamCatalogState(
+            categories = categories,
+            names = names,
+            nameErrors = failed
+                .filter { it.terminal }
+                .mapNotNull { op -> op.lastError?.let { op.entityLocalId to it } }
+                .toMap(),
+        )
+    }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ExamCatalogState())
 
     fun update(transform: (ExamFormState) -> ExamFormState) {
@@ -115,6 +126,22 @@ class ExamFormViewModel @Inject constructor(
             _state.value = state.copy(error = ERROR_QUICK)
             return
         }
+        val editingId = state.editingNameId
+        if (editingId != null) {
+            viewModelScope.launch {
+                catalog.updateExamName(editingId, name, state.quickPrice, category).fold(
+                    onSuccess = {
+                        update {
+                            it.copy(editingNameId = null, quickName = "", quickPrice = "")
+                        }
+                    },
+                    onFailure = { failure ->
+                        _state.value = _state.value.copy(error = failure.message ?: ERROR_QUICK)
+                    },
+                )
+            }
+            return
+        }
         viewModelScope.launch {
             catalog.quickCreateExamName(name, state.quickPrice, category).fold(
                 onSuccess = { created ->
@@ -131,6 +158,26 @@ class ExamFormViewModel @Inject constructor(
                 },
             )
         }
+    }
+
+    fun retryExamName(localId: String) {
+        viewModelScope.launch { catalog.retryExamName(localId) }
+    }
+
+    fun editExamName(name: ExamNameEntity) {
+        val next = _state.value.copy(
+            editingNameId = name.localId,
+            quickName = name.name,
+            quickPrice = name.price,
+            quickCategoryId = name.categoryId,
+            error = null,
+        )
+        _state.value = next
+        persist(next)
+    }
+
+    fun cancelEditExamName() {
+        update { it.copy(editingNameId = null, quickName = "", quickPrice = "") }
     }
 
     fun save(onSaved: () -> Unit) {
@@ -222,6 +269,7 @@ class ExamFormViewModel @Inject constructor(
 data class ExamCatalogState(
     val categories: List<ExamCategoryEntity> = emptyList(),
     val names: List<ExamNameEntity> = emptyList(),
+    val nameErrors: Map<String, String> = emptyMap(),
 )
 
 /** El selector del sistema acepta fotos y PDF; el mime/extension se valida al copiar. */
@@ -230,6 +278,7 @@ private val ATTACHMENT_MIME_FILTER = arrayOf("image/*", "application/pdf")
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ExamFormScreen(
+    canQuickCreateName: Boolean,
     onDone: () -> Unit,
     viewModel: ExamFormViewModel = hiltViewModel(),
 ) {
@@ -282,13 +331,42 @@ fun ExamFormScreen(
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             catalog.names.forEach { name ->
                 val category = catalog.categories.firstOrNull { it.id == name.categoryId }?.name
+                val failed = name.localId in catalog.nameErrors
                 FilterChip(
                     selected = name.localId in state.selectedIds,
                     onClick = { viewModel.toggleName(name.localId) },
                     label = {
-                        Text(if (category == null) name.name else "${name.name} · $category")
+                        val suffix = if (failed) " !" else ""
+                        Text(
+                            if (category == null) "${name.name}$suffix" else "${name.name} · $category$suffix",
+                        )
                     },
                 )
+            }
+        }
+        // why: un nombre rechazado por el servidor no puede trabar el examen; desde aca se
+        // reintenta o se corrige antes de volver a encolarlo — #111
+        catalog.names.filter { it.localId in catalog.nameErrors }.forEach { name ->
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = stringResource(
+                        R.string.clinical_exam_name_failed,
+                        name.name,
+                        catalog.nameErrors.getValue(name.localId),
+                    ),
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                if (canQuickCreateName) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton(onClick = { viewModel.retryExamName(name.localId) }) {
+                            Text(stringResource(R.string.retry))
+                        }
+                        TextButton(onClick = { viewModel.editExamName(name) }) {
+                            Text(stringResource(R.string.users_edit))
+                        }
+                    }
+                }
             }
         }
         OutlinedTextField(
@@ -317,29 +395,53 @@ fun ExamFormScreen(
             }
         }
 
-        SectionTitle(stringResource(R.string.clinical_exam_quick_create))
-        OutlinedTextField(
-            value = state.quickName,
-            onValueChange = { value -> viewModel.update { it.copy(quickName = value) } },
-            label = { Text(stringResource(R.string.clinical_exam_name)) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        OutlinedTextField(
-            value = state.quickPrice,
-            onValueChange = { value -> viewModel.update { it.copy(quickPrice = value) } },
-            label = { Text(stringResource(R.string.clinical_exam_price)) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Selector(
-            label = stringResource(R.string.clinical_exam_category),
-            options = catalog.categories.map { it.id.toString() to it.name },
-            selectedKey = state.quickCategoryId?.toString(),
-            onSelect = { key -> viewModel.update { it.copy(quickCategoryId = key.toInt()) } },
-        )
-        TextButton(onClick = viewModel::quickCreate) {
-            Text(stringResource(R.string.clinical_exam_quick_create_action))
+        if (canQuickCreateName) {
+            SectionTitle(stringResource(R.string.clinical_exam_quick_create))
+            if (state.editingNameId != null) {
+                Text(
+                    stringResource(R.string.clinical_exam_name_editing, state.quickName),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.tertiary,
+                )
+            }
+            OutlinedTextField(
+                value = state.quickName,
+                onValueChange = { value -> viewModel.update { it.copy(quickName = value) } },
+                label = { Text(stringResource(R.string.clinical_exam_name)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = state.quickPrice,
+                onValueChange = { value -> viewModel.update { it.copy(quickPrice = value) } },
+                label = { Text(stringResource(R.string.clinical_exam_price)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Selector(
+                label = stringResource(R.string.clinical_exam_category),
+                options = catalog.categories.map { it.id.toString() to it.name },
+                selectedKey = state.quickCategoryId?.toString(),
+                onSelect = { key -> viewModel.update { it.copy(quickCategoryId = key.toInt()) } },
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = viewModel::quickCreate) {
+                    Text(
+                        stringResource(
+                            if (state.editingNameId == null) {
+                                R.string.clinical_exam_quick_create_action
+                            } else {
+                                R.string.save
+                            },
+                        ),
+                    )
+                }
+                if (state.editingNameId != null) {
+                    TextButton(onClick = viewModel::cancelEditExamName) {
+                        Text(stringResource(R.string.cancel))
+                    }
+                }
+            }
         }
 
         state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }

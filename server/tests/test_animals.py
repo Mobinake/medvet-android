@@ -1,5 +1,6 @@
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -7,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.models.appointment import Appointment
 from app.models.catalog import Breed, Specie
+from app.models.service import Consultation, ConsultationType
 from app.models.user import User
 
 API = "/api/v1/animals"
@@ -172,8 +174,49 @@ def test_borrado_con_citas_bloqueado(
     db_session.commit()
 
     check = client.get(f"{API}/{animal_id}/delete-check", headers=headers)
-    assert check.json() == {"citas": 1, "total": 1}
+    assert check.json() == {"citas": 1, "servicios": 0, "total": 1}
     assert client.delete(f"{API}/{animal_id}", headers=headers).status_code == 409
+
+
+def test_borrado_con_servicios_clinicos_bloqueado(
+    client: TestClient,
+    db_session: Session,
+    catalog_refs: dict[str, int],
+    sample_client: dict[str, int],
+    admin_user: User,
+    admin_password: str,
+    auth_headers: Callable[[str, str], dict[str, str]],
+) -> None:
+    headers = auth_headers(admin_user.username, admin_password)
+    animal_id = client.post(
+        API,
+        json=_payload(catalog_refs, sample_client["id"]),
+        headers=headers,
+    ).json()["id"]
+
+    tipo = ConsultationType(name="Consulta general", price=Decimal("150.00"))
+    db_session.add(tipo)
+    db_session.commit()
+    db_session.refresh(tipo)
+    consulta = Consultation(
+        animal_id=animal_id,
+        date=datetime.now(UTC).date(),
+        service_cost=tipo.price,
+        consultation_type_id=tipo.id,
+    )
+    db_session.add(consulta)
+    db_session.commit()
+    db_session.refresh(consulta)
+
+    check = client.get(f"{API}/{animal_id}/delete-check", headers=headers)
+    assert check.status_code == 200
+    assert check.json() == {"citas": 0, "servicios": 1, "total": 1}
+
+    borrado = client.delete(f"{API}/{animal_id}", headers=headers)
+    assert borrado.status_code == 409
+    assert "servicio" in borrado.json()["detail"]
+    assert client.get(f"{API}/{animal_id}", headers=headers).status_code == 200
+    assert db_session.get(Consultation, consulta.id) is not None
 
 
 def test_idempotencia_en_alta_de_animal(

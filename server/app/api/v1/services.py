@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.api.deps import require_any_permission, require_permission
 from app.core import idempotency
+from app.core.appointment_access import visible_para
 from app.core.clinical import (
     ALLOWED_ATTACHMENT_EXTENSIONS,
     FREE_EXAM_TYPES,
@@ -126,6 +127,7 @@ def _assert_appointment_ref(
     db: Session,
     animal: Animal,
     appointment_id: int | None,
+    user: User,
     *,
     permitir_consultation_id: int | None = None,
 ) -> Appointment | None:
@@ -133,7 +135,7 @@ def _assert_appointment_ref(
     if appointment_id is None:
         return None
     appointment = db.get(Appointment, appointment_id)
-    if appointment is None:
+    if appointment is None or not visible_para(user, appointment):
         raise _invalid("La cita indicada no existe.")
     if appointment.animal_id != animal.id:
         raise _invalid("La cita indicada pertenece a otro animal.")
@@ -214,14 +216,19 @@ def _load_exam_names(db: Session, exam_name_ids: list[int]) -> list[ExamName]:
     return rows
 
 
-def build_consultation(db: Session, animal: Animal, payload: ConsultationIn) -> Consultation:
+def build_consultation(
+    db: Session,
+    animal: Animal,
+    payload: ConsultationIn,
+    user: User,
+) -> Consultation:
     """Crea la consulta sin commitear; el costo queda congelado desde el catálogo.
 
     Si viene `appointment_id`, enlaza la cita en la misma transacción y la marca
     `attended`: la consulta y la cita no pueden quedar desincronizadas (#46).
     """
     consultation_type = tipo_consulta(db, payload.consultation_type_id)
-    appointment = _assert_appointment_ref(db, animal, payload.appointment_id)
+    appointment = _assert_appointment_ref(db, animal, payload.appointment_id, user)
 
     data = payload.model_dump(
         exclude={"date", "appointment_id", "consultation_type_id"},
@@ -313,9 +320,9 @@ def create_consultation(
     db: Annotated[Session, Depends(get_db)],
     user: Annotated[User, Depends(require_permission(ADD_CONSULTATION))],
 ) -> Response:
-    key = request.headers.get("Idempotency-Key")
+    key = idempotency.header_key(request.headers.get("Idempotency-Key"))
     request_hash = idempotency.fingerprint(payload.model_dump(mode="json"))
-    if key:
+    if key is not None:
         cached = idempotency.replay(
             db,
             key=key,
@@ -327,23 +334,42 @@ def create_consultation(
         if cached is not None:
             return JSONResponse(status_code=cached.status_code, content=cached.body)
 
-    animal = _get_animal(db, animal_id)
-    consultation = build_consultation(db, animal, payload)
-    _commit(db)
-    db.refresh(consultation)
-
-    body = ConsultationOut.model_validate(consultation).model_dump(mode="json")
-    if key:
-        idempotency.remember(
+    try:
+        animal = _get_animal(db, animal_id)
+        consultation = build_consultation(db, animal, payload, user)
+        db.refresh(consultation)
+        body = ConsultationOut.model_validate(consultation).model_dump(mode="json")
+        if key is not None:
+            idempotency.remember(
+                db,
+                key=key,
+                user_id=user.id,
+                method=request.method,
+                path=request.url.path,
+                request_hash=request_hash,
+                status_code=status.HTTP_201_CREATED,
+                body=body,
+                commit=False,
+            )
+        cached = idempotency.commit_or_replay(
             db,
             key=key,
             user_id=user.id,
             method=request.method,
             path=request.url.path,
             request_hash=request_hash,
-            status_code=status.HTTP_201_CREATED,
-            body=body,
         )
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Datos inválidos para el servicio clínico.",
+        ) from exc
+    except Exception:
+        db.rollback()
+        raise
+    if cached is not None:
+        return JSONResponse(status_code=cached.status_code, content=cached.body)
     return JSONResponse(status_code=status.HTTP_201_CREATED, content=body)
 
 
@@ -375,9 +401,9 @@ def create_vaccine(
     db: Annotated[Session, Depends(get_db)],
     user: Annotated[User, Depends(require_permission(ADD_VACCINE))],
 ) -> Response:
-    key = request.headers.get("Idempotency-Key")
+    key = idempotency.header_key(request.headers.get("Idempotency-Key"))
     request_hash = idempotency.fingerprint(payload.model_dump(mode="json"))
-    if key:
+    if key is not None:
         cached = idempotency.replay(
             db,
             key=key,
@@ -389,23 +415,42 @@ def create_vaccine(
         if cached is not None:
             return JSONResponse(status_code=cached.status_code, content=cached.body)
 
-    animal = _get_animal(db, animal_id)
-    vaccine = build_vaccine(db, animal, payload)
-    _commit(db)
-    db.refresh(vaccine)
-
-    body = VaccineOut.model_validate(vaccine).model_dump(mode="json")
-    if key:
-        idempotency.remember(
+    try:
+        animal = _get_animal(db, animal_id)
+        vaccine = build_vaccine(db, animal, payload)
+        db.refresh(vaccine)
+        body = VaccineOut.model_validate(vaccine).model_dump(mode="json")
+        if key is not None:
+            idempotency.remember(
+                db,
+                key=key,
+                user_id=user.id,
+                method=request.method,
+                path=request.url.path,
+                request_hash=request_hash,
+                status_code=status.HTTP_201_CREATED,
+                body=body,
+                commit=False,
+            )
+        cached = idempotency.commit_or_replay(
             db,
             key=key,
             user_id=user.id,
             method=request.method,
             path=request.url.path,
             request_hash=request_hash,
-            status_code=status.HTTP_201_CREATED,
-            body=body,
         )
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Datos inválidos para el servicio clínico.",
+        ) from exc
+    except Exception:
+        db.rollback()
+        raise
+    if cached is not None:
+        return JSONResponse(status_code=cached.status_code, content=cached.body)
     return JSONResponse(status_code=status.HTTP_201_CREATED, content=body)
 
 
@@ -433,9 +478,9 @@ def create_exam(
     db: Annotated[Session, Depends(get_db)],
     user: Annotated[User, Depends(require_permission(ADD_EXAM))],
 ) -> Response:
-    key = request.headers.get("Idempotency-Key")
+    key = idempotency.header_key(request.headers.get("Idempotency-Key"))
     request_hash = idempotency.fingerprint(payload.model_dump(mode="json"))
-    if key:
+    if key is not None:
         cached = idempotency.replay(
             db,
             key=key,
@@ -447,23 +492,42 @@ def create_exam(
         if cached is not None:
             return JSONResponse(status_code=cached.status_code, content=cached.body)
 
-    animal = _get_animal(db, animal_id)
-    exam = build_exam(db, animal, payload)
-    _commit(db)
-    db.refresh(exam)
-
-    body = ExamOut.model_validate(exam).model_dump(mode="json")
-    if key:
-        idempotency.remember(
+    try:
+        animal = _get_animal(db, animal_id)
+        exam = build_exam(db, animal, payload)
+        db.refresh(exam)
+        body = ExamOut.model_validate(exam).model_dump(mode="json")
+        if key is not None:
+            idempotency.remember(
+                db,
+                key=key,
+                user_id=user.id,
+                method=request.method,
+                path=request.url.path,
+                request_hash=request_hash,
+                status_code=status.HTTP_201_CREATED,
+                body=body,
+                commit=False,
+            )
+        cached = idempotency.commit_or_replay(
             db,
             key=key,
             user_id=user.id,
             method=request.method,
             path=request.url.path,
             request_hash=request_hash,
-            status_code=status.HTTP_201_CREATED,
-            body=body,
         )
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Datos inválidos para el servicio clínico.",
+        ) from exc
+    except Exception:
+        db.rollback()
+        raise
+    if cached is not None:
+        return JSONResponse(status_code=cached.status_code, content=cached.body)
     return JSONResponse(status_code=status.HTTP_201_CREATED, content=body)
 
 
@@ -629,12 +693,14 @@ def upload_exam_attachment(
     destino.parent.mkdir(parents=True, exist_ok=True)
     anterior = media_root() / exam.attachment_path if exam.attachment_path else None
     destino.write_bytes(contenido)
-    if anterior is not None and anterior != destino and anterior.is_file():
-        anterior.unlink()
 
     exam.attachment_name = original
     exam.attachment_path = relativo.as_posix()
     _commit(db)
+    # why: si el commit falla, la fila sigue apuntando al adjunto anterior;
+    # borrarlo antes dejaba el examen sin archivo en disco — #109
+    if anterior is not None and anterior != destino and anterior.is_file():
+        anterior.unlink()
     db.refresh(exam)
     return AttachmentOut(
         attachment_name=exam.attachment_name,

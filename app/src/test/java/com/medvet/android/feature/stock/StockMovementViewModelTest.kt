@@ -221,4 +221,55 @@ class StockMovementViewModelTest {
 
         assertEquals(MovementType.LOSS, vm.state.value.type)
     }
+
+    @Test
+    fun `restaura el borrador del movimiento al recrear el viewmodel`() = runTest {
+        val handle = SavedStateHandle(
+            mapOf(
+                "productId" to 1,
+                "movementType" to "entry",
+                "draft_movement_type" to "sale",
+                "draft_movement_quantity" to "2,5",
+                "draft_movement_reference" to "REC-1",
+                "draft_movement_note" to "nota del borrador",
+                "draft_movement_lot" to "L-9",
+                "draft_movement_expiry" to "2027-03-01",
+            ),
+        )
+
+        val vm = StockMovementViewModel(repository, handle)
+        advanceUntilIdle()
+
+        val state = vm.state.value
+        assertEquals(MovementType.SALE, state.type)
+        assertEquals("2,5", state.quantity)
+        assertEquals("REC-1", state.reference)
+        assertEquals("nota del borrador", state.note)
+        assertEquals("L-9", state.lotNumber)
+        assertEquals("2027-03-01", state.expiryDate)
+    }
+
+    @Test
+    fun `el borrador se persiste al editar y se limpia al registrar`() = runTest {
+        val handle = SavedStateHandle(mapOf("productId" to 1, "movementType" to "entry"))
+        val vm = StockMovementViewModel(repository, handle)
+        advanceUntilIdle()
+
+        vm.selectType(MovementType.SALE)
+        vm.onQuantityChange("4")
+        vm.onReferenceChange("REC-2")
+        vm.onNoteChange("venta mostrador")
+
+        assertEquals("sale", handle.get<String>("draft_movement_type"))
+        assertEquals("4", handle.get<String>("draft_movement_quantity"))
+        assertEquals("REC-2", handle.get<String>("draft_movement_reference"))
+        assertEquals("venta mostrador", handle.get<String>("draft_movement_note"))
+
+        vm.submit()
+        advanceUntilIdle()
+
+        assertTrue(vm.state.value.done)
+        assertFalse(handle.contains("draft_movement_quantity"))
+        assertFalse(handle.contains("draft_movement_type"))
+    }
 }

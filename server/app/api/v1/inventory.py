@@ -62,6 +62,8 @@ ADD_MOVEMENT = "inventory.add_stockmovement"
 
 EXPIRING_DAYS = 30
 PRODUCT_DETAIL_MOVEMENTS = 50
+DEFAULT_PRODUCTS_LIMIT = 100
+MAX_PRODUCTS_PAGE = 500
 
 
 def _invalid(detail: str) -> HTTPException:
@@ -265,9 +267,14 @@ def _productos_filtrados(db: Session, q: str | None, active: bool, category_id: 
         .order_by(Product.name)
     )
     if q:
-        patron = f"%{q.strip()}%"
+        # why: `icontains` con `autoescape` escapa `%` y `_` del término; un
+        # `ilike` manual los dejaba como comodines — #109
+        termino = q.strip()
         stmt = stmt.join(Product.category).where(
-            or_(Product.name.ilike(patron), InventoryCategory.name.ilike(patron)),
+            or_(
+                Product.name.icontains(termino, autoescape=True),
+                InventoryCategory.name.icontains(termino, autoescape=True),
+            ),
         )
     if category_id is not None:
         stmt = stmt.where(Product.category_id == category_id)
@@ -281,14 +288,10 @@ def list_products(
     q: str | None = None,
     active: bool = Query(default=True),
     category_id: int | None = Query(default=None, ge=1),
-    limit: int | None = Query(default=None, ge=1, le=500),
+    limit: int = Query(default=DEFAULT_PRODUCTS_LIMIT, ge=1, le=MAX_PRODUCTS_PAGE),
     offset: int = Query(default=0, ge=0),
 ) -> list[Product]:
-    stmt = _productos_filtrados(db, q, active, category_id)
-    if offset:
-        stmt = stmt.offset(offset)
-    if limit is not None:
-        stmt = stmt.limit(limit)
+    stmt = _productos_filtrados(db, q, active, category_id).offset(offset).limit(limit)
     return list(db.scalars(stmt).unique().all())
 
 
@@ -346,7 +349,7 @@ def create_product(
     db: Annotated[Session, Depends(get_db)],
     user: Annotated[User, Depends(require_permission(ADD_PRODUCT))],
 ) -> Response:
-    key = request.headers.get("Idempotency-Key")
+    key = idempotency.header_key(request.headers.get("Idempotency-Key"))
     request_hash = idempotency.fingerprint(payload.model_dump(mode="json"))
     if key:
         cached = idempotency.replay(
@@ -530,7 +533,7 @@ def create_movement(
     db: Annotated[Session, Depends(get_db)],
     user: Annotated[User, Depends(require_permission(ADD_MOVEMENT))],
 ) -> Response:
-    key = request.headers.get("Idempotency-Key")
+    key = idempotency.header_key(request.headers.get("Idempotency-Key"))
     request_hash = idempotency.fingerprint(payload.model_dump(mode="json"))
     if key:
         cached = idempotency.replay(
@@ -568,6 +571,12 @@ def create_movement(
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Producto inexistente.",
+            )
+        if not product.active:
+            # why: un producto dado de baja no admite entradas ni salidas; su
+            # stock quedaría moviéndose fuera de los listados activos — #109
+            raise InvalidMovementError(
+                "El producto está inactivo: no admite movimientos de stock."
             )
         if payload.quantity < 0 and Decimal(product.stock_quantity) + payload.quantity < 0:
             raise InsufficientStockError(

@@ -39,6 +39,13 @@ def _validate_key(key: str) -> str:
     return limpia
 
 
+def header_key(value: str | None) -> str | None:
+    """Clave opcional del header: ausente es None; presente se valida (vacía → 422)."""
+    if value is None:
+        return None
+    return _validate_key(value)
+
+
 def replay(
     db: Session,
     *,
@@ -98,3 +105,37 @@ def remember(
         db.commit()
     except IntegrityError:
         db.rollback()
+
+
+def commit_or_replay(
+    db: Session,
+    *,
+    key: str | None,
+    user_id: int,
+    method: str,
+    path: str,
+    request_hash: str,
+) -> Replay | None:
+    """Confirma la transacción; ante UNIQUE de idempotencia devuelve el replay.
+
+    Si el choque no corresponde a una clave ya confirmada, propaga el
+    `IntegrityError` original para que el endpoint lo traduzca a su conflicto.
+    """
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        if key is None:
+            raise
+        cached = replay(
+            db,
+            key=key,
+            user_id=user_id,
+            method=method,
+            path=path,
+            request_hash=request_hash,
+        )
+        if cached is None:
+            raise
+        return cached
+    return None

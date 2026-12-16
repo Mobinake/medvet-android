@@ -3,9 +3,11 @@ package com.medvet.android.feature.settings
 import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.RequiresApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -135,8 +137,8 @@ fun SettingsToolsSection(
             val needsPermission = needsNotificationPermission(context) && !state.permissionRequested
             Button(
                 onClick = {
-                    if (needsPermission) {
-                        permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    if (needsNotificationPermission(context) && !state.permissionRequested) {
+                        permissionLauncher.launch(postNotificationsPermission())
                     } else {
                         openNotificationSettings(context)
                     }
@@ -156,6 +158,13 @@ fun SettingsToolsSection(
         }
     }
 }
+
+/**
+ * why: la constante se inlinea desde API 33; aislarla con @RequiresApi mantiene el chequeo de
+ * runtime en needsNotificationPermission y deja lint limpio con minSdk 26 — #114
+ */
+@RequiresApi(Build.VERSION_CODES.TIRAMISU)
+private fun postNotificationsPermission(): String = Manifest.permission.POST_NOTIFICATIONS
 
 private fun openNotificationSettings(context: Context) {
     val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)

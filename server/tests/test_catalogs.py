@@ -159,6 +159,104 @@ def test_no_borra_especie_en_uso(
     assert borrado.status_code == 409
 
 
+def test_catalogo_global_solo_abm_administrativo(
+    client: TestClient,
+    catalog_refs: dict[str, int],
+    recepcion_user: User,
+    recepcion_password: str,
+    vet_user: User,
+    vet_password: str,
+    auth_headers: Callable[[str, str], dict[str, str]],
+) -> None:
+    for username, password in (
+        (recepcion_user.username, recepcion_password),
+        (vet_user.username, vet_password),
+    ):
+        headers = auth_headers(username, password)
+        assert (
+            client.post(
+                f"{API}/species",
+                json={"name": "No permitida"},
+                headers=headers,
+            ).status_code
+            == 403
+        )
+        assert (
+            client.patch(
+                f"{API}/species/{catalog_refs['specie_id']}",
+                json={"name": "Otra"},
+                headers=headers,
+            ).status_code
+            == 403
+        )
+        assert (
+            client.delete(
+                f"{API}/species/{catalog_refs['specie_id']}",
+                headers=headers,
+            ).status_code
+            == 403
+        )
+        assert (
+            client.post(
+                f"{API}/breeds",
+                json={"name": "No permitida", "specie_id": catalog_refs["specie_id"]},
+                headers=headers,
+            ).status_code
+            == 403
+        )
+        assert (
+            client.post(
+                f"{API}/colors",
+                json={"name": "No permitido", "specie_id": catalog_refs["specie_id"]},
+                headers=headers,
+            ).status_code
+            == 403
+        )
+
+
+def test_veterinario_mantiene_alta_de_catalogos_clinicos(
+    client: TestClient,
+    catalog_refs: dict[str, int],
+    vet_user: User,
+    vet_password: str,
+    auth_headers: Callable[[str, str], dict[str, str]],
+) -> None:
+    headers = auth_headers(vet_user.username, vet_password)
+    consulta = client.post(
+        f"{API}/consultation-types",
+        json={"name": "Consulta veterinaria", "price": "120.50"},
+        headers=headers,
+    )
+    assert consulta.status_code == 201, consulta.text
+    vacuna = client.post(
+        f"{API}/vaccine-types",
+        json={
+            "name": "Vacuna veterinaria",
+            "price": "75",
+            "vaccine_for_id": catalog_refs["specie_id"],
+            "booster_frequency": "15d",
+        },
+        headers=headers,
+    )
+    assert vacuna.status_code == 201, vacuna.text
+    categoria = client.post(
+        f"{API}/exam-categories",
+        json={"name": "Categoria veterinaria"},
+        headers=headers,
+    )
+    assert categoria.status_code == 201, categoria.text
+    examen = client.post(
+        f"{API}/exam-names",
+        json={
+            "name": "Examen veterinario",
+            "price": "90",
+            "category_id": categoria.json()["id"],
+        },
+        headers=headers,
+    )
+    assert examen.status_code == 201, examen.text
+
+
 def test_sin_permiso_de_catalogo(
     client: TestClient,
     invitado_user: User,

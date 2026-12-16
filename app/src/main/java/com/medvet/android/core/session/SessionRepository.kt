@@ -85,6 +85,9 @@ class SessionRepository @Inject constructor(
                 sync.get().requestPeriodicSync()
             }.onFailure { failure ->
                 if (failure.toApiFailure() is ApiFailure.Unauthorized) {
+                    // why: la sesion guardada ya no vale; los datos de la clinica anterior no pueden
+                    // quedar en Room ni en adjuntos para el proximo login — #111
+                    wiper.wipe()
                     clearLocalSession()
                 }
             }

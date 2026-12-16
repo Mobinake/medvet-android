@@ -36,6 +36,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.SavedStateHandle
@@ -53,6 +55,7 @@ import com.medvet.android.data.repository.AnimalDraft
 import com.medvet.android.data.repository.AnimalRepository
 import com.medvet.android.data.repository.CatalogRepository
 import com.medvet.android.data.repository.ClientRepository
+import com.medvet.android.domain.model.canRetryWrite
 import com.medvet.android.feature.clients.syncLabel
 import com.medvet.android.feature.clinical.AnimalHistorySection
 import com.medvet.android.ui.RefreshableContent
@@ -391,12 +394,15 @@ class AnimalDetailViewModel @Inject constructor(
 @Composable
 fun AnimalsScreen(
     canAdd: Boolean,
+    canChange: Boolean,
     onOpen: (String) -> Unit,
     onNew: () -> Unit,
     viewModel: AnimalsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val refreshing by viewModel.refreshing.collectAsStateWithLifecycle()
+    val newAnimalDescription = stringResource(R.string.fab_new_animal)
+    val canRetry = canRetryWrite(canAdd = canAdd, canChange = canChange)
 
     Box(modifier = Modifier.fillMaxSize()) {
         RefreshableContent(
@@ -431,8 +437,10 @@ fun AnimalsScreen(
                                 text = "${animal.name}: ${error.ifBlank { stringResource(R.string.sync_conflict) }}",
                                 style = MaterialTheme.typography.bodySmall,
                             )
-                            TextButton(onClick = { viewModel.retry(animal.localId) }) {
-                                Text(stringResource(R.string.retry))
+                            if (canRetry) {
+                                TextButton(onClick = { viewModel.retry(animal.localId) }) {
+                                    Text(stringResource(R.string.retry))
+                                }
                             }
                         }
                     }
@@ -481,7 +489,8 @@ fun AnimalsScreen(
                 onClick = onNew,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(16.dp),
+                    .padding(16.dp)
+                    .semantics { contentDescription = newAnimalDescription },
             ) { Text("+") }
         }
     }
@@ -684,6 +693,7 @@ fun AnimalDetailScreen(
     canAddConsultation: Boolean,
     canAddVaccine: Boolean,
     canAddExam: Boolean,
+    canViewBoosters: Boolean,
     onEdit: (String) -> Unit,
     onClose: () -> Unit,
     onNewConsultation: (String) -> Unit,
@@ -754,6 +764,7 @@ fun AnimalDetailScreen(
                     canAddConsultation = canAddConsultation,
                     canAddVaccine = canAddVaccine,
                     canAddExam = canAddExam,
+                    canViewBoosters = canViewBoosters,
                     onNewConsultation = { onNewConsultation(current.localId) },
                     onNewVaccine = { onNewVaccine(current.localId) },
                     onNewExam = { onNewExam(current.localId) },

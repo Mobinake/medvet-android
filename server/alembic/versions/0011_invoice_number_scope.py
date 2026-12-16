@@ -139,12 +139,10 @@ def upgrade() -> None:
 
     # SQLite no permite quitar un UNIQUE sin reconstruir la tabla; el FK de
     # invoice_lines apunta a invoices.id, que se conserva al copiar las filas.
-    op.execute("PRAGMA foreign_keys=OFF")
     _reconstruir(
         "invoices_nuevo",
         sa.UniqueConstraint("serie_id", "number", name="uq_invoices_serie_number"),
     )
-    op.execute("PRAGMA foreign_keys=ON")
 
 
 def downgrade() -> None:
@@ -158,6 +156,4 @@ def downgrade() -> None:
         op.create_unique_constraint("invoices_number_key", "invoices", ["number"])
         return
 
-    op.execute("PRAGMA foreign_keys=OFF")
     _reconstruir("invoices_viejo", sa.UniqueConstraint("number"))
-    op.execute("PRAGMA foreign_keys=ON")

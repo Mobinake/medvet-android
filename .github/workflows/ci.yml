@@ -2,9 +2,9 @@ name: CI
 
 on:
   pull_request:
-    branches: [main]
+    branches: [dev, main]
   push:
-    branches: [main]
+    branches: [dev, main]
   workflow_dispatch:
 
 permissions:
@@ -16,7 +16,8 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:18
+        # why: el mirror público de ECR evita el rate limit de Docker Hub que deja sin Postgres al job — #110
+        image: public.ecr.aws/docker/library/postgres:18
         env:
           POSTGRES_USER: medvet
           POSTGRES_DB: medvet

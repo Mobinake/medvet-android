@@ -400,6 +400,7 @@ class FakeMedVetApi : MedVetApi {
         body: AppointmentUpdateDto,
     ): AppointmentDto {
         appointmentUpdates += id to body
+        onUpdateAppointment?.invoke()
         appointmentUpdateError?.let { throw it }
         return updatedAppointment.copy(id = id)
     }
@@ -444,10 +445,22 @@ class FakeMedVetApi : MedVetApi {
 
     var deleteAppointmentCalls = 0
     val appointmentDeletes = mutableListOf<Int>()
+    var deleteAppointmentResponseCode: Int? = null
+    var onClients: (suspend () -> Unit)? = null
+    var onUpdateClient: (suspend () -> Unit)? = null
+    var onUpdateAppointment: (suspend () -> Unit)? = null
+    var createdClientId = 1
+    var clientList: List<ClientDto> = emptyList()
 
     override suspend fun deleteAppointment(id: Int): retrofit2.Response<AppointmentDeleteResultDto> {
         deleteAppointmentCalls += 1
         appointmentDeletes += id
+        deleteAppointmentResponseCode?.let { code ->
+            return retrofit2.Response.error(
+                code,
+                "{}".toResponseBody("application/json".toMediaType()),
+            )
+        }
         return retrofit2.Response.success(AppointmentDeleteResultDto("deleted"))
     }
 
@@ -603,18 +616,24 @@ class FakeMedVetApi : MedVetApi {
         updatedSince: String?,
         limit: Int,
         offset: Int,
-    ): ClientPageDto = ClientPageDto(emptyList(), 0, limit, offset)
+    ): ClientPageDto {
+        onClients?.invoke()
+        return ClientPageDto(clientList.drop(offset).take(limit), clientList.size, limit, offset)
+    }
 
     override suspend fun createClient(
         idempotencyKey: String,
         body: ClientWriteDto,
-    ): ClientDto = TODO("no usado")
+    ): ClientDto = ClientDto(id = createdClientId, name = body.name)
 
     override suspend fun updateClient(
         id: Int,
         idempotencyKey: String,
         body: ClientWriteDto,
-    ): ClientDto = TODO("no usado")
+    ): ClientDto {
+        onUpdateClient?.invoke()
+        return ClientDto(id = id, name = body.name)
+    }
 
     override suspend fun clientDeleteCheck(id: Int): ClientDeleteCheckDto = TODO("no usado")
 
@@ -867,6 +886,11 @@ class FakeClientDao : ClientDao {
         publish()
     }
 
+    override suspend fun setServerId(localId: String, serverId: Int) {
+        rows[localId] = rows.getValue(localId).copy(serverId = serverId)
+        publish()
+    }
+
     override suspend fun markStatus(localId: String, status: SyncStatus) {
         rows[localId] = rows.getValue(localId).copy(syncStatus = status)
         publish()
@@ -917,6 +941,11 @@ class FakeAnimalDao : AnimalDao {
         publish()
     }
 
+    override suspend fun setServerId(localId: String, serverId: Int) {
+        rows[localId] = rows.getValue(localId).copy(serverId = serverId)
+        publish()
+    }
+
     override suspend fun markStatus(localId: String, status: SyncStatus) {
         rows[localId] = rows.getValue(localId).copy(syncStatus = status)
         publish()
@@ -924,6 +953,11 @@ class FakeAnimalDao : AnimalDao {
 
     override suspend fun delete(localId: String) {
         rows.remove(localId)
+        publish()
+    }
+
+    override suspend fun deleteByOwner(ownerLocalId: String) {
+        rows.entries.removeAll { (_, row) -> row.ownerLocalId == ownerLocalId }
         publish()
     }
 
@@ -1075,6 +1109,11 @@ class FakeAppointmentDao : AppointmentDao {
         publish()
     }
 
+    override suspend fun setServerId(localId: String, serverId: Int) {
+        rows[localId] = rows.getValue(localId).copy(serverId = serverId)
+        publish()
+    }
+
     override suspend fun markStatus(localId: String, status: SyncStatus) {
         rows[localId] = rows.getValue(localId).copy(syncStatus = status)
         publish()
@@ -1191,6 +1230,10 @@ class FakeConsultationDao : ConsultationDao {
         rows[localId] = rows.getValue(localId).copy(serverId = serverId, syncStatus = SyncStatus.SYNCED)
     }
 
+    override suspend fun setServerId(localId: String, serverId: Int) {
+        rows[localId] = rows.getValue(localId).copy(serverId = serverId)
+    }
+
     override suspend fun markStatus(localId: String, status: SyncStatus) {
         rows[localId] = rows.getValue(localId).copy(syncStatus = status)
     }
@@ -1226,6 +1269,10 @@ class FakeVaccineDao : VaccineDao {
         rows[localId] = rows.getValue(localId).copy(serverId = serverId, syncStatus = SyncStatus.SYNCED)
     }
 
+    override suspend fun setServerId(localId: String, serverId: Int) {
+        rows[localId] = rows.getValue(localId).copy(serverId = serverId)
+    }
+
     override suspend fun markStatus(localId: String, status: SyncStatus) {
         rows[localId] = rows.getValue(localId).copy(syncStatus = status)
     }
@@ -1257,6 +1304,10 @@ class FakeExamDao : ExamDao {
 
     override suspend fun markSynced(localId: String, serverId: Int) {
         rows[localId] = rows.getValue(localId).copy(serverId = serverId, syncStatus = SyncStatus.SYNCED)
+    }
+
+    override suspend fun setServerId(localId: String, serverId: Int) {
+        rows[localId] = rows.getValue(localId).copy(serverId = serverId)
     }
 
     override suspend fun markStatus(localId: String, status: SyncStatus) {

@@ -35,6 +35,9 @@ Ningún valor secreto se guarda en Git. En el servicio `api` de Railway están c
 | `MEDVET_ADMIN_USER` *(opcional)* | Si se define junto a `MEDVET_ADMIN_PASSWORD`, crea el usuario admin inicial al arrancar |
 | `MEDVET_ADMIN_PASSWORD` *(opcional)* | Contraseña del usuario admin inicial (agregar en Railway cuando se requiera primer login) |
 | `MEDVET_ADMIN_EMAIL` *(opcional)* | Email del admin inicial |
+| `MEDVET_PHONE_COUNTRY_CODE` *(opcional)* | Código de país (solo dígitos, default `595`) para normalizar teléfonos en `GET /api/v1/reminders/whatsapp`; también acepta el alias legado `PHONE_COUNTRY_CODE` |
+| `MEDIA_ROOT` *(opcional)* | Directorio donde se guardan los adjuntos de exámenes (default `./media`) |
+| `TRUSTED_PROXIES` *(opcional)* | Lista separada por comas de IPs/hosts de proxy confiables; si la conexión entra por uno de ellos, el lockout de login resuelve la IP del cliente desde `X-Forwarded-For` (default vacío, usa la IP directa) |
 
 ---
 
@@ -58,15 +61,15 @@ railway domain list --service api
 
 ---
 
-## 4. Conectar autodeploy desde GitHub (post-merge a `main`)
+## 4. Autodeploy desde GitHub (post-merge a `main`)
 
-El despliegue inicial del bosquejo se subió por CLI (`railway up`). Una vez mergeado el PR `dev -> main` en GitHub:
+El bootstrap inicial de Fase 0 se desplegó por CLI (`railway up`). El flujo vigente es autodeploy desde GitHub: el servicio `api` debe estar conectado al repositorio `Mobinake/medvet-android` (rama `main`, **Root Directory** `/server`) para que cada merge a `main` reconstruya `server/Dockerfile`, ejecute `alembic upgrade head` vía `entrypoint.sh` y levante Uvicorn sobre `0.0.0.0:$PORT`. Si ya está conectado, este paso es solo de verificación:
 
 1. En Railway (`medvet-android-api` → servicio `api` → **Settings → Source**):
-   - Conectar el repositorio `Mobinake/medvet-android`, rama `main`.
-   - Configurar **Root Directory** = `/server`.
+   - Confirmar repositorio `Mobinake/medvet-android`, rama `main`.
+   - Confirmar **Root Directory** = `/server`.
 2. Alternativamente por CLI (con `Root Directory: /server` configurado en el servicio):
    ```bash
    railway service source connect --repo Mobinake/medvet-android --branch main --service api
    ```
-3. Cada merge hacia `main` reconstruirá `server/Dockerfile`, ejecutará `alembic upgrade head` vía `entrypoint.sh` y levantará Uvicorn sobre `0.0.0.0:$PORT`.
+3. Comprobar el último despliegue con `railway deployment list --service api` y los logs de arranque/migraciones con `railway logs --service api`.

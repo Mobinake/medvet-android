@@ -15,6 +15,7 @@ from app.models.animal import Animal
 from app.models.appointment import Appointment
 from app.models.catalog import Breed, Color, Specie
 from app.models.client import Client
+from app.models.service import Service
 from app.models.user import User
 from app.schemas.animals import (
     AnimalIn,
@@ -111,9 +112,9 @@ def create_animal(
     db: Annotated[Session, Depends(get_db)],
     user: Annotated[User, Depends(require_permission(ADD))],
 ) -> Response | Animal:
-    key = request.headers.get("Idempotency-Key")
+    key = idempotency.header_key(request.headers.get("Idempotency-Key"))
     request_hash = idempotency.fingerprint(payload.model_dump(mode="json"))
-    if key:
+    if key is not None:
         cached = idempotency.replay(
             db,
             key=key,
@@ -135,27 +136,40 @@ def create_animal(
     animal = Animal(**payload.model_dump())
     db.add(animal)
     try:
-        db.commit()
-    except IntegrityError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Microchip duplicado o datos inválidos.",
-        ) from exc
-    db.refresh(animal)
-
-    body = AnimalOut.model_validate(animal).model_dump(mode="json")
-    if key:
-        idempotency.remember(
+        db.flush()
+        db.refresh(animal)
+        body = AnimalOut.model_validate(animal).model_dump(mode="json")
+        if key is not None:
+            idempotency.remember(
+                db,
+                key=key,
+                user_id=user.id,
+                method=request.method,
+                path=request.url.path,
+                request_hash=request_hash,
+                status_code=status.HTTP_201_CREATED,
+                body=body,
+                commit=False,
+            )
+        cached = idempotency.commit_or_replay(
             db,
             key=key,
             user_id=user.id,
             method=request.method,
             path=request.url.path,
             request_hash=request_hash,
-            status_code=status.HTTP_201_CREATED,
-            body=body,
         )
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Microchip duplicado o datos inválidos.",
+        ) from exc
+    except Exception:
+        db.rollback()
+        raise
+    if cached is not None:
+        return JSONResponse(status_code=cached.status_code, content=cached.body)
     return JSONResponse(status_code=status.HTTP_201_CREATED, content=body)
 
 
@@ -176,9 +190,9 @@ def update_animal(
     db: Annotated[Session, Depends(get_db)],
     user: Annotated[User, Depends(require_permission(CHANGE))],
 ) -> Response | Animal:
-    key = request.headers.get("Idempotency-Key")
+    key = idempotency.header_key(request.headers.get("Idempotency-Key"))
     request_hash = idempotency.fingerprint(payload.model_dump(mode="json"))
-    if key:
+    if key is not None:
         cached = idempotency.replay(
             db,
             key=key,
@@ -203,28 +217,57 @@ def update_animal(
         setattr(animal, field, value)
 
     try:
-        db.commit()
-    except IntegrityError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Microchip duplicado o datos inválidos.",
-        ) from exc
-    db.refresh(animal)
-
-    body = AnimalOut.model_validate(animal).model_dump(mode="json")
-    if key:
-        idempotency.remember(
+        db.flush()
+        db.refresh(animal)
+        body = AnimalOut.model_validate(animal).model_dump(mode="json")
+        if key is not None:
+            idempotency.remember(
+                db,
+                key=key,
+                user_id=user.id,
+                method=request.method,
+                path=request.url.path,
+                request_hash=request_hash,
+                status_code=status.HTTP_200_OK,
+                body=body,
+                commit=False,
+            )
+        cached = idempotency.commit_or_replay(
             db,
             key=key,
             user_id=user.id,
             method=request.method,
             path=request.url.path,
             request_hash=request_hash,
-            status_code=status.HTTP_200_OK,
-            body=body,
         )
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Microchip duplicado o datos inválidos.",
+        ) from exc
+    except Exception:
+        db.rollback()
+        raise
+    if cached is not None:
+        return JSONResponse(status_code=cached.status_code, content=cached.body)
     return JSONResponse(status_code=status.HTTP_200_OK, content=body)
+
+
+def _delete_counts(db: Session, animal_id: int) -> tuple[int, int]:
+    citas = (
+        db.scalar(
+            select(func.count()).select_from(Appointment).where(Appointment.animal_id == animal_id),
+        )
+        or 0
+    )
+    servicios = (
+        db.scalar(
+            select(func.count()).select_from(Service).where(Service.animal_id == animal_id),
+        )
+        or 0
+    )
+    return citas, servicios
 
 
 @router.get("/{animal_id}/delete-check", response_model=DeleteDetailOut)
@@ -234,13 +277,8 @@ def animal_delete_check(
     _: Annotated[User, Depends(require_permission(READ))],
 ) -> DeleteDetailOut:
     animal = _get_animal(db, animal_id)
-    citas = (
-        db.scalar(
-            select(func.count()).select_from(Appointment).where(Appointment.animal_id == animal.id),
-        )
-        or 0
-    )
-    return DeleteDetailOut(citas=citas, total=citas)
+    citas, servicios = _delete_counts(db, animal.id)
+    return DeleteDetailOut(citas=citas, servicios=servicios, total=citas + servicios)
 
 
 @router.delete("/{animal_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -250,16 +288,16 @@ def delete_animal(
     _: Annotated[User, Depends(require_permission(DELETE))],
 ) -> Response:
     animal = _get_animal(db, animal_id)
-    citas = (
-        db.scalar(
-            select(func.count()).select_from(Appointment).where(Appointment.animal_id == animal.id),
-        )
-        or 0
-    )
-    if citas:
+    citas, servicios = _delete_counts(db, animal.id)
+    if citas or servicios:
+        partes = []
+        if citas:
+            partes.append(f"{citas} cita(s)")
+        if servicios:
+            partes.append(f"{servicios} servicio(s) clínico(s)")
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=f"El animal tiene {citas} cita(s) asociada(s): no se puede eliminar.",
+            detail=f"El animal tiene {' y '.join(partes)} asociado(s): no se puede eliminar.",
         )
     db.delete(animal)
     db.commit()

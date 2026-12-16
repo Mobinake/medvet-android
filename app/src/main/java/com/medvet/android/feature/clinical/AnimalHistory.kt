@@ -126,6 +126,17 @@ class AnimalHistoryViewModel @Inject constructor(
     private fun missingDetail() = ClinicalDetailUiState.Failed("No se encontró el registro clínico.")
 }
 
+internal fun canRetryTimeline(
+    kind: String,
+    canAddConsultation: Boolean,
+    canAddVaccine: Boolean,
+    canAddExam: Boolean,
+): Boolean = when (kind) {
+    "consultation" -> canAddConsultation
+    "vaccine" -> canAddVaccine
+    else -> canAddExam
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AnimalHistorySection(
@@ -133,6 +144,7 @@ fun AnimalHistorySection(
     canAddConsultation: Boolean,
     canAddVaccine: Boolean,
     canAddExam: Boolean,
+    canViewBoosters: Boolean,
     onNewConsultation: () -> Unit,
     onNewVaccine: () -> Unit,
     onNewExam: () -> Unit,
@@ -191,8 +203,10 @@ fun AnimalHistorySection(
         shareState.errorRes?.let { errorRes ->
             Text(stringResource(errorRes), color = MaterialTheme.colorScheme.error)
         }
-        OutlinedButton(onClick = onOpenBoosters, modifier = Modifier.fillMaxWidth()) {
-            Text(stringResource(R.string.clinical_boosters_title))
+        if (canViewBoosters) {
+            OutlinedButton(onClick = onOpenBoosters, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.clinical_boosters_title))
+            }
         }
         if (timeline.isEmpty()) {
             Text(stringResource(R.string.clinical_history_empty), style = MaterialTheme.typography.bodySmall)
@@ -204,7 +218,12 @@ fun AnimalHistorySection(
             timeline.forEach { row ->
                 TimelineCard(
                     row = row,
-                    canRetry = true,
+                    canRetry = canRetryTimeline(
+                        kind = row.kind,
+                        canAddConsultation = canAddConsultation,
+                        canAddVaccine = canAddVaccine,
+                        canAddExam = canAddExam,
+                    ),
                     onRetry = { viewModel.retry(row.kind, row.localId) },
                     onOpen = { viewModel.openDetail(row.kind, row.localId) },
                 )

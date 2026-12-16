@@ -36,6 +36,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.SavedStateHandle
@@ -236,6 +238,7 @@ fun AgendaScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val refreshing by viewModel.refreshing.collectAsStateWithLifecycle()
+    val newAppointmentDescription = stringResource(R.string.fab_new_appointment)
 
     Box(modifier = Modifier.fillMaxSize()) {
         RefreshableContent(
@@ -324,7 +327,8 @@ fun AgendaScreen(
                 onClick = { onNew(state.date.toString()) },
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(16.dp),
+                    .padding(16.dp)
+                    .semantics { contentDescription = newAppointmentDescription },
             ) { Text("+") }
         }
     }
@@ -467,8 +471,10 @@ fun AppointmentDetailScreen(
             }
             state.syncError?.let { detail ->
                 Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                TextButton(onClick = viewModel::retry) {
-                    Text(stringResource(R.string.retry))
+                if (canEdit) {
+                    TextButton(onClick = viewModel::retry) {
+                        Text(stringResource(R.string.retry))
+                    }
                 }
             }
             if (closed) {

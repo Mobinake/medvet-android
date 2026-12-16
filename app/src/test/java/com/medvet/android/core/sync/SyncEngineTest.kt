@@ -82,6 +82,7 @@ class SyncEngineTest {
     private fun engine(
         auth: FakeAuth = FakeAuth.permissive(),
         state: SyncStateStore = MemorySyncState(),
+        window: SyncWindow = SyncWindow(),
     ): SyncEngine = SyncEngine(
         api = api,
         catalogDao = FakeCatalogDao(),
@@ -96,7 +97,7 @@ class SyncEngineTest {
         vaccineDao = com.medvet.android.testing.FakeVaccineDao(),
         examDao = com.medvet.android.testing.FakeExamDao(),
         attachmentStore = com.medvet.android.testing.FakeAttachmentStore(),
-        window = SyncWindow(),
+        window = window,
     )
 
     @Test
@@ -387,14 +388,32 @@ class SyncEngineTest {
     fun `pull de citas cubre la semana visible mas el margen y no envia updated since`() = runBlocking {
         engine(FakeAuth.withAppointments()).pull()
 
-        val monday = LocalDate.now().with(DayOfWeek.MONDAY)
-        // why: el sync deja de limitarse a la semana de hoy; cubre anterior/actual/siguiente — #48
-        assertEquals(listOf("week", "week", "week"), api.appointmentQueryViews)
-        assertEquals(
-            listOf(monday.minusDays(7), monday, monday.plusDays(7)).map { it.toString() },
-            api.appointmentQueryDates,
-        )
+        val today = LocalDate.now()
+        val monday = today.with(DayOfWeek.MONDAY)
+        // why: el sync deja de limitarse a la semana de hoy; cubre anterior/actual/siguiente y, si
+        // hoy es domingo, tambien la semana de manana — #48/#111
+        val expected = listOf(monday.minusDays(7), monday, monday.plusDays(7)) +
+            if (today.dayOfWeek == DayOfWeek.SUNDAY) listOf(monday.plusDays(14)) else emptyList()
+        assertEquals(List(expected.size) { "week" }, api.appointmentQueryViews)
+        assertEquals(expected.map { it.toString() }, api.appointmentQueryDates)
         assertTrue(api.appointmentUpdatedSince.all { it == null })
+    }
+
+    @Test
+    fun `el pull de citas siempre incluye hoy y manana aunque la agenda mire otro mes`() = runBlocking {
+        val window = SyncWindow()
+        val today = LocalDate.now()
+        val target = today.plusMonths(2)
+        window.setVisibleDate(target)
+
+        engine(FakeAuth.withAppointments(), window = window).pull()
+
+        val todayMonday = today.with(DayOfWeek.MONDAY).toString()
+        val tomorrowMonday = today.plusDays(1).with(DayOfWeek.MONDAY).toString()
+        val visibleMonday = target.with(DayOfWeek.MONDAY).toString()
+        assertTrue(api.appointmentQueryDates.contains(todayMonday))
+        assertTrue(api.appointmentQueryDates.contains(tomorrowMonday))
+        assertTrue(api.appointmentQueryDates.contains(visibleMonday))
     }
 
     @Test
@@ -686,6 +705,10 @@ private class FakeClientDao : ClientDao {
         rows[localId] = rows.getValue(localId).copy(serverId = serverId, syncStatus = SyncStatus.SYNCED)
     }
 
+    override suspend fun setServerId(localId: String, serverId: Int) {
+        rows[localId] = rows.getValue(localId).copy(serverId = serverId)
+    }
+
     override suspend fun markStatus(localId: String, status: SyncStatus) {
         rows[localId] = rows.getValue(localId).copy(syncStatus = status)
     }
@@ -721,12 +744,20 @@ private class FakeAnimalDao : AnimalDao {
         rows[localId] = rows.getValue(localId).copy(serverId = serverId, syncStatus = SyncStatus.SYNCED)
     }
 
+    override suspend fun setServerId(localId: String, serverId: Int) {
+        rows[localId] = rows.getValue(localId).copy(serverId = serverId)
+    }
+
     override suspend fun markStatus(localId: String, status: SyncStatus) {
         rows[localId] = rows.getValue(localId).copy(syncStatus = status)
     }
 
     override suspend fun delete(localId: String) {
         rows.remove(localId)
+    }
+
+    override suspend fun deleteByOwner(ownerLocalId: String) {
+        rows.entries.removeAll { (_, row) -> row.ownerLocalId == ownerLocalId }
     }
 
     override suspend fun reassignOwner(localId: String, ownerLocalId: String) {

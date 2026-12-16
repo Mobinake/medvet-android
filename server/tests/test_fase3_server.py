@@ -11,6 +11,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.v1 import sync
+from app.core import idempotency
 from app.core.clinical import next_booster_date
 from app.core.config import get_settings
 from app.core.datetimes import naive_utc
@@ -19,6 +20,8 @@ from app.models.appointment import Appointment
 from app.models.catalog import Specie
 from app.models.client import Client
 from app.models.idempotency import IdempotencyKey
+from app.models.invoicing import Invoice, InvoiceSerie
+from app.models.payment import Payment, PaymentMethod, PaymentRegister
 from app.models.service import (
     Consultation,
     ConsultationType,
@@ -115,10 +118,12 @@ def _cita(
     horas: int,
     *,
     status: str = "pending",
+    professional_id: int | None = None,
 ) -> Appointment:
     inicio = datetime.now(UTC).replace(second=0, microsecond=0) + timedelta(hours=horas)
     cita = Appointment(
         animal_id=animal_id,
+        professional_id=professional_id,
         consultation_type_name="Consulta general",
         start_at=naive_utc(inicio),
         end_at=naive_utc(inicio + timedelta(minutes=30)),
@@ -371,7 +376,7 @@ def test_refuerzo_calculado_y_personalizado(
 ) -> None:
     datos = _entorno(db_session, catalog_refs, frecuencia="30d")
     animal = datos.animal
-    tipo = datos.consulta
+    tipo = datos.vacuna
 
     por_defecto = client.post(
         f"{API}/animals/{animal.id}/vaccines",
@@ -419,7 +424,7 @@ def test_boosters_filtra_vivos_y_vencidos(
     datos = _entorno(db_session, catalog_refs, frecuencia="custom")
     animal = datos.animal
     cliente = datos.cliente
-    tipo = datos.consulta
+    tipo = datos.vacuna
 
     hoy = datetime.now(UTC).date()
     for delta in (-5, 10, 400):
@@ -566,6 +571,95 @@ def test_adjuntos_de_examen_validan_tamano_y_extension(
         headers=headers,
     )
     assert grande.status_code == 413, grande.text
+
+
+def test_adjunto_con_nombre_solo_extension_preserva_el_pdf(
+    client: TestClient,
+    db_session: Session,
+    catalog_refs: dict[str, int],
+    headers: dict[str, str],
+    media_root: Path,
+) -> None:
+    """Un archivo llamado `.pdf` se acepta y conserva su extensión (#109)."""
+    datos = _entorno(db_session, catalog_refs)
+    animal = datos.animal
+    examenes = datos.examenes
+    examen = client.post(
+        f"{API}/animals/{animal.id}/exams",
+        json={"exam_name_ids": [examenes[0]], "exam_type": "annex"},
+        headers=headers,
+    ).json()
+
+    contenido = b"%PDF-1.4 sin tallo"
+    subido = client.post(
+        f"{API}/exams/{examen['id']}/attachment",
+        files={"file": (".pdf", contenido, "application/pdf")},
+        headers=headers,
+    )
+
+    assert subido.status_code == 201, subido.text
+    assert subido.json()["attachment_name"] == "archivo.pdf"
+    ruta = media_root / "exams" / str(animal.id) / str(examen["id"]) / "archivo.pdf"
+    assert ruta.is_file()
+
+    descarga = client.get(f"{API}/exams/{examen['id']}/attachment", headers=headers)
+    assert descarga.status_code == 200
+    assert descarga.content == contenido
+    assert descarga.headers["content-type"] == "application/pdf"
+
+
+def test_adjunto_previo_sobrevive_si_falla_el_commit_al_reemplazar(
+    client: TestClient,
+    db_session: Session,
+    catalog_refs: dict[str, int],
+    headers: dict[str, str],
+    media_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Si el commit falla al reemplazar, el archivo anterior sigue en disco (#109)."""
+    datos = _entorno(db_session, catalog_refs)
+    animal = datos.animal
+    examenes = datos.examenes
+    examen = client.post(
+        f"{API}/animals/{animal.id}/exams",
+        json={"exam_name_ids": [examenes[0]], "exam_type": "annex"},
+        headers=headers,
+    ).json()
+
+    contenido_viejo = b"%PDF-1.4 anterior"
+    primero = client.post(
+        f"{API}/exams/{examen['id']}/attachment",
+        files={"file": ("informe.pdf", contenido_viejo, "application/pdf")},
+        headers=headers,
+    )
+    assert primero.status_code == 201, primero.text
+    ruta_vieja = media_root / "exams" / str(animal.id) / str(examen["id"]) / "informe.pdf"
+    assert ruta_vieja.is_file()
+
+    def _commit_fallido(_self: Session) -> None:
+        raise IntegrityError("UPDATE", {}, Exception("fallo simulado de commit"))
+
+    original = Session.commit
+    monkeypatch.setattr(Session, "commit", _commit_fallido)
+    try:
+        segundo = client.post(
+            f"{API}/exams/{examen['id']}/attachment",
+            files={"file": ("reemplazo.pdf", b"%PDF-1.4 nuevo", "application/pdf")},
+            headers=headers,
+        )
+    finally:
+        monkeypatch.setattr(Session, "commit", original)
+
+    assert segundo.status_code == 409, segundo.text
+    assert ruta_vieja.is_file()
+    assert ruta_vieja.read_bytes() == contenido_viejo
+    guardado = db_session.get(Exam, examen["id"])
+    assert guardado is not None
+    assert guardado.attachment_name == "informe.pdf"
+
+    descarga = client.get(f"{API}/exams/{examen['id']}/attachment", headers=headers)
+    assert descarga.status_code == 200
+    assert descarga.content == contenido_viejo
 
 
 def test_timeline_ordena_por_fecha_y_id_descendente(
@@ -804,6 +898,167 @@ def test_sync_push_reintento_idempotente(
     assert distinto.status_code in (409, 422)
 
 
+def test_sync_push_veterinario_rechaza_cita_ajena(
+    client: TestClient,
+    db_session: Session,
+    catalog_refs: dict[str, int],
+    admin_user: User,
+    vet_user: User,
+    vet_password: str,
+    auth_headers: Callable[[str, str], dict[str, str]],
+) -> None:
+    datos = _entorno(db_session, catalog_refs)
+    animal = datos.animal
+    cita_ajena = _cita(
+        db_session,
+        animal.id,
+        horas=18,
+        professional_id=admin_user.id,
+    )
+    cita_libre = _cita(db_session, animal.id, horas=20)
+
+    vet_headers = auth_headers(vet_user.username, vet_password)
+    respuesta = _push(
+        client,
+        vet_headers,
+        "vet-cita-ajena",
+        [
+            _operacion(
+                "ajena-1",
+                "consultation",
+                "create",
+                animal.id,
+                {
+                    "consultation_type_id": datos.consulta.id,
+                    "appointment_id": cita_ajena.id,
+                },
+            ),
+            _operacion(
+                "libre-1",
+                "consultation",
+                "create",
+                animal.id,
+                {
+                    "consultation_type_id": datos.consulta.id,
+                    "appointment_id": cita_libre.id,
+                },
+            ),
+        ],
+    )
+    assert respuesta.status_code == 200, respuesta.text
+    resultados = respuesta.json()["results"]
+    assert [item["status"] for item in resultados] == ["rejected", "applied"]
+    assert "no existe" in resultados[0]["detail"]
+
+    db_session.expire_all()
+    assert db_session.get(Appointment, cita_ajena.id).status == "pending"
+    assert db_session.get(Appointment, cita_ajena.id).consultation_id is None
+    assert db_session.get(Appointment, cita_libre.id).status == "attended"
+
+
+def test_veterinario_no_enlaza_consulta_a_cita_ajena(
+    client: TestClient,
+    db_session: Session,
+    catalog_refs: dict[str, int],
+    admin_user: User,
+    vet_user: User,
+    vet_password: str,
+    auth_headers: Callable[[str, str], dict[str, str]],
+) -> None:
+    datos = _entorno(db_session, catalog_refs)
+    animal = datos.animal
+    cita_ajena = _cita(
+        db_session,
+        animal.id,
+        horas=22,
+        professional_id=admin_user.id,
+    )
+    cita_propia = _cita(
+        db_session,
+        animal.id,
+        horas=24,
+        professional_id=vet_user.id,
+    )
+    vet_headers = auth_headers(vet_user.username, vet_password)
+
+    rechazo = client.post(
+        f"{API}/animals/{animal.id}/consultations",
+        json={
+            "consultation_type_id": datos.consulta.id,
+            "appointment_id": cita_ajena.id,
+        },
+        headers=vet_headers,
+    )
+    assert rechazo.status_code == 422, rechazo.text
+    assert "no existe" in rechazo.json()["detail"]
+
+    db_session.expire_all()
+    assert db_session.get(Appointment, cita_ajena.id).status == "pending"
+    assert db_session.get(Appointment, cita_ajena.id).consultation_id is None
+
+    propia = client.post(
+        f"{API}/animals/{animal.id}/consultations",
+        json={
+            "consultation_type_id": datos.consulta.id,
+            "appointment_id": cita_propia.id,
+        },
+        headers=vet_headers,
+    )
+    assert propia.status_code == 201, propia.text
+    db_session.expire_all()
+    assert db_session.get(Appointment, cita_propia.id).status == "attended"
+
+
+def test_sync_pull_filtra_colecciones_por_permiso(
+    client: TestClient,
+    db_session: Session,
+    catalog_refs: dict[str, int],
+    headers: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    datos = _entorno(db_session, catalog_refs)
+    animal = datos.animal
+    client.post(
+        f"{API}/animals/{animal.id}/consultations",
+        json={"consultation_type_id": datos.consulta.id},
+        headers=headers,
+    )
+    client.post(
+        f"{API}/animals/{animal.id}/vaccines",
+        json={"vaccine_type_id": datos.vacuna.id},
+        headers=headers,
+    )
+    client.post(
+        f"{API}/animals/{animal.id}/exams",
+        json={"exam_name_ids": datos.examenes, "exam_type": "collect"},
+        headers=headers,
+    )
+
+    monkeypatch.setattr(
+        sync,
+        "has_permission",
+        lambda _role, codename: codename == "services.view_consultation",
+    )
+    respuesta = client.post(f"{API}/sync/pull", json={}, headers=headers)
+    assert respuesta.status_code == 200, respuesta.text
+    cuerpo = respuesta.json()
+    assert len(cuerpo["consultations"]) == 1
+    assert cuerpo["vaccines"] == []
+    assert cuerpo["exams"] == []
+
+    monkeypatch.setattr(
+        sync,
+        "has_permission",
+        lambda _role, codename: codename == "services.view_vaccine",
+    )
+    solo_vacunas = client.post(f"{API}/sync/pull", json={}, headers=headers)
+    assert solo_vacunas.status_code == 200, solo_vacunas.text
+    cuerpo_vacunas = solo_vacunas.json()
+    assert cuerpo_vacunas["consultations"] == []
+    assert len(cuerpo_vacunas["vaccines"]) == 1
+    assert cuerpo_vacunas["exams"] == []
+
+
 def test_permiso_insuficiente_en_rebanada_clinica(
     client: TestClient,
     db_session: Session,
@@ -871,8 +1126,9 @@ def test_sync_create_ignora_los_timestamps_del_cliente(
     assert guardada is not None
     # La fecha de negocio del cliente sí se respeta; los timestamps no.
     assert guardada.date == date(2026, 1, 5)
-    assert guardada.created_at > datetime(2026, 1, 6)
-    assert guardada.updated_at > datetime(2026, 1, 6)
+    umbral = datetime(2026, 1, 6)
+    assert naive_utc(guardada.created_at) > umbral
+    assert naive_utc(guardada.updated_at) > umbral
     version_servidor = _texto_iso(guardada.updated_at)
 
     actualizada = client.post(
@@ -955,11 +1211,11 @@ def test_sync_update_recalcula_los_costos_del_catalogo(
     ).json()
     examen = client.post(
         f"{API}/animals/{animal.id}/exams",
-        json={"exam_name_ids": datos.examenes, "exam_type": "request"},
+        json={"exam_name_ids": [datos.examenes[0]], "exam_type": "collect"},
         headers=headers,
     ).json()
     assert (consulta["service_cost"], vacuna["service_cost"]) == ("150.00", "50.00")
-    assert examen["service_cost"] == "0.00"
+    assert examen["service_cost"] == "80.00"
 
     respuesta = _push(
         client,
@@ -987,7 +1243,11 @@ def test_sync_update_recalcula_los_costos_del_catalogo(
                 "exam",
                 "update",
                 animal.id,
-                {"exam_type": "collect", "service_cost": "0.00"},
+                {
+                    "exam_name_ids": datos.examenes,
+                    "exam_type": "collect",
+                    "service_cost": "0.00",
+                },
                 examen["id"],
             ),
         ],
@@ -1167,11 +1427,11 @@ def test_sync_push_es_atomico_ante_un_error_inesperado(
     original = sync._crear
     llamadas = {"total": 0}
 
-    def _crear_que_falla(db: Session, animal: Animal, op) -> object:
+    def _crear_que_falla(db: Session, animal: Animal, op, user: User) -> object:
         llamadas["total"] += 1
         if llamadas["total"] == 2:
             raise RuntimeError("fallo inesperado a mitad del lote")
-        return original(db, animal, op)
+        return original(db, animal, op, user)
 
     monkeypatch.setattr(sync, "_crear", _crear_que_falla)
     operaciones = [
@@ -1280,7 +1540,7 @@ def test_sync_update_no_toca_los_nombres_de_un_examen_pagado(
     assert rechazo["status"] == "rejected"
     assert "pagado" in rechazo["detail"]
 
-    # Cambiar solo el tipo (mismos nombres) sí se permite y recalcula el costo.
+    # Cambiar el tipo de un examen pagado también se rechaza: no puede mutar el costo.
     permitido = _push(
         client,
         headers,
@@ -1296,9 +1556,12 @@ def test_sync_update_no_toca_los_nombres_de_un_examen_pagado(
             ),
         ],
     )
-    assert permitido.json()["results"][0]["status"] == "applied"
+    rechazo_tipo = permitido.json()["results"][0]
+    assert rechazo_tipo["status"] == "rejected"
+    assert "pagado" in rechazo_tipo["detail"]
     db_session.expire_all()
-    assert db_session.get(Exam, examen["id"]).service_cost == Decimal("100.00")
+    assert db_session.get(Exam, examen["id"]).exam_type == "request"
+    assert db_session.get(Exam, examen["id"]).service_cost == Decimal("0.00")
 
 
 def test_crear_consulta_con_cita_enlaza_y_marca_atendida(
@@ -1666,3 +1929,595 @@ def test_sync_update_vacuna_rechaza_especie_ajena(
     assert "especie" in rechazo["detail"]
     db_session.expire_all()
     assert db_session.get(Vaccine, vacuna["id"]).vaccine_type_id == datos.vacuna.id
+
+
+def _pull_completo(
+    client: TestClient,
+    headers: dict[str, str],
+    *,
+    limit: int,
+) -> dict[str, list[int]]:
+    vistos: dict[str, list[int]] = {"consultations": [], "vaccines": [], "exams": []}
+    cursor: str | None = None
+    paginas = 0
+    while True:
+        body: dict[str, object] = {"limit": limit}
+        if cursor is not None:
+            body["cursor"] = cursor
+        respuesta = client.post(f"{API}/sync/pull", json=body, headers=headers)
+        assert respuesta.status_code == 200, respuesta.text
+        data = respuesta.json()
+        for clave in vistos:
+            vistos[clave].extend(item["id"] for item in data[clave])
+        cursor = data["next_cursor"]
+        paginas += 1
+        assert paginas <= 20, "cursor no termina"
+        if cursor is None:
+            break
+    return vistos
+
+
+def test_sync_pull_cursor_con_dos_consultas_y_tres_vacunas(
+    client: TestClient,
+    db_session: Session,
+    catalog_refs: dict[str, int],
+    headers: dict[str, str],
+) -> None:
+    datos = _entorno(db_session, catalog_refs)
+    animal = datos.animal
+    consultas = [
+        client.post(
+            f"{API}/animals/{animal.id}/consultations",
+            json={"consultation_type_id": datos.consulta.id, "title": f"Visita {indice}"},
+            headers=headers,
+        ).json()
+        for indice in range(2)
+    ]
+    vacunas = [
+        client.post(
+            f"{API}/animals/{animal.id}/vaccines",
+            json={"vaccine_type_id": datos.vacuna.id, "lot": f"L-{indice}"},
+            headers=headers,
+        ).json()
+        for indice in range(3)
+    ]
+
+    vistos = _pull_completo(client, headers, limit=1)
+    assert len(vistos["consultations"]) == len(set(vistos["consultations"]))
+    assert len(vistos["vaccines"]) == len(set(vistos["vaccines"]))
+    assert sorted(vistos["consultations"]) == sorted(item["id"] for item in consultas)
+    assert sorted(vistos["vaccines"]) == sorted(item["id"] for item in vacunas)
+    assert vistos["exams"] == []
+
+
+def test_sync_pull_cursor_preserva_marca_mientras_otra_coleccion_sigue(
+    client: TestClient,
+    db_session: Session,
+    catalog_refs: dict[str, int],
+    headers: dict[str, str],
+) -> None:
+    datos = _entorno(db_session, catalog_refs)
+    animal = datos.animal
+    consultas = [
+        client.post(
+            f"{API}/animals/{animal.id}/consultations",
+            json={"consultation_type_id": datos.consulta.id, "title": f"Visita {indice}"},
+            headers=headers,
+        ).json()
+        for indice in range(2)
+    ]
+    vacunas = [
+        client.post(
+            f"{API}/animals/{animal.id}/vaccines",
+            json={"vaccine_type_id": datos.vacuna.id, "lot": f"L-{indice}"},
+            headers=headers,
+        ).json()
+        for indice in range(4)
+    ]
+
+    vistos = _pull_completo(client, headers, limit=1)
+    assert len(vistos["consultations"]) == len(set(vistos["consultations"]))
+    assert len(vistos["vaccines"]) == len(set(vistos["vaccines"]))
+    assert sorted(vistos["consultations"]) == sorted(item["id"] for item in consultas)
+    assert sorted(vistos["vaccines"]) == sorted(item["id"] for item in vacunas)
+
+
+def test_sync_pull_toma_server_time_despues_de_las_consultas(
+    client: TestClient,
+    db_session: Session,
+    catalog_refs: dict[str, int],
+    headers: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _entorno(db_session, catalog_refs)
+    base = datetime.now(UTC)
+    pasos = {"n": 0}
+    original = sync._filas_paginadas
+
+    def _paginadas(*args, **kwargs):
+        pasos["n"] += 1
+        return original(*args, **kwargs)
+
+    class _Reloj:
+        @staticmethod
+        def now(tz=None):
+            return base + timedelta(seconds=pasos["n"])
+
+    monkeypatch.setattr(sync, "_filas_paginadas", _paginadas)
+    monkeypatch.setattr(sync, "datetime", _Reloj)
+
+    respuesta = client.post(f"{API}/sync/pull", json={}, headers=headers)
+    assert respuesta.status_code == 200, respuesta.text
+    marca = datetime.fromisoformat(respuesta.json()["server_time"].replace("Z", "+00:00"))
+    assert marca >= base + timedelta(seconds=3)
+
+
+def test_sync_push_protege_costos_de_servicios_cobrados(
+    client: TestClient,
+    db_session: Session,
+    catalog_refs: dict[str, int],
+    headers: dict[str, str],
+) -> None:
+    datos = _entorno(db_session, catalog_refs)
+    animal = datos.animal
+    otro_tipo = _tipo_consulta(db_session, "275.50")
+    otra_vacuna = _tipo_vacuna(db_session, "90.00")
+
+    consulta = client.post(
+        f"{API}/animals/{animal.id}/consultations",
+        json={"consultation_type_id": datos.consulta.id},
+        headers=headers,
+    ).json()
+    vacuna = client.post(
+        f"{API}/animals/{animal.id}/vaccines",
+        json={"vaccine_type_id": datos.vacuna.id},
+        headers=headers,
+    ).json()
+    examen = client.post(
+        f"{API}/animals/{animal.id}/exams",
+        json={"exam_name_ids": datos.examenes, "exam_type": "collect"},
+        headers=headers,
+    ).json()
+
+    parcial = PaymentRegister(
+        installment=2,
+        total=Decimal("150.00"),
+        installment_value=Decimal("75.00"),
+    )
+    metodo = PaymentMethod(name="Efectivo")
+    db_session.add_all([parcial, metodo])
+    db_session.flush()
+    pagado = PaymentRegister(
+        installment=1,
+        total=Decimal("100.00"),
+        installment_value=Decimal("100.00"),
+    )
+    db_session.add(pagado)
+    db_session.flush()
+    db_session.add(
+        Payment(
+            payment_register_id=pagado.id,
+            payment_method_id=metodo.id,
+            date=date.today(),
+        ),
+    )
+    serie = InvoiceSerie(
+        timbrado="12345678",
+        serie="001-001",
+        name="Principal",
+        start_number=1,
+        current_number=1,
+        valid_from=date.today() - timedelta(days=30),
+        valid_until=date.today() + timedelta(days=30),
+        active=True,
+    )
+    db_session.add(serie)
+    db_session.flush()
+    factura = Invoice(
+        serie_id=serie.id,
+        number="001-001-0000001",
+        date=date.today(),
+        total_amount=Decimal("50.00"),
+    )
+    db_session.add(factura)
+    db_session.flush()
+    db_session.get(Consultation, consulta["id"]).payment_id = parcial.id
+    db_session.get(Vaccine, vacuna["id"]).invoice_id = factura.id
+    db_session.get(Exam, examen["id"]).payment_id = pagado.id
+    db_session.commit()
+
+    bloqueados = _push(
+        client,
+        headers,
+        "servicios-cobrados",
+        [
+            _operacion(
+                "cobrada-consulta",
+                "consultation",
+                "update",
+                animal.id,
+                {"consultation_type_id": otro_tipo.id, "service_cost": "0.00"},
+                consulta["id"],
+            ),
+            _operacion(
+                "cobrada-vacuna",
+                "vaccine",
+                "update",
+                animal.id,
+                {"vaccine_type_id": otra_vacuna.id, "service_cost": "0.00"},
+                vacuna["id"],
+            ),
+            _operacion(
+                "cobrado-examen-tipo",
+                "exam",
+                "update",
+                animal.id,
+                {"exam_type": "request"},
+                examen["id"],
+            ),
+            _operacion(
+                "cobrado-examen-nombres",
+                "exam",
+                "update",
+                animal.id,
+                {"exam_name_ids": [datos.examenes[0]]},
+                examen["id"],
+            ),
+        ],
+    )
+    assert bloqueados.status_code == 200, bloqueados.text
+    results = bloqueados.json()["results"]
+    assert [item["status"] for item in results] == ["rejected"] * 4
+    assert all("pagado o cobrado" in item["detail"] for item in results)
+
+    db_session.expire_all()
+    assert db_session.get(Consultation, consulta["id"]).service_cost == Decimal("150.00")
+    assert db_session.get(Vaccine, vacuna["id"]).service_cost == Decimal("50.00")
+    assert db_session.get(Exam, examen["id"]).service_cost == Decimal("100.00")
+
+    db_session.get(ConsultationType, datos.consulta.id).price = Decimal("999.00")
+    db_session.get(VaccineType, datos.vacuna.id).price = Decimal("888.00")
+    db_session.get(ExamName, datos.examenes[0]).price = Decimal("777.00")
+    db_session.commit()
+
+    solo_notas = _push(
+        client,
+        headers,
+        "servicios-cobrados-notas",
+        [
+            _operacion(
+                "nota-consulta",
+                "consultation",
+                "update",
+                animal.id,
+                {"title": "Seguimiento"},
+                consulta["id"],
+            ),
+            _operacion(
+                "nota-vacuna",
+                "vaccine",
+                "update",
+                animal.id,
+                {"note": "Seguimiento"},
+                vacuna["id"],
+            ),
+            _operacion(
+                "nota-examen",
+                "exam",
+                "update",
+                animal.id,
+                {"note": "Seguimiento"},
+                examen["id"],
+            ),
+        ],
+    )
+    assert solo_notas.status_code == 200, solo_notas.text
+    assert [item["status"] for item in solo_notas.json()["results"]] == ["applied"] * 3
+
+    db_session.expire_all()
+    assert db_session.get(Consultation, consulta["id"]).service_cost == Decimal("150.00")
+    assert db_session.get(Vaccine, vacuna["id"]).service_cost == Decimal("50.00")
+    assert db_session.get(Exam, examen["id"]).service_cost == Decimal("100.00")
+
+
+def test_sync_push_paid_por_costo_cero_tambien_bloquea_tipo(
+    client: TestClient,
+    db_session: Session,
+    catalog_refs: dict[str, int],
+    headers: dict[str, str],
+) -> None:
+    datos = _entorno(db_session, catalog_refs)
+    animal = datos.animal
+    tipo_gratis = _tipo_consulta(db_session, "0.00")
+    vacuna_gratis = _tipo_vacuna(db_session, "0.00")
+    consulta = client.post(
+        f"{API}/animals/{animal.id}/consultations",
+        json={"consultation_type_id": tipo_gratis.id},
+        headers=headers,
+    ).json()
+    vacuna = client.post(
+        f"{API}/animals/{animal.id}/vaccines",
+        json={"vaccine_type_id": vacuna_gratis.id},
+        headers=headers,
+    ).json()
+    assert consulta["paid"] is True
+    assert vacuna["paid"] is True
+
+    respuesta = _push(
+        client,
+        headers,
+        "paid-costo-cero",
+        [
+            _operacion(
+                "paid-consulta",
+                "consultation",
+                "update",
+                animal.id,
+                {"consultation_type_id": datos.consulta.id},
+                consulta["id"],
+            ),
+            _operacion(
+                "paid-vacuna",
+                "vaccine",
+                "update",
+                animal.id,
+                {"vaccine_type_id": datos.vacuna.id},
+                vacuna["id"],
+            ),
+        ],
+    )
+    assert respuesta.status_code == 200, respuesta.text
+    assert [item["status"] for item in respuesta.json()["results"]] == ["rejected"] * 2
+    db_session.expire_all()
+    assert db_session.get(Consultation, consulta["id"]).service_cost == Decimal("0.00")
+    assert db_session.get(Vaccine, vacuna["id"]).service_cost == Decimal("0.00")
+
+
+@pytest.mark.parametrize("clave", ["", "   "])
+def test_endpoints_rechazan_idempotency_key_vacia(
+    client: TestClient,
+    headers: dict[str, str],
+    clave: str,
+) -> None:
+    casos = [
+        ("post", "/clients", {"name": "Nuevo"}),
+        ("patch", "/clients/999", {}),
+        (
+            "post",
+            "/animals",
+            {
+                "owner_id": 1,
+                "specie_id": 1,
+                "breed_id": 1,
+                "color_id": 1,
+                "name": "Nuevo",
+            },
+        ),
+        ("patch", "/animals/999", {}),
+        (
+            "post",
+            "/appointments",
+            {
+                "animal_id": 1,
+                "start_at": "2030-01-01T10:00:00Z",
+                "end_at": "2030-01-01T10:30:00Z",
+            },
+        ),
+        ("patch", "/appointments/999", {}),
+        ("post", "/appointments/999/transition", {"status": "confirmed"}),
+        ("post", "/appointments/999/attend", {"consultation_type_id": 1}),
+        ("post", "/animals/999/consultations", {"consultation_type_id": 1}),
+        ("post", "/animals/999/vaccines", {"vaccine_type_id": 1}),
+        ("post", "/animals/999/exams", {"exam_name_ids": [1], "exam_type": "collect"}),
+    ]
+    for metodo, ruta, payload in casos:
+        respuesta = client.request(
+            metodo,
+            f"{API}{ruta}",
+            json=payload,
+            headers={**headers, "Idempotency-Key": clave},
+        )
+        assert respuesta.status_code == 422, (metodo, ruta, respuesta.text)
+        assert "Idempotency-Key" in respuesta.text
+
+
+def test_endpoints_guardan_idempotencia_en_la_misma_transaccion(
+    client: TestClient,
+    db_session: Session,
+    catalog_refs: dict[str, int],
+    headers: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    datos = _entorno(db_session, catalog_refs)
+    animal = datos.animal
+    cita_update = _cita(db_session, animal.id, horas=6)
+    cita_transition = _cita(db_session, animal.id, horas=8)
+    cita_attend = _cita(db_session, animal.id, horas=10)
+    inicio = (datetime.now(UTC) + timedelta(hours=12)).replace(
+        minute=0,
+        second=0,
+        microsecond=0,
+    )
+    start = inicio.isoformat()
+    end = (inicio + timedelta(minutes=30)).isoformat()
+
+    llamadas: list[object] = []
+    real = idempotency.remember
+
+    def _spy(*args, **kwargs):
+        llamadas.append(kwargs.get("commit"))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(idempotency, "remember", _spy)
+    peticiones = [
+        (
+            "post",
+            "/clients",
+            {"name": "Cliente spy", "cedula": "7777777"},
+            201,
+        ),
+        ("patch", f"/clients/{datos.cliente.id}", {"note": "spy"}, 200),
+        (
+            "post",
+            "/animals",
+            {
+                "owner_id": datos.cliente.id,
+                "specie_id": catalog_refs["specie_id"],
+                "breed_id": catalog_refs["breed_id"],
+                "color_id": catalog_refs["color_id"],
+                "name": "Animal spy",
+            },
+            201,
+        ),
+        ("patch", f"/animals/{animal.id}", {"note": "spy"}, 200),
+        (
+            "post",
+            "/appointments",
+            {
+                "animal_id": animal.id,
+                "start_at": start,
+                "end_at": end,
+            },
+            201,
+        ),
+        ("patch", f"/appointments/{cita_update.id}", {"notes": "spy"}, 200),
+        (
+            "post",
+            f"/appointments/{cita_transition.id}/transition",
+            {"status": "confirmed"},
+            200,
+        ),
+        (
+            "post",
+            f"/appointments/{cita_attend.id}/attend",
+            {"consultation_type_id": datos.consulta.id},
+            200,
+        ),
+        (
+            "post",
+            f"/animals/{animal.id}/consultations",
+            {"consultation_type_id": datos.consulta.id},
+            201,
+        ),
+        (
+            "post",
+            f"/animals/{animal.id}/vaccines",
+            {"vaccine_type_id": datos.vacuna.id},
+            201,
+        ),
+        (
+            "post",
+            f"/animals/{animal.id}/exams",
+            {"exam_name_ids": datos.examenes, "exam_type": "collect"},
+            201,
+        ),
+    ]
+    for indice, (metodo, ruta, payload, esperado) in enumerate(peticiones):
+        respuesta = client.request(
+            metodo,
+            f"{API}{ruta}",
+            json=payload,
+            headers={**headers, "Idempotency-Key": f"transaccion-{indice}"},
+        )
+        assert respuesta.status_code == esperado, (ruta, respuesta.text)
+    assert len(llamadas) == len(peticiones)
+    assert all(commit is False for commit in llamadas)
+
+
+def test_entidad_se_revierte_si_falla_el_registro_de_la_clave(
+    client: TestClient,
+    db_session: Session,
+    catalog_refs: dict[str, int],
+    headers: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    datos = _entorno(db_session, catalog_refs)
+
+    def _falla(*args, **kwargs):
+        raise RuntimeError("falla simulada de idempotencia")
+
+    monkeypatch.setattr(idempotency, "remember", _falla)
+    with pytest.raises(RuntimeError):
+        client.post(
+            f"{API}/clients",
+            json={"name": "Cliente atomico", "cedula": "8888888"},
+            headers={**headers, "Idempotency-Key": "atomico-cli"},
+        )
+    assert db_session.scalar(select(func.count()).select_from(Client)) == 1
+
+    with pytest.raises(RuntimeError):
+        client.patch(
+            f"{API}/clients/{datos.cliente.id}",
+            json={"note": "no debe persistir"},
+            headers={**headers, "Idempotency-Key": "atomico-cli-patch"},
+        )
+    db_session.expire_all()
+    assert db_session.get(Client, datos.cliente.id).note == ""
+
+    with pytest.raises(RuntimeError):
+        client.post(
+            f"{API}/animals/{datos.animal.id}/consultations",
+            json={"consultation_type_id": datos.consulta.id},
+            headers={**headers, "Idempotency-Key": "atomico-consulta"},
+        )
+    assert db_session.scalar(select(func.count()).select_from(Consultation)) == 0
+
+
+def test_sync_push_colision_de_clave_en_commit_hace_replay(
+    client: TestClient,
+    db_session: Session,
+    catalog_refs: dict[str, int],
+    headers: dict[str, str],
+    replay_ciego: Callable[[int], None],
+) -> None:
+    datos = _entorno(db_session, catalog_refs)
+    operaciones = [
+        _operacion(
+            "carrera-1",
+            "consultation",
+            "create",
+            datos.animal.id,
+            {"consultation_type_id": datos.consulta.id},
+        ),
+    ]
+    clave = "lote-carrera-1"
+    primera = _push(client, headers, clave, operaciones)
+    assert primera.status_code == 200, primera.text
+
+    replay_ciego(1)
+    segunda = _push(client, headers, clave, operaciones)
+
+    assert segunda.status_code == 200, segunda.text
+    assert segunda.json() == primera.json()
+    assert db_session.scalar(select(func.count()).select_from(Consultation)) == 1
+    assert db_session.scalar(select(func.count()).select_from(IdempotencyKey)) == 1
+
+
+def test_consulta_colision_de_clave_en_commit_hace_replay(
+    client: TestClient,
+    db_session: Session,
+    catalog_refs: dict[str, int],
+    headers: dict[str, str],
+    replay_ciego: Callable[[int], None],
+) -> None:
+    datos = _entorno(db_session, catalog_refs)
+    payload = {"consultation_type_id": datos.consulta.id}
+    encabezados = {**headers, "Idempotency-Key": "consulta-carrera-1"}
+    primera = client.post(
+        f"{API}/animals/{datos.animal.id}/consultations",
+        json=payload,
+        headers=encabezados,
+    )
+    assert primera.status_code == 201, primera.text
+
+    replay_ciego(1)
+    segunda = client.post(
+        f"{API}/animals/{datos.animal.id}/consultations",
+        json=payload,
+        headers=encabezados,
+    )
+
+    assert segunda.status_code == 201, segunda.text
+    assert segunda.json() == primera.json()
+    assert db_session.scalar(select(func.count()).select_from(Consultation)) == 1
+    assert db_session.scalar(select(func.count()).select_from(IdempotencyKey)) == 1

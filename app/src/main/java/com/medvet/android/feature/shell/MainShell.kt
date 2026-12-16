@@ -1,6 +1,8 @@
 package com.medvet.android.feature.shell
 
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Search
@@ -82,7 +84,9 @@ fun MainShell(
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
-            ModalDrawerSheet {
+            ModalDrawerSheet(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+            ) {
                 Text(
                     text = user.fullName.ifBlank { user.username },
                     style = MaterialTheme.typography.titleMedium,
@@ -112,7 +116,10 @@ fun MainShell(
                     title = { Text(stringResource(selected.labelRes)) },
                     navigationIcon = {
                         IconButton(onClick = { scope.launch { drawerState.open() } }) {
-                            Icon(Icons.Filled.Menu, contentDescription = null)
+                            Icon(
+                                Icons.Filled.Menu,
+                                contentDescription = stringResource(R.string.nav_menu),
+                            )
                         }
                     },
                     actions = {
@@ -151,6 +158,7 @@ fun MainShell(
                     if (user.hasPermission(Permissions.CLIENT_VIEW)) {
                         ClientsScreen(
                             canAdd = user.hasPermission(Permissions.CLIENT_ADD),
+                            canChange = user.hasPermission(Permissions.CLIENT_CHANGE),
                             onOpen = { localId -> navController.navigate(ClientDetailRoute(localId)) },
                             onNew = { navController.navigate(ClientFormRoute()) },
                         )
@@ -194,6 +202,7 @@ fun MainShell(
                     if (user.hasPermission(Permissions.ANIMAL_VIEW)) {
                         AnimalsScreen(
                             canAdd = user.hasPermission(Permissions.ANIMAL_ADD),
+                            canChange = user.hasPermission(Permissions.ANIMAL_CHANGE),
                             onOpen = { localId -> navController.navigate(AnimalDetailRoute(localId)) },
                             onNew = { navController.navigate(AnimalFormRoute()) },
                         )
@@ -208,6 +217,7 @@ fun MainShell(
                             canAddConsultation = user.hasPermission(Permissions.CONSULTATION_ADD),
                             canAddVaccine = user.hasPermission(Permissions.VACCINE_ADD),
                             canAddExam = user.hasPermission(Permissions.EXAM_ADD),
+                            canViewBoosters = user.canViewBoosters(),
                             onEdit = { localId -> navController.navigate(AnimalFormRoute(localId = localId)) },
                             onClose = { navController.popBackStack() },
                             onNewConsultation = { localId ->
@@ -241,7 +251,10 @@ fun MainShell(
                 }
                 composable<ExamFormRoute> {
                     if (user.hasPermission(Permissions.EXAM_ADD)) {
-                        ExamFormScreen(onDone = { navController.popBackStack() })
+                        ExamFormScreen(
+                            canQuickCreateName = user.canQuickCreateExamName(),
+                            onDone = { navController.popBackStack() },
+                        )
                     } else {
                         ForbiddenScreen()
                     }
