@@ -27,7 +27,13 @@ data class UserAccount(
         if (role == UserRole.ADMIN) return true
         return permissions.allowsPermission(permission)
     }
+
+    fun canViewBoosters(): Boolean = hasPermission(Permissions.VACCINE_VIEW)
+
+    fun canQuickCreateExamName(): Boolean = hasPermission(Permissions.EXAM_NAME_ADD)
 }
+
+fun canRetryWrite(canAdd: Boolean, canChange: Boolean): Boolean = canAdd || canChange
 
 /**
  * why: el servidor expone los permisos clinicos en plural (`services.*`) pero versiones viejas
@@ -61,6 +67,7 @@ object Permissions {
     const val VACCINE_ADD = "services.add_vaccine"
     const val EXAM_VIEW = "services.view_exam"
     const val EXAM_ADD = "services.add_exam"
+    const val EXAM_NAME_ADD = "services.add_examname"
 
     // why: cobros y series de facturacion viven en apps del servidor distintas a `services`;
     // el nombre del codename incluye el modelo (`paymentregister`, `invoiceserie`) — #14

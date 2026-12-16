@@ -4,6 +4,7 @@ import com.medvet.android.domain.model.Permissions
 import com.medvet.android.domain.model.UserAccount
 import com.medvet.android.domain.model.UserRole
 import com.medvet.android.domain.model.allowsPermission
+import com.medvet.android.domain.model.canRetryWrite
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -32,6 +33,32 @@ class PermissionsTest {
         assertEquals("services.add_vaccine", Permissions.VACCINE_ADD)
         assertEquals("services.view_exam", Permissions.EXAM_VIEW)
         assertEquals("services.add_exam", Permissions.EXAM_ADD)
+        assertEquals("services.add_examname", Permissions.EXAM_NAME_ADD)
+    }
+
+    @Test
+    fun `refuerzos y quick create de examenes siguen los permisos del servidor`() {
+        val vet = user(Permissions.VACCINE_VIEW, Permissions.EXAM_NAME_ADD)
+        val recepcion = user(Permissions.VACCINE_VIEW, Permissions.EXAM_VIEW)
+        val admin = user().copy(role = UserRole.ADMIN)
+
+        assertTrue(vet.canViewBoosters())
+        assertTrue(vet.canQuickCreateExamName())
+        assertTrue(recepcion.canViewBoosters())
+        assertFalse(recepcion.canQuickCreateExamName())
+        assertTrue(admin.canViewBoosters())
+        assertTrue(admin.canQuickCreateExamName())
+    }
+
+    @Test
+    fun `reintentar sync requiere permiso de alta o cambio`() {
+        val soloLectura = user(Permissions.CLIENT_VIEW, Permissions.ANIMAL_VIEW)
+        val soloAlta = user(Permissions.CLIENT_ADD)
+        val soloCambio = user(Permissions.CLIENT_CHANGE)
+
+        assertFalse(canRetryWrite(soloLectura.hasPermission(Permissions.CLIENT_ADD), soloLectura.hasPermission(Permissions.CLIENT_CHANGE)))
+        assertTrue(canRetryWrite(soloAlta.hasPermission(Permissions.CLIENT_ADD), soloAlta.hasPermission(Permissions.CLIENT_CHANGE)))
+        assertTrue(canRetryWrite(soloCambio.hasPermission(Permissions.CLIENT_ADD), soloCambio.hasPermission(Permissions.CLIENT_CHANGE)))
     }
 
     @Test
