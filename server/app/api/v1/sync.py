@@ -128,6 +128,10 @@ def _payload_actual(entity: Service, op: SyncOperationIn) -> dict:
     return base
 
 
+def _servicio_cobrado(entity: Service) -> bool:
+    return bool(entity.payment_id is not None or entity.invoice_id is not None or entity.paid)
+
+
 def _aplicar_consulta(
     db: Session,
     entity: Consultation,
@@ -137,6 +141,11 @@ def _aplicar_consulta(
     """Aplica un update recalculando el costo desde el catálogo (nunca del cliente)."""
     if data.date is None:
         raise _invalid("La fecha de la consulta no puede ser nula.")
+    cobrado = _servicio_cobrado(entity)
+    if cobrado and data.consultation_type_id != entity.consultation_type_id:
+        raise _invalid(
+            "El servicio está pagado o cobrado: no se puede modificar el tipo de consulta.",
+        )
     consultation_type = tipo_consulta(db, data.consultation_type_id)
     _assert_appointment_ref(
         db,
@@ -149,12 +158,18 @@ def _aplicar_consulta(
         raise _invalid("No se puede reasignar la cita de una consulta existente.")
     for campo in ConsultationIn.model_fields:
         setattr(entity, campo, getattr(data, campo))
-    entity.service_cost = consultation_type.price
+    if not cobrado:
+        entity.service_cost = consultation_type.price
 
 
 def _aplicar_vacuna(db: Session, entity: Vaccine, data: VaccineIn) -> None:
     if data.date is None:
         raise _invalid("La fecha de la vacuna no puede ser nula.")
+    cobrado = _servicio_cobrado(entity)
+    if cobrado and data.vaccine_type_id != entity.vaccine_type_id:
+        raise _invalid(
+            "El servicio está pagado o cobrado: no se puede modificar el tipo de vacuna.",
+        )
     vaccine_type = tipo_vacuna(db, data.vaccine_type_id)
     assert_vacuna_para_especie(vaccine_type, entity.animal)
     _assert_consultation_ref(db, entity.animal, data.vaccine_in_consultation_id)
@@ -162,7 +177,8 @@ def _aplicar_vacuna(db: Session, entity: Vaccine, data: VaccineIn) -> None:
     frecuencia = data.booster_frequency or entity.booster_frequency
     booster = calcular_refuerzo(data.date, frecuencia, data.booster)
     entity.vaccine_type_id = vaccine_type.id
-    entity.service_cost = vaccine_type.price
+    if not cobrado:
+        entity.service_cost = vaccine_type.price
     entity.date = data.date
     entity.vaccine_in_consultation_id = data.vaccine_in_consultation_id
     entity.lot = data.lot
@@ -175,13 +191,24 @@ def _aplicar_examen(db: Session, entity: Exam, data: ExamIn) -> None:
     if data.date is None:
         raise _invalid("La fecha del examen no puede ser nula.")
     exam_names = _load_exam_names(db, data.exam_name_ids)
-    if {row.id for row in exam_names} != {row.id for row in entity.exam_names} and entity.paid:
-        raise _invalid("El examen está pagado: no se puede modificar el listado de exámenes.")
+    cobrado = _servicio_cobrado(entity)
+    if (
+        cobrado
+        and {row.id for row in exam_names} != {row.id for row in entity.exam_names}
+    ):
+        raise _invalid(
+            "El servicio está pagado o cobrado: no se puede modificar el listado de exámenes.",
+        )
+    if cobrado and data.exam_type != entity.exam_type:
+        raise _invalid(
+            "El servicio está pagado o cobrado: no se puede modificar el tipo de examen.",
+        )
     _assert_consultation_ref(db, entity.animal, data.exam_in_consultation_id)
 
     entity.exam_names = exam_names
     entity.exam_type = data.exam_type
-    entity.service_cost = costo_examen(exam_names, data.exam_type)
+    if not cobrado:
+        entity.service_cost = costo_examen(exam_names, data.exam_type)
     entity.exam_in_consultation_id = data.exam_in_consultation_id
     entity.date = data.date
     entity.note = data.note
@@ -337,14 +364,14 @@ def sync_pull(
     opcionales y `next_cursor` solo aparece cuando queda otra página, así que un
     cliente que no los envía sigue recibiendo el volcado completo.
 
-    - `server_time` se captura ANTES de las tres consultas SQL: lo que cambie
-      mientras se lee queda con `updated_at` mayor y entra en el próximo pull.
+    - `server_time` se captura DESPUÉS de las tres consultas SQL: todo lo ya
+      visible en la transacción tiene `updated_at` menor o igual y cualquier
+      cambio posterior entra en el próximo pull.
     - `limit` acota cada colección (no el total) y el orden es `(updated_at, id)`.
     - `cursor` es opaco; al enviarlo se ignora `since` porque el cursor ya lleva
       el corte de la página anterior.
     - Cada colección se consulta solo si el rol tiene su permiso de lectura.
     """
-    server_time = datetime.now(UTC)
     estado = _decodificar_cursor(payload.cursor)
     if payload.cursor:
         since = _parse_version(estado.get("since"))
@@ -392,20 +419,24 @@ def sync_pull(
     else:
         examenes, mas_examenes = [], False
 
+    server_time = datetime.now(UTC)
     next_cursor = None
     if mas_consultas or mas_vacunas or mas_examenes:
-        marcas = {
-            clave: [iso_utc(filas[-1].updated_at), filas[-1].id] if filas else None
-            for clave, filas in (
-                ("consultation", consultas),
-                ("vaccine", vacunas),
-                ("exam", examenes),
-            )
-        }
+        previas = estado.get("after") or {}
+        marcas: dict[str, list] = {}
+        for clave, filas in (
+            ("consultation", consultas),
+            ("vaccine", vacunas),
+            ("exam", examenes),
+        ):
+            if filas:
+                marcas[clave] = [iso_utc(filas[-1].updated_at), filas[-1].id]
+            elif previas.get(clave) is not None:
+                marcas[clave] = previas[clave]
         next_cursor = _codificar_cursor(
             {
                 "since": iso_utc(since) if since is not None else None,
-                "after": {clave: valor for clave, valor in marcas.items() if valor},
+                "after": marcas,
             }
         )
 
@@ -458,7 +489,14 @@ def sync_push(
             body=body,
             commit=False,
         )
-        db.commit()
+        cached = idempotency.commit_or_replay(
+            db,
+            key=idempotency_key,
+            user_id=user.id,
+            method=request.method,
+            path=request.url.path,
+            request_hash=request_hash,
+        )
     except IntegrityError as exc:
         db.rollback()
         raise HTTPException(
@@ -469,4 +507,6 @@ def sync_push(
         db.rollback()
         raise
 
+    if cached is not None:
+        return JSONResponse(status_code=cached.status_code, content=cached.body)
     return JSONResponse(status_code=status.HTTP_200_OK, content=body)
