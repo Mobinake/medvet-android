@@ -95,6 +95,9 @@ def upgrade() -> None:
     op.create_index("ix_idempotency_keys_key", "idempotency_keys", ["key"], unique=False)
     op.create_index("ix_idempotency_keys_user_id", "idempotency_keys", ["user_id"], unique=False)
 
+    _backfill_textos_nulos()
+    _preparar_cedulas()
+
     with op.batch_alter_table("clients") as batch:
         batch.alter_column(
             "name", existing_type=sa.String(length=150), type_=sa.String(length=255), nullable=False
@@ -215,6 +218,43 @@ def upgrade() -> None:
     )
 
 
+def _backfill_textos_nulos() -> None:
+    for columna in ("cedula", "phone", "cellphone", "city", "note"):
+        op.execute(f"UPDATE clients SET {columna} = '' WHERE {columna} IS NULL")
+    for tabla, columnas in (
+        ("animals", ("microchip", "note")),
+        ("appointments", ("notes",)),
+    ):
+        for columna in columnas:
+            op.execute(f"UPDATE {tabla} SET {columna} = '' WHERE {columna} IS NULL")
+
+
+def _preparar_cedulas() -> None:
+    bind = op.get_bind()
+    recortes = (
+        bind.execute(
+            sa.text(
+                "SELECT substr(cedula, 1, 15) AS recorte FROM clients "
+                "WHERE cedula IS NOT NULL AND cedula <> '' "
+                "GROUP BY substr(cedula, 1, 15) "
+                "HAVING COUNT(*) > 1 AND MAX(length(cedula)) > 15 ORDER BY recorte"
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if recortes:
+        detalle = ", ".join(f"'{recorte}'" for recorte in recortes)
+        raise RuntimeError(
+            "No se puede acortar clients.cedula a 15 caracteres: las cédulas "
+            f"legacy colisionan al truncarse ({detalle}). Hay que resolverlas a mano."
+        )
+    op.execute(
+        "UPDATE clients SET cedula = substr(cedula, 1, 15) "
+        "WHERE cedula IS NOT NULL AND length(cedula) > 15"
+    )
+
+
 def _backfill_animal_catalogs() -> None:
     """Resuelve specie/breed/color textuales a IDs antes de aplicar NOT NULL."""
     bind = op.get_bind()
@@ -324,6 +364,15 @@ def downgrade() -> None:
         batch.alter_column("note", existing_type=sa.Text(), nullable=True)
 
     op.drop_index("ux_clients_cedula", table_name="clients")
+
+    op.execute(
+        "UPDATE clients SET name = substr(name, 1, 150) "
+        "WHERE name IS NOT NULL AND length(name) > 150"
+    )
+    op.execute(
+        "UPDATE clients SET city = substr(city, 1, 100) "
+        "WHERE city IS NOT NULL AND length(city) > 100"
+    )
 
     with op.batch_alter_table("clients") as batch:
         batch.drop_column("state")
