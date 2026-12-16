@@ -1,6 +1,7 @@
 package com.medvet.android.feature.clinical
 
 import androidx.lifecycle.SavedStateHandle
+import com.medvet.android.core.sync.SyncEngine
 import com.medvet.android.data.local.ExamCategoryEntity
 import com.medvet.android.data.local.ExamNameEntity
 import com.medvet.android.data.local.SyncStatus
@@ -19,6 +20,7 @@ import com.medvet.android.testing.FakeTimelineDao
 import com.medvet.android.testing.FakeVaccineDao
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -239,5 +241,62 @@ class ExamFormViewModelTest {
 
         assertFalse(handle.contains("draft_exam_date"))
         assertFalse(handle.contains("draft_exam_selected"))
+    }
+
+    @Test
+    fun `un nombre de examen rechazado se puede reintentar`() = runTest(dispatcher) {
+        val viewModel = viewModel()
+        viewModel.update { it.copy(quickName = "Radiografía", quickPrice = "200", quickCategoryId = 1) }
+        viewModel.quickCreate()
+        advanceUntilIdle()
+        val created = catalog.examNames.values.single { it.name == "Radiografía" }
+        pending.markTerminal(pending.rows.single().id, "Permiso insuficiente")
+
+        viewModel.retryExamName(created.localId)
+        advanceUntilIdle()
+
+        val retried = pending.rows.single()
+        assertEquals(SyncEngine.ENTITY_EXAM_NAME, retried.entityType)
+        assertEquals(created.localId, retried.entityLocalId)
+        assertFalse(retried.terminal)
+        assertNull(retried.lastError)
+    }
+
+    @Test
+    fun `un nombre de examen rechazado se puede corregir y reenviar`() = runTest(dispatcher) {
+        val viewModel = viewModel()
+        viewModel.update { it.copy(quickName = "Radiografia", quickPrice = "200", quickCategoryId = 1) }
+        viewModel.quickCreate()
+        advanceUntilIdle()
+        val created = catalog.examNames.values.single { it.name == "Radiografia" }
+        pending.markTerminal(pending.rows.single().id, "El nombre ya existe")
+
+        viewModel.editExamName(created)
+        assertEquals(created.localId, viewModel.uiState.value.editingNameId)
+        viewModel.update { it.copy(quickName = "Radiografía de tórax") }
+        viewModel.quickCreate()
+        advanceUntilIdle()
+
+        assertEquals("Radiografía de tórax", catalog.examNames.getValue(created.localId).name)
+        val op = pending.rows.single()
+        assertEquals(SyncEngine.ENTITY_EXAM_NAME, op.entityType)
+        assertFalse(op.terminal)
+        assertNull(op.lastError)
+        assertNull(viewModel.uiState.value.editingNameId)
+        assertEquals(1, catalog.examNames.values.count { it.name.contains("Radiografía") })
+    }
+
+    @Test
+    fun `los nombres rechazados exponen su error en el catalogo`() = runTest(dispatcher) {
+        val viewModel = viewModel()
+        viewModel.update { it.copy(quickName = "Radiografía", quickPrice = "200", quickCategoryId = 1) }
+        viewModel.quickCreate()
+        advanceUntilIdle()
+        val created = catalog.examNames.values.single { it.name == "Radiografía" }
+        pending.markTerminal(pending.rows.single().id, "Permiso insuficiente")
+
+        val state = viewModel.catalogState.first { it.nameErrors.isNotEmpty() }
+
+        assertEquals("Permiso insuficiente", state.nameErrors[created.localId])
     }
 }

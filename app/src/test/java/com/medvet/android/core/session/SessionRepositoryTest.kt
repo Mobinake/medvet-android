@@ -205,4 +205,42 @@ class SessionRepositoryTest {
         assertEquals(1, sync.periodicRequests)
         assertEquals(0, wiper.wipeCalls)
     }
+
+    @Test
+    fun `bootstrap con 401 borra los datos locales y limpia la sesion`() = runTest(dispatcher) {
+        seedSession()
+        api.meError = httpError(401, "{\"detail\":\"Sesión vencida\"}", "https://medvet.local/api/v1/auth/me")
+        val repository = repository()
+
+        repository.bootstrap()
+        advanceUntilIdle()
+
+        assertTrue(repository.state.value is SessionState.LoggedOut)
+        assertNull(store.stored)
+        assertNull(tokens.accessToken)
+        assertNull(tokens.refreshToken)
+        assertEquals(1, wiper.wipeCalls)
+        assertEquals(1, store.clearCalls)
+    }
+
+    @Test
+    fun `tras bootstrap con 401 el login de otro usuario no reexpone datos previos`() = runTest(dispatcher) {
+        seedSession()
+        api.meError = httpError(401, "{\"detail\":\"Sesión vencida\"}", "https://medvet.local/api/v1/auth/me")
+        val repository = repository()
+        repository.bootstrap()
+        advanceUntilIdle()
+        api.meError = null
+        api.me = FakeMedVetApi.defaultMe().copy(id = 99, username = "otro")
+
+        val result = repository.login("otro", "clave")
+        advanceUntilIdle()
+
+        assertTrue(result.isSuccess)
+        // why: previousUserId() ya es null, pero el wipe ocurrio en bootstrap y no queda nada del
+        // usuario anterior en Room ni en adjuntos — #111
+        assertEquals(1, wiper.wipeCalls)
+        val state = repository.state.value as SessionState.LoggedIn
+        assertEquals("otro", state.user.username)
+    }
 }

@@ -186,6 +186,9 @@ class AppointmentRepository @Inject constructor(
         val operation = when {
             current?.operation == SyncEngine.OP_DELETE -> SyncEngine.OP_DELETE
             pendingCreate -> SyncEngine.OP_CREATE
+            // why: una transicion fallida no es un PATCH de datos; `AppointmentUpdateDto` no lleva
+            // `status`, asi que convertirla en OP_UPDATE perdia el cambio de estado — #111
+            current?.operation == SyncEngine.OP_TRANSITION -> SyncEngine.OP_TRANSITION
             else -> SyncEngine.OP_UPDATE
         }
         enqueueSingleOp(localId, operation, reuse = current?.takeIf { it.operation == operation })
@@ -247,18 +250,18 @@ class AppointmentRepository @Inject constructor(
         operation: PendingSyncOpEntity,
         failure: ApiFailure,
     ): PushOutcome {
-        if (!failure.isServerRejection()) {
+        if (!failure.isTerminalRejection()) {
             pendingOpDao.markAttempt(operation.id, failure.message)
             return PushOutcome.Deferred
         }
-        // why: una cita nueva rechazada con 409 (solapamiento) no existe en el servidor; dejarla
-        // como FAILED_CONFLICT la mostraba como fantasma en la agenda — #48
-        if (failure is ApiFailure.Conflict && entity.serverId == null) {
+        // why: una cita nueva rechazada (409 o 422) no existe en el servidor; dejarla como
+        // FAILED_CONFLICT la mostraba como fantasma en la agenda — #48/#111
+        if (entity.serverId == null && failure.clearsRejectedCreation()) {
             pendingOpDao.deleteForEntity(entity.localId)
             dao.delete(entity.localId)
             return PushOutcome.Rejected(failure)
         }
-        pendingOpDao.markAttempt(operation.id, failure.message)
+        pendingOpDao.markTerminal(operation.id, failure.message)
         if (failure is ApiFailure.Conflict || failure is ApiFailure.Validation) {
             dao.markStatus(entity.localId, SyncStatus.FAILED_CONFLICT)
         }
@@ -270,11 +273,12 @@ class AppointmentRepository @Inject constructor(
         operation: PendingSyncOpEntity,
         failure: ApiFailure,
     ): Result<Unit> {
-        pendingOpDao.markAttempt(operation.id, failure.message)
-        if (!failure.isServerRejection()) {
+        if (!failure.isTerminalRejection()) {
+            pendingOpDao.markAttempt(operation.id, failure.message)
             scheduler.requestSync()
             return Result.success(Unit)
         }
+        pendingOpDao.markTerminal(operation.id, failure.message)
         if (failure is ApiFailure.Conflict || failure is ApiFailure.Validation) {
             dao.get(existing.localId)?.let { current ->
                 dao.upsert(current.copy(syncStatus = SyncStatus.FAILED_CONFLICT))
@@ -304,7 +308,7 @@ class AppointmentRepository @Inject constructor(
             idempotencyKey = previous?.idempotencyKey ?: UUID.randomUUID().toString(),
             createdAt = previous?.createdAt ?: System.currentTimeMillis(),
             attempts = previous?.attempts ?: 0,
-            lastError = previous?.lastError,
+            lastError = null,
         )
         pendingOpDao.deleteForEntity(localId)
         pendingOpDao.insert(op)
@@ -321,6 +325,14 @@ class AppointmentRepository @Inject constructor(
         -> true
         else -> false
     }
+
+    /** Un 401 es transitorio (sesion vencida) y se reintenta cuando el login se renueve. */
+    private fun ApiFailure.isTerminalRejection(): Boolean =
+        isServerRejection() && this !is ApiFailure.Unauthorized
+
+    /** Rechazos que garantizan que la cita nueva nunca quedo creada en el servidor. */
+    private fun ApiFailure.clearsRejectedCreation(): Boolean =
+        this is ApiFailure.Conflict || this is ApiFailure.Validation
 
     private sealed interface PushOutcome {
         data object Synced : PushOutcome

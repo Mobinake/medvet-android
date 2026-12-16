@@ -15,6 +15,8 @@ import com.medvet.android.testing.FakeTimelineDao
 import com.medvet.android.testing.FakeVaccineDao
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -89,5 +91,53 @@ class ClinicalRepositoryRetryTest {
 
         assertEquals(2, pending.rows.size)
         assertTrue(pending.rows.any { it.entityType == SyncEngine.ENTITY_EXAM_ATTACHMENT })
+    }
+
+    @Test
+    fun `retry de un examen con server id reencola solo el adjunto sin duplicar el examen`() = runBlocking {
+        exams.rows["examen-1"] = ExamEntity(
+            localId = "examen-1",
+            serverId = 10,
+            animalLocalId = "animal-1",
+            date = "2026-12-09",
+            examType = "collect",
+            syncStatus = SyncStatus.FAILED_CONFLICT,
+            attachmentName = "adjunto.pdf",
+            attachmentLocalPath = "/privado/adjunto.pdf",
+        )
+        pending.insert(terminalOp(SyncEngine.ENTITY_EXAM, "examen-1"))
+        pending.insert(terminalOp(SyncEngine.ENTITY_EXAM_ATTACHMENT, "examen-1"))
+
+        repository.retry(SyncEngine.ENTITY_EXAM, "examen-1")
+
+        val row = exams.rows.getValue("examen-1")
+        assertEquals(10, row.serverId)
+        assertEquals(SyncStatus.PENDING_UPDATE, row.syncStatus)
+        assertTrue(pending.rows.none { it.entityType == SyncEngine.ENTITY_EXAM })
+        val attachment = pending.rows.single()
+        assertEquals(SyncEngine.ENTITY_EXAM_ATTACHMENT, attachment.entityType)
+        assertEquals(SyncEngine.OP_CREATE, attachment.operation)
+        assertFalse(attachment.terminal)
+        assertNull(attachment.lastError)
+        assertTrue(scheduler.requests >= 1)
+    }
+
+    @Test
+    fun `retry de un examen con server id y sin adjunto pendiente limpia el conflicto`() = runBlocking {
+        exams.rows["examen-1"] = ExamEntity(
+            localId = "examen-1",
+            serverId = 10,
+            animalLocalId = "animal-1",
+            date = "2026-12-09",
+            examType = "collect",
+            syncStatus = SyncStatus.FAILED_CONFLICT,
+            attachmentUploaded = true,
+        )
+        pending.insert(terminalOp(SyncEngine.ENTITY_EXAM, "examen-1"))
+
+        repository.retry(SyncEngine.ENTITY_EXAM, "examen-1")
+
+        assertEquals(SyncStatus.SYNCED, exams.rows.getValue("examen-1").syncStatus)
+        assertTrue(pending.rows.isEmpty())
     }
 }
