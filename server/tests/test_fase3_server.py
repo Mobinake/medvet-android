@@ -371,7 +371,7 @@ def test_refuerzo_calculado_y_personalizado(
 ) -> None:
     datos = _entorno(db_session, catalog_refs, frecuencia="30d")
     animal = datos.animal
-    tipo = datos.consulta
+    tipo = datos.vacuna
 
     por_defecto = client.post(
         f"{API}/animals/{animal.id}/vaccines",
@@ -419,7 +419,7 @@ def test_boosters_filtra_vivos_y_vencidos(
     datos = _entorno(db_session, catalog_refs, frecuencia="custom")
     animal = datos.animal
     cliente = datos.cliente
-    tipo = datos.consulta
+    tipo = datos.vacuna
 
     hoy = datetime.now(UTC).date()
     for delta in (-5, 10, 400):
@@ -871,8 +871,9 @@ def test_sync_create_ignora_los_timestamps_del_cliente(
     assert guardada is not None
     # La fecha de negocio del cliente sí se respeta; los timestamps no.
     assert guardada.date == date(2026, 1, 5)
-    assert guardada.created_at > datetime(2026, 1, 6)
-    assert guardada.updated_at > datetime(2026, 1, 6)
+    umbral = datetime(2026, 1, 6)
+    assert naive_utc(guardada.created_at) > umbral
+    assert naive_utc(guardada.updated_at) > umbral
     version_servidor = _texto_iso(guardada.updated_at)
 
     actualizada = client.post(

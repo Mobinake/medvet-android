@@ -1,9 +1,10 @@
+import os
 import secrets
 from collections.abc import Callable, Generator
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -12,9 +13,74 @@ from app.core.security import hash_password
 from app.main import create_app
 from app.models.user import User, UserRole
 
+_POSTGRES_PREFIXES = ("postgres://", "postgresql://", "postgresql+psycopg://")
+
+
+def _postgres_url() -> str | None:
+    """URL normalizada cuando DATABASE_URL apunta a PostgreSQL; None en otro caso.
+
+    Se lee una sola vez al importar el conftest para que tests que cambian
+    DATABASE_URL con monkeypatch (p. ej. la migración SQLite) no alteren la
+    suite principal.
+    """
+    raw = os.environ.get("DATABASE_URL", "").strip()
+    if not raw.startswith(_POSTGRES_PREFIXES):
+        return None
+    if raw.startswith("postgres://"):
+        return "postgresql+psycopg://" + raw.removeprefix("postgres://")
+    if raw.startswith("postgresql://"):
+        return "postgresql+psycopg://" + raw.removeprefix("postgresql://")
+    return raw
+
+
+POSTGRES_URL = _postgres_url()
+
+
+@pytest.fixture(scope="session")
+def pg_engine():
+    """Engine PostgreSQL compartido; el esquema se arma una vez por sesión."""
+    if POSTGRES_URL is None:
+        yield None
+        return
+    engine = create_engine(POSTGRES_URL, pool_pre_ping=True)
+    # why: en CI el schema ya lo creó `alembic upgrade head`; create_all sólo
+    # completa una base local vacía. El TRUNCATE deja la base limpia entre
+    # corridas sin tirar el esquema migrado — #103
+    Base.metadata.create_all(bind=engine)
+    tables = ", ".join(f'"{table.name}"' for table in Base.metadata.sorted_tables)
+    with engine.begin() as connection:
+        connection.execute(text(f"TRUNCATE TABLE {tables} RESTART IDENTITY CASCADE"))
+    try:
+        yield engine
+    finally:
+        with engine.begin() as connection:
+            connection.execute(text(f"TRUNCATE TABLE {tables} RESTART IDENTITY CASCADE"))
+        engine.dispose()
+
 
 @pytest.fixture()
-def db_session() -> Generator[Session, None, None]:
+def db_session(pg_engine) -> Generator[Session, None, None]:
+    if pg_engine is not None:
+        connection = pg_engine.connect()
+        transaction = connection.begin()
+        # why: cada test corre dentro de una transacción externa con savepoints,
+        # así los commit() del código de producción se revierten al terminar y
+        # un test no ve los datos del anterior — #103
+        session = Session(
+            bind=connection,
+            autoflush=False,
+            autocommit=False,
+            expire_on_commit=False,
+            join_transaction_mode="create_savepoint",
+        )
+        try:
+            yield session
+        finally:
+            session.close()
+            transaction.rollback()
+            connection.close()
+        return
+
     engine = create_engine(
         "sqlite://",
         connect_args={"check_same_thread": False},
@@ -213,8 +279,8 @@ def invitado_user(db_session: Session, invitado_password: str) -> User:
 def replay_ciego(monkeypatch: pytest.MonkeyPatch) -> Callable[[int], None]:
     """Deja ciegas las primeras N lecturas de `idempotency.replay` del request.
 
-    why: la carrera entre el replay y el `SELECT ... FOR UPDATE` sólo ocurre con
-    READ COMMITTED de PostgreSQL y los tests corren en SQLite; leer el replay
+    why: la carrera entre el replay y el `SELECT ... FOR UPDATE` ocurre con
+    READ COMMITTED de PostgreSQL y también en SQLite; leer el replay
     como si la otra transacción todavía no hubiera confirmado la clave permite
     verificar de forma determinista que el endpoint la re-evalúa tras el lock — #74
     """
@@ -234,4 +300,3 @@ def replay_ciego(monkeypatch: pytest.MonkeyPatch) -> Callable[[int], None]:
         monkeypatch.setattr(idempotency, "replay", _replay)
 
     return _configurar
-
