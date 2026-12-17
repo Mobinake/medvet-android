@@ -3,6 +3,7 @@ package com.medvet.android.feature.dashboard
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.medvet.android.core.network.ConnectivityObserver
 import com.medvet.android.data.local.AnimalEntity
 import com.medvet.android.data.local.AppointmentEntity
 import com.medvet.android.data.local.PendingSyncOpEntity
@@ -93,6 +94,14 @@ private data class Viewer(
 
 private data class DayQuery(val date: LocalDate, val nowMillis: Long, val viewer: Viewer)
 
+private data class DashboardSources(
+    val appointments: List<AppointmentEntity>,
+    val next: List<AppointmentEntity>,
+    val pending: Int,
+    val animalRows: List<AnimalEntity>,
+    val failedOps: List<PendingSyncOpEntity>,
+)
+
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class DashboardViewModel @Inject constructor(
@@ -102,6 +111,7 @@ class DashboardViewModel @Inject constructor(
     // why: el instante del reloj se inyecta para que la ventana de `next` no dependa de la hora
     // real de ejecucion (el test fallaba entre las 00:00 y las 08:00) — #94
     private val clock: Clock,
+    private val connectivity: ConnectivityObserver,
 ) : ViewModel() {
     private val dateEpochDay = savedStateHandle.getStateFlow(KEY_DATE, LocalDate.now(clock).toEpochDay())
     private val nowMillis = MutableStateFlow(clock.millis())
@@ -123,7 +133,17 @@ class DashboardViewModel @Inject constructor(
                 animals.observe(""),
                 repository.observeFailedOps(),
             ) { appointments, next, pending, animalRows, failedOps ->
-                buildState(query, appointments, next, pending, animalRows, failedOps)
+                DashboardSources(appointments, next, pending, animalRows, failedOps)
+            }.combine(connectivity.isOnline) { sources, online ->
+                buildState(
+                    query,
+                    sources.appointments,
+                    sources.next,
+                    sources.pending,
+                    sources.animalRows,
+                    sources.failedOps,
+                    offline = !online,
+                )
             }
         }.stateIn(viewModelScope, SharingStarted.Eagerly, DashboardUiState())
 
@@ -175,6 +195,7 @@ class DashboardViewModel @Inject constructor(
         pending: Int,
         animalRows: List<AnimalEntity>,
         failedOps: List<PendingSyncOpEntity>,
+        offline: Boolean,
     ): DashboardUiState {
         val professionalId = query.viewer.professionalId
         val inScope = { appointment: AppointmentEntity ->
@@ -216,7 +237,7 @@ class DashboardViewModel @Inject constructor(
             },
             pending = pending,
             conflicts = failedOps.count { it.terminal },
-            offline = failedOps.isNotEmpty(),
+            offline = offline,
             canView = query.viewer.canView,
             canAdd = query.viewer.canAdd,
             canChange = query.viewer.canChange,
