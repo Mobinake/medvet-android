@@ -1,0 +1,36 @@
+name: Nueva funcionalidad o mejora
+description: Propón una nueva funcionalidad, mejora técnica o cambio de arquitectura
+title: "[Feat]: "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: component
+    attributes:
+      label: Componente
+      description: ¿A qué área del proyecto aplica esta propuesta?
+      options:
+        - Android
+        - Server
+        - CI & Release
+        - Docs
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Objetivo y contexto
+      description: Describe qué se busca lograr y por qué es necesario.
+    validations:
+      required: true
+
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Criterios de aceptación
+      description: Lista las condiciones concretas que deben cumplirse para considerar la tarea terminada.
+      placeholder: |
+        - [ ] Criterio 1
+        - [ ] Criterio 2
+    validations:
+      required: true

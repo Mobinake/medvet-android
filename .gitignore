@@ -16,7 +16,7 @@ media/
 .env.*
 !.env.example
 
-# Android / Gradle (futuro cliente)
+# Android / Gradle
 .gradle/
 build/
 */build/
@@ -41,3 +41,7 @@ Thumbs.db
 # Artefactos locales de gates y KGP
 artifacts/
 .kotlin/
+
+# Artefactos temporales de release
+release-assets/
+SHA256SUMS.txt
