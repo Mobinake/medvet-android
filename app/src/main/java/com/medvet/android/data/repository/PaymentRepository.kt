@@ -47,8 +47,30 @@ object PaymentMath {
     fun parseMoney(value: String?): BigDecimal =
         value?.trim()?.replace(',', '.')?.toBigDecimalOrNull() ?: BigDecimal.ZERO
 
+    /**
+     * Valor de maquina para payloads y rutas (`95000.00`).
+     * why: el contrato HTTP y los parsers siguen esperando decimal plano; la unica salida visible
+     * al usuario pasa por [formatGs] — #142
+     */
     fun formatMoney(value: BigDecimal): String =
         value.setScale(2, RoundingMode.HALF_UP).toPlainString()
+
+    /**
+     * Formato Guaranies para pantalla (`₲ 1.500.000`, `₲ 1.500.000,50`).
+     * why: el guaraní no usa centavos en la práctica cotidiana; `.00` se omite y los decimales
+     * reales se separan con coma — #142
+     */
+    fun formatGs(value: BigDecimal): String {
+        val normalized = value.setScale(2, RoundingMode.HALF_UP)
+        val negative = normalized.signum() < 0
+        val plain = normalized.abs().toPlainString()
+        val integer = plain.substringBefore('.').reversed().chunked(3).joinToString(".").reversed()
+        val decimals = plain.substringAfter('.', "00")
+        val number = if (decimals == "00") integer else "$integer,$decimals"
+        return "₲ " + if (negative) "-$number" else number
+    }
+
+    fun formatGs(value: String): String = formatGs(parseMoney(value))
 
     fun totalFinal(total: BigDecimal, adjustment: BigDecimal?): BigDecimal =
         total.setScale(2, RoundingMode.HALF_UP)

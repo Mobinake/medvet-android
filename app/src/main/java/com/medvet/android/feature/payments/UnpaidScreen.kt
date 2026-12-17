@@ -1,16 +1,19 @@
 package com.medvet.android.feature.payments
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -82,6 +85,16 @@ fun UnpaidScreen(
         state.selectionErrorRes?.let { res ->
             Text(text = stringResource(res), color = MaterialTheme.colorScheme.error)
         }
+        if (state.loading) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                Text(stringResource(R.string.payment_unpaid_loading))
+            }
+        }
         if (state.services.isEmpty() && !state.loading) {
             Text(stringResource(R.string.payment_empty))
         }
@@ -105,7 +118,7 @@ fun UnpaidScreen(
                 text = stringResource(
                     R.string.payment_selected_summary,
                     state.selected.size,
-                    state.selectedTotal,
+                    PaymentMath.formatGs(state.selectedTotal),
                 ),
                 style = MaterialTheme.typography.titleSmall,
             )
@@ -144,17 +157,21 @@ private fun UnpaidRow(
     onToggle: () -> Unit,
     onOpenPayment: (Int) -> Unit,
 ) {
-    Card(modifier = Modifier.fillMaxWidth()) {
+    val settled = row.paymentId != null
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = !settled, onClick = onToggle),
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            val settled = row.paymentId != null
             Checkbox(
                 checked = selected,
-                onCheckedChange = if (settled) null else { { onToggle() } },
+                onCheckedChange = null,
                 enabled = !settled,
             )
             Column(modifier = Modifier.weight(1f)) {
@@ -166,19 +183,24 @@ private fun UnpaidRow(
                     text = "${row.date} · ${row.clientName}",
                     style = MaterialTheme.typography.bodySmall,
                 )
-                Text(
-                    text = PaymentMath.formatMoney(PaymentMath.parseMoney(row.serviceCost)),
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                row.installment?.let { installment ->
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Text(
-                        text = stringResource(
-                            R.string.payment_detail_installments,
-                            row.paidInstallments,
-                            installment,
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
+                        text = PaymentMath.formatGs(row.serviceCost),
+                        style = MaterialTheme.typography.bodyMedium,
                     )
+                    row.installment?.let { installment ->
+                        Text(
+                            text = stringResource(
+                                R.string.payment_unpaid_installments,
+                                row.paidInstallments,
+                                installment,
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
                 }
             }
             row.paymentId?.let { paymentId ->

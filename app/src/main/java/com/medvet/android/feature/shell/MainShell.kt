@@ -374,6 +374,7 @@ fun MainShell(
                     if (user.hasPermission(Permissions.PAYMENT_ADD)) {
                         ChargeScreen(
                             canAddMethod = user.hasPermission(Permissions.PAYMENT_METHOD_ADD),
+                            canCharge = user.hasPermission(Permissions.PAYMENT_ADD),
                             onClose = { navController.popBackStack() },
                             onOpenPayment = { paymentId ->
                                 navController.navigate(PaymentDetailRoute(paymentId)) {
