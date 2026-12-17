@@ -28,6 +28,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -304,11 +305,20 @@ fun AgendaScreen(
     canChange: Boolean,
     onOpen: (String) -> Unit,
     onNew: (String) -> Unit,
+    initialDate: String? = null,
+    initialStatus: String? = null,
     viewModel: AgendaViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val refreshing by viewModel.refreshing.collectAsStateWithLifecycle()
     val newAppointmentDescription = stringResource(R.string.fab_new_appointment)
+
+    LaunchedEffect(initialDate, initialStatus) {
+        initialDate?.let { raw ->
+            runCatching { LocalDate.parse(raw) }.getOrNull()?.let(viewModel::setDate)
+        }
+        initialStatus?.let(viewModel::setStatusFilter)
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         RefreshableContent(

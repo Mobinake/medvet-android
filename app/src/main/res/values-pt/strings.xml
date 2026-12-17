@@ -125,6 +125,13 @@
     <string name="dashboard_no_next">Não há próximas consultas.</string>
     <string name="dashboard_previous_day">Dia anterior</string>
     <string name="dashboard_next_day">Próximo dia</string>
+    <string name="dashboard_today">Hoje</string>
+    <string name="dashboard_pick_date">Escolher data</string>
+    <string name="dashboard_quick_actions">Acessos rápidos</string>
+    <string name="dashboard_kpi_open">Ver %1$s na Agenda</string>
+    <string name="dashboard_offline_notice">Sem conexão: são mostrados os dados salvos no dispositivo.</string>
+    <string name="dashboard_empty_title">Painel indisponível para o seu papel</string>
+    <string name="dashboard_empty_body">Seu papel não tem permissão para ver as consultas do dia. Você pode usar os acessos disponíveis.</string>
     <string name="agenda_day">Dia</string>
     <string name="agenda_week">Semana</string>
     <string name="agenda_previous">Anterior</string>

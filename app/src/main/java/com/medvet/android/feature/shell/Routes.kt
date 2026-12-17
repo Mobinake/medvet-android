@@ -39,7 +39,7 @@ data class ExamFormRoute(val animalLocalId: String)
 data object BoostersRoute
 
 @Serializable
-data object AgendaRoute
+data class AgendaRoute(val status: String? = null, val date: String? = null)
 
 @Serializable
 data class AppointmentDetailRoute(val localId: String)

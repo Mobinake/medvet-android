@@ -125,6 +125,13 @@
     <string name="dashboard_no_next">No hay próximas citas.</string>
     <string name="dashboard_previous_day">Día anterior</string>
     <string name="dashboard_next_day">Día siguiente</string>
+    <string name="dashboard_today">Hoy</string>
+    <string name="dashboard_pick_date">Elegir fecha</string>
+    <string name="dashboard_quick_actions">Accesos rápidos</string>
+    <string name="dashboard_kpi_open">Ver %1$s en Agenda</string>
+    <string name="dashboard_offline_notice">Sin conexión: se muestran los datos guardados en el dispositivo.</string>
+    <string name="dashboard_empty_title">Panel no disponible para tu rol</string>
+    <string name="dashboard_empty_body">Tu rol no tiene permiso para ver las citas del día. Podés usar los accesos disponibles.</string>
     <string name="agenda_day">Día</string>
     <string name="agenda_week">Semana</string>
     <string name="agenda_previous">Anterior</string>
