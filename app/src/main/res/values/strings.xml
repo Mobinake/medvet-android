@@ -122,6 +122,9 @@
     <string name="agenda_previous">Anterior</string>
     <string name="agenda_next">Siguiente</string>
     <string name="agenda_empty">Sin citas en este rango.</string>
+    <string name="agenda_today">Hoy</string>
+    <string name="agenda_week_range">%1$s – %2$s</string>
+    <string name="agenda_tutor">Tutor: %1$s</string>
     <string name="appointment_status_pending">Pendiente</string>
     <string name="appointment_status_confirmed">Confirmada</string>
     <string name="appointment_status_in_consultation">En consulta</string>
@@ -137,14 +140,21 @@
     <string name="field_date">Fecha</string>
     <string name="field_start_time">Inicio</string>
     <string name="field_end_time">Fin</string>
-    <string name="field_professional">ID profesional (opcional)</string>
-    <string name="appointment_confirm">Confirmar</string>
+    <string name="field_professional">Profesional</string>
+    <string name="professional_none">Sin asignar</string>
+    <string name="professional_unknown">Profesional #%1$s</string>
+    <string name="appointment_confirm">Confirmar cita</string>
     <string name="appointment_start_consultation">Iniciar consulta</string>
+    <string name="appointment_finish_attention">Finalizar atención</string>
+    <string name="appointment_action_no_show">Marcar no presentado</string>
     <string name="appointment_cancel">Cancelar cita</string>
     <string name="appointment_no_show">No show</string>
+    <string name="appointment_view_animal">Ver ficha del animal</string>
     <string name="appointment_closed_notice">La cita está cerrada: no admite cambios de estado. Para reagendar, creá una cita nueva.</string>
     <string name="appointment_transition_confirm">¿Aplicar el estado «%1$s» a esta cita?</string>
     <string name="appointment_overlap">Horario ocupado</string>
+    <string name="appointment_overlap_detail">Otra cita ya ocupa ese horario. Ajustá el inicio o el fin para continuar.</string>
+    <string name="appointment_overlap_save">Guardar con nuevo horario</string>
     <string name="appointment_invalid_time">La hora de fin debe ser posterior a la de inicio.</string>
     <string name="appointment_saved">Cita guardada.</string>
 
