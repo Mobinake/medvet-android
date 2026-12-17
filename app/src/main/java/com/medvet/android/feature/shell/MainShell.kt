@@ -351,10 +351,14 @@ fun MainShell(
                             canEdit = user.hasPermission(Permissions.APPOINTMENT_CHANGE),
                             canDelete = user.hasPermission(Permissions.APPOINTMENT_DELETE),
                             canAttend = user.hasPermission(Permissions.CONSULTATION_ADD),
+                            canOpenAnimal = user.hasPermission(Permissions.ANIMAL_VIEW),
                             onEdit = { localId ->
                                 navController.navigate(AppointmentFormRoute(localId = localId))
                             },
                             onDeleted = { navController.popBackStack() },
+                            onOpenAnimal = { animalLocalId ->
+                                navController.navigate(AnimalDetailRoute(animalLocalId))
+                            },
                             onAttend = { animalLocalId, appointmentLocalId ->
                                 navController.navigate(
                                     ConsultationFormRoute(

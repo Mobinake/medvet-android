@@ -22,3 +22,11 @@ fun appointmentTimeLabel(epochMillis: Long): String =
     Instant.ofEpochMilli(epochMillis)
         .atZone(ZoneId.systemDefault())
         .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+
+fun appointmentClockLabel(epochMillis: Long, zone: ZoneId = ZoneId.systemDefault()): String =
+    Instant.ofEpochMilli(epochMillis)
+        .atZone(zone)
+        .format(DateTimeFormatter.ofPattern("HH:mm"))
+
+fun appointmentTimeRangeLabel(startAt: Long, endAt: Long): String =
+    "${appointmentClockLabel(startAt)} - ${appointmentClockLabel(endAt)}"

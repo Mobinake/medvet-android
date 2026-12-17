@@ -122,6 +122,9 @@
     <string name="agenda_previous">Anterior</string>
     <string name="agenda_next">Próximo</string>
     <string name="agenda_empty">Sem consultas neste período.</string>
+    <string name="agenda_today">Hoje</string>
+    <string name="agenda_week_range">%1$s – %2$s</string>
+    <string name="agenda_tutor">Tutor: %1$s</string>
     <string name="appointment_status_pending">Pendente</string>
     <string name="appointment_status_confirmed">Confirmada</string>
     <string name="appointment_status_in_consultation">Em consulta</string>
@@ -137,14 +140,21 @@
     <string name="field_date">Data</string>
     <string name="field_start_time">Início</string>
     <string name="field_end_time">Fim</string>
-    <string name="field_professional">ID do profissional (opcional)</string>
-    <string name="appointment_confirm">Confirmar</string>
+    <string name="field_professional">Profissional</string>
+    <string name="professional_none">Sem atribuir</string>
+    <string name="professional_unknown">Profissional #%1$s</string>
+    <string name="appointment_confirm">Confirmar consulta</string>
     <string name="appointment_start_consultation">Iniciar consulta</string>
+    <string name="appointment_finish_attention">Finalizar atendimento</string>
+    <string name="appointment_action_no_show">Marcar como não compareceu</string>
     <string name="appointment_cancel">Cancelar consulta</string>
     <string name="appointment_no_show">Não compareceu</string>
+    <string name="appointment_view_animal">Ver ficha do animal</string>
     <string name="appointment_closed_notice">A consulta está fechada: não admite mudanças de estado. Para reagendar, crie uma consulta nova.</string>
     <string name="appointment_transition_confirm">Aplicar o estado «%1$s» a esta consulta?</string>
     <string name="appointment_overlap">Horário ocupado</string>
+    <string name="appointment_overlap_detail">Outra consulta já ocupa esse horário. Ajuste o início ou o fim para continuar.</string>
+    <string name="appointment_overlap_save">Salvar com novo horário</string>
     <string name="appointment_invalid_time">A hora de fim deve ser posterior à de início.</string>
     <string name="appointment_saved">Consulta salva.</string>
 
