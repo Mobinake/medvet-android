@@ -118,4 +118,19 @@ class StockCatalogViewModelTest {
         // why: el refresco trae todo el catalogo activo y el filtro de categoria se aplica en Room — #16
         assertEquals(listOf<Int?>(null), api.productCategories.distinct())
     }
+
+    @Test
+    fun `el escaner busca por codigo de barras`() = runTest {
+        api.products = listOf(
+            productDto(id = 1, name = "Amoxicilina", barcode = "7791234567890"),
+            productDto(id = 2, name = "Ivermectina", barcode = "7790000000001"),
+        )
+        val viewModel = StockCatalogViewModel(repository, SavedStateHandle())
+        advanceUntilIdle()
+
+        viewModel.onQueryChange("7791234567890")
+        advanceUntilIdle()
+
+        assertEquals(listOf(1), viewModel.state.value.products.map { it.id })
+    }
 }

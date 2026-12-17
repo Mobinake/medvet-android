@@ -14,6 +14,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -22,6 +23,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -36,9 +40,20 @@ fun StockProductFormScreen(
     viewModel: StockProductFormViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    var scanning by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(state.saved) {
         if (state.saved) onDone()
+    }
+
+    if (scanning) {
+        BarcodeScannerDialog(
+            onDismiss = { scanning = false },
+            onScanned = { code ->
+                scanning = false
+                viewModel.onBarcodeChange(code)
+            },
+        )
     }
 
     Column(
@@ -93,12 +108,12 @@ fun StockProductFormScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             state.categories.forEach { category ->
-                OutlinedButton(
+                FilterChip(
+                    selected = state.categoryId == category.id,
                     onClick = { viewModel.selectCategory(category.id) },
-                    enabled = !state.loading && state.categoryId != category.id,
-                ) {
-                    Text(category.name)
-                }
+                    enabled = !state.loading,
+                    label = { Text(category.name) },
+                )
             }
         }
 
@@ -108,12 +123,12 @@ fun StockProductFormScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             state.units.forEach { unit ->
-                OutlinedButton(
+                FilterChip(
+                    selected = state.unitId == unit.id,
                     onClick = { viewModel.selectUnit(unit.id) },
-                    enabled = !state.loading && state.unitId != unit.id,
-                ) {
-                    Text(unit.name)
-                }
+                    enabled = !state.loading,
+                    label = { Text(unit.name) },
+                )
             }
         }
 
@@ -175,14 +190,23 @@ fun StockProductFormScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        OutlinedTextField(
-            value = state.barcode,
-            onValueChange = viewModel::onBarcodeChange,
-            enabled = !state.loading,
-            label = { Text(stringResource(R.string.stock_field_barcode)) },
-            singleLine = true,
+        Row(
             modifier = Modifier.fillMaxWidth(),
-        )
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            OutlinedTextField(
+                value = state.barcode,
+                onValueChange = viewModel::onBarcodeChange,
+                enabled = !state.loading,
+                label = { Text(stringResource(R.string.stock_field_barcode)) },
+                singleLine = true,
+                modifier = Modifier.weight(1f),
+            )
+            OutlinedButton(onClick = { scanning = true }, enabled = !state.loading) {
+                Text(stringResource(R.string.stock_scan_button))
+            }
+        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,

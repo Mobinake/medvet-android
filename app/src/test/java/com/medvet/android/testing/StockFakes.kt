@@ -239,7 +239,8 @@ class FakeInventoryDao : InventoryDao {
                 row.active &&
                     (query.isBlank() ||
                         row.name.contains(query, ignoreCase = true) ||
-                        row.categoryName.contains(query, ignoreCase = true)) &&
+                        row.categoryName.contains(query, ignoreCase = true) ||
+                        row.barcode.orEmpty().contains(query, ignoreCase = true)) &&
                     (categoryId == null || row.categoryId == categoryId)
             }
         }

@@ -528,8 +528,14 @@ fun MainShell(
                 composable<StockAlertsRoute> {
                     if (user.hasPermission(Permissions.INVENTORY_VIEW)) {
                         StockAlertsScreen(
+                            canMove = user.hasPermission(Permissions.INVENTORY_MOVEMENT_ADD),
                             onOpenProduct = { productId ->
                                 navController.navigate(StockDetailRoute(productId))
+                            },
+                            onNewEntry = { productId ->
+                                navController.navigate(
+                                    StockMovementRoute(productId = productId, movementType = "entry"),
+                                )
                             },
                         )
                     } else {

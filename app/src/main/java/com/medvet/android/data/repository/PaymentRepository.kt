@@ -71,7 +71,6 @@ object PaymentMath {
     }
 
     fun formatGs(value: String): String = formatGs(parseMoney(value))
-
     fun totalFinal(total: BigDecimal, adjustment: BigDecimal?): BigDecimal =
         total.setScale(2, RoundingMode.HALF_UP)
             .add(adjustment ?: BigDecimal.ZERO)
