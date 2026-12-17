@@ -15,7 +15,7 @@ class Settings(BaseSettings):
     )
 
     app_name: str = "medvet-android-api"
-    app_version: str = "0.1.0"
+    app_version: str = "1.0.0"
     environment: str = "development"
 
     database_url: str = "sqlite:///./medvet_dev.db"

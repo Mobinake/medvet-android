@@ -49,7 +49,11 @@ Plan incremental por fases para construir el cliente Android nativo y expandir e
   - Generación/compartición de PDFs locales (`PdfDocument` + `FileProvider`) y notificaciones locales (`POST_NOTIFICATIONS`).
 
 ## Fase 5 — Calidad, Hardening y Release
-**Estado: completada.**
+**Estado: completada — preparación `v1.0.0` lista para release.**
 - Suite de unit tests JVM/Robolectric (`ViewModel` + `Repository` con fakes y `kotlinx-coroutines-test`), tests de migraciones Room (`RoomMigrationTest`), tests de UI Compose (`LoginScreenTest` instrumentado) y suite FastAPI que corre contra PostgreSQL cuando `DATABASE_URL` apunta a Postgres. En CI (`.github/workflows/ci.yml`) el job `server` levanta un service `postgres:18` y define `DATABASE_URL`, y `server/tests/conftest.py` usa ese engine PostgreSQL con transacciones/savepoints; en local sin `DATABASE_URL` de Postgres la misma suite corre sobre SQLite en memoria.
 - Pruebas reales de rotación, *Process Death* (`adb shell am kill`) y modo avión.
 - Configuración R8/ProGuard, firma de keystore fuera de Git y generación de APK/AAB `release` validado en dispositivo físico (ver `docs/RELEASE.md`).
+- **Preparación de `v1.0.0`:**
+  - Versión alineada a `1.0.0` en `app/build.gradle.kts` (`versionName = "1.0.0"`, `versionCode = 1`) y `server/app/core/config.py` (`app_version = "1.0.0"`), documentada en `CHANGELOG.md` y `docs/RELEASE.md` (issue #175).
+  - Pipeline automatizado de **GitHub Releases** (`.github/workflows/release.yml`) para compilar, firmar, verificar (`apksigner`, `aapt2`, hardening) y publicar `medvet-vX.Y.Z.apk`, `medvet-vX.Y.Z.aab`, `medvet-vX.Y.Z-mapping.txt` y `SHA256SUMS.txt` al empujar un tag `v*.*.*` desde `main` (issue #173).
+  - Gobernanza de repositorio (`SECURITY.md`, plantillas de PR/Issues y Dependabot hacia `dev`, issue #174).
