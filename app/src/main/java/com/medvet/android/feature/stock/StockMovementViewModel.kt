@@ -6,12 +6,14 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.medvet.android.R
 import com.medvet.android.data.local.ProductEntity
+import com.medvet.android.data.local.StockRules
 import com.medvet.android.data.repository.InventoryRepository
 import com.medvet.android.data.repository.MovementDraft
 import com.medvet.android.data.repository.MovementProblem
 import com.medvet.android.data.repository.MovementRules
 import com.medvet.android.data.repository.MovementType
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.math.BigDecimal
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -43,6 +45,20 @@ data class StockMovementUiState(
     val done: Boolean = false,
 ) {
     val available: String get() = stockQuantityLabel(product?.stockQuantity)
+
+    /** Stock que quedaria tras aplicar la cantidad escrita, o null si no es numerica. */
+    val previewStock: BigDecimal?
+        get() {
+            val typed = MovementRules.parseQuantity(quantity) ?: return null
+            val current = StockRules.parseQuantity(product?.stockQuantity)
+            return MovementRules.resultingStock(current, type, typed)
+        }
+
+    val previewBelowMinimum: Boolean
+        get() {
+            val preview = previewStock ?: return false
+            return preview < StockRules.parseQuantity(product?.minStock)
+        }
 
     /** Pista de signo del formulario: la salida se registra negativa aunque se escriba en positivo. */
     @get:StringRes

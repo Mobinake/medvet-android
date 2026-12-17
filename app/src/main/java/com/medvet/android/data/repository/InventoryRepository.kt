@@ -88,6 +88,10 @@ object MovementRules {
         if (clean.isBlank()) return null
         return clean.toBigDecimalOrNull()?.setScale(2, RoundingMode.HALF_UP)
     }
+
+    /** Stock resultante de aplicar la cantidad escrita al stock actual. */
+    fun resultingStock(current: BigDecimal, type: MovementType, typed: BigDecimal): BigDecimal =
+        current.setScale(2, RoundingMode.HALF_UP).add(signedQuantity(type, typed))
 }
 
 /** Alta de producto tal como la escribe el formulario (stock inicial solo en el alta). */

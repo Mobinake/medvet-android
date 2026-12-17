@@ -223,6 +223,34 @@ class StockMovementViewModelTest {
     }
 
     @Test
+    fun `previsualiza el stock resultante y avisa si cae bajo el minimo`() = runTest {
+        dao.upsertProducts(
+            listOf(
+                com.medvet.android.testing.productEntity(
+                    id = 1,
+                    stockQuantity = "10.00",
+                    minStock = "3.00",
+                ),
+            ),
+        )
+        val vm = viewModel("entry")
+        advanceUntilIdle()
+
+        vm.onQuantityChange("2")
+        assertEquals(java.math.BigDecimal("12.00"), vm.state.value.previewStock)
+        assertFalse(vm.state.value.previewBelowMinimum)
+
+        vm.selectType(MovementType.SALE)
+        vm.onQuantityChange("8")
+        assertEquals(java.math.BigDecimal("2.00"), vm.state.value.previewStock)
+        assertTrue(vm.state.value.previewBelowMinimum)
+
+        vm.onQuantityChange("")
+        assertNull(vm.state.value.previewStock)
+        assertFalse(vm.state.value.previewBelowMinimum)
+    }
+
+    @Test
     fun `restaura el borrador del movimiento al recrear el viewmodel`() = runTest {
         val handle = SavedStateHandle(
             mapOf(

@@ -389,7 +389,7 @@
     <!-- Stock (contrato 2.14) — #16 -->
     <string name="nav_stock">Stock</string>
     <string name="stock_title">Catálogo</string>
-    <string name="stock_search_hint">Pesquisar por nome ou categoria</string>
+    <string name="stock_search_hint">Pesquisar por nome, categoria ou código</string>
     <string name="stock_all_categories">Todas</string>
     <string name="stock_empty">Nenhum produto corresponde.</string>
     <string name="stock_low_badge">Abaixo do mínimo</string>
@@ -471,4 +471,20 @@
     <string name="stock_error_barcode_in_use">Já existe um produto com esse código de barras.</string>
     <string name="stock_error_product_in_use">O produto tem histórico: desative em vez de excluir.</string>
     <string name="stock_detail_movement_qty">%1$s %2$s</string>
+    <string name="stock_price_label">Venda: %1$s</string>
+    <string name="stock_movement_preview">Stock: %1$s -> %2$s</string>
+    <string name="stock_movement_below_min_warning">Fica abaixo do stock mínimo (%1$s).</string>
+    <string name="stock_detail_fifo_first">Primeiro lote FIFO</string>
+    <string name="stock_detail_expiring_badge">Prestes a vencer</string>
+    <string name="stock_alerts_new_entry">+ Entrada</string>
+    <string name="stock_scan_button">Escanear</string>
+    <string name="stock_scan_dialog_title">Escanear código de barras</string>
+    <string name="stock_scan_hint">Aponte a câmera para o código de barras.</string>
+    <string name="stock_scan_requesting_permission">Solicitando permissão de câmera…</string>
+    <string name="stock_scan_permission_denied">Sem permissão de câmera. Você pode informar o código manualmente.</string>
+    <string name="stock_scan_manual_fallback">Informar manualmente</string>
+    <string name="stock_scan_close">Fechar</string>
+    <string name="invoicing_series_timbrado_guide">Timbrado SET/DNIT: 8 dígitos, sem pontos nem hífens (ex.: 12345678).</string>
+    <string name="invoicing_series_serie_guide">Série SET/DNIT: 3 dígitos (ex.: 001).</string>
+    <string name="invoicing_series_expired">Timbrado vencido: renove a vigência antes de faturar.</string>
 </resources>

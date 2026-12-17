@@ -50,6 +50,13 @@ object PaymentMath {
     fun formatMoney(value: BigDecimal): String =
         value.setScale(2, RoundingMode.HALF_UP).toPlainString()
 
+    /** Importe en guaranies con separador de miles: 1500000 -> "₲ 1.500.000". */
+    fun formatGuaranies(value: BigDecimal): String {
+        val integer = value.setScale(0, RoundingMode.HALF_UP).toBigInteger()
+        val digits = integer.abs().toString().reversed().chunked(3).joinToString(".").reversed()
+        return if (integer.signum() < 0) "₲ -$digits" else "₲ $digits"
+    }
+
     fun totalFinal(total: BigDecimal, adjustment: BigDecimal?): BigDecimal =
         total.setScale(2, RoundingMode.HALF_UP)
             .add(adjustment ?: BigDecimal.ZERO)
