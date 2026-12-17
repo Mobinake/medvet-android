@@ -16,7 +16,7 @@ Este repositorio sigue el ciclo **`dev -> main` con ramas cortas hacia `dev`**:
 ## 2. Issues, Commits y PRs
 - Todo cambio lógico lleva un **issue abierto en GitHub antes del primer commit**.
 - Usar **Conventional Commits en español** (`tipo(alcance): descripción (#N)`) incluyendo `Closes #N` en el footer cuando aplique.
-- **Cierre de issues**: `Closes #N` sigue siendo obligatorio en el cuerpo del PR, pero GitHub **no** cierra issues al mergear a `dev` porque solo aplica las palabras clave contra el branch por defecto. El workflow [`close-issues-on-dev.yml`](.github/workflows/close-issues-on-dev.yml) cierra los issues referenciados cuando un PR se mergea a `dev` y deja un comentario con el número de PR. Si el workflow no corrió (PR viejo o fallo del runner), el agente cierra el issue a mano con `gh issue close N -c "..."` y lo reporta.
+- **Cierre de issues**: `Closes #N` sigue siendo obligatorio en el cuerpo del PR (GitHub lo aplica automáticamente en el release `dev -> main`). Se eliminó `close-issues-on-dev.yml` para ahorrar cuota de GitHub Actions: tras mergear una rama corta a `dev`, el agente cierra el issue localmente con `gh issue close N -c "Cerrado por #<PR> al integrarse en \`dev\`."` y lo reporta.
 - Formato obligatorio de body en PRs (en español):
   - `## Qué`
   - `## Por qué`
