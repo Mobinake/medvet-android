@@ -213,6 +213,9 @@ interface PendingOpDao {
     @Query("SELECT * FROM pending_sync_ops ORDER BY createdAt")
     suspend fun all(): List<PendingSyncOpEntity>
 
+    @Query("SELECT * FROM pending_sync_ops ORDER BY createdAt")
+    fun observeAll(): Flow<List<PendingSyncOpEntity>>
+
     @Query("SELECT * FROM pending_sync_ops WHERE entityLocalId = :localId")
     suspend fun forEntity(localId: String): List<PendingSyncOpEntity>
 

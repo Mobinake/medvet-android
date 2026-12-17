@@ -31,8 +31,11 @@ import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -84,6 +87,9 @@ import com.medvet.android.feature.stock.StockCatalogScreen
 import com.medvet.android.feature.stock.StockDetailScreen
 import com.medvet.android.feature.stock.StockMovementScreen
 import com.medvet.android.feature.stock.StockProductFormScreen
+import com.medvet.android.feature.sync.SyncStatusIndicator
+import com.medvet.android.feature.sync.SyncStatusSheet
+import com.medvet.android.feature.sync.SyncStatusViewModel
 import com.medvet.android.feature.users.UsersScreen
 import com.medvet.android.ui.SessionViewModel
 import com.medvet.android.ui.label
@@ -97,6 +103,7 @@ fun MainShell(
     onDestinationConsumed: () -> Unit = {},
     sessionViewModel: SessionViewModel = hiltViewModel(),
     onboardingViewModel: OnboardingViewModel = hiltViewModel(),
+    syncStatusViewModel: SyncStatusViewModel = hiltViewModel(),
 ) {
     val navController = rememberNavController()
     val drawerState = rememberDrawerState(DrawerValue.Closed)
@@ -106,6 +113,8 @@ fun MainShell(
     val currentEntry by navController.currentBackStackEntryAsState()
     val selected = currentEntry.currentSection()
     val onboarding by onboardingViewModel.state.collectAsStateWithLifecycle()
+    val syncState by syncStatusViewModel.uiState.collectAsStateWithLifecycle()
+    var showSyncSheet by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(user.role) { onboardingViewModel.bind(user.role) }
 
@@ -200,42 +209,48 @@ fun MainShell(
     ) {
         Scaffold(
             topBar = {
-                TopAppBar(
-                    title = {
-                        Text(stringResource(currentEntry.contextTitleRes() ?: selected.labelRes))
-                    },
-                    navigationIcon = {
-                        if (currentEntry.isTopLevelDestination()) {
-                            IconButton(onClick = { scope.launch { drawerState.open() } }) {
-                                Icon(
-                                    Icons.Filled.Menu,
-                                    contentDescription = stringResource(R.string.nav_menu),
-                                )
+                Column {
+                    TopAppBar(
+                        title = {
+                            Text(stringResource(currentEntry.contextTitleRes() ?: selected.labelRes))
+                        },
+                        navigationIcon = {
+                            if (currentEntry.isTopLevelDestination()) {
+                                IconButton(onClick = { scope.launch { drawerState.open() } }) {
+                                    Icon(
+                                        Icons.Filled.Menu,
+                                        contentDescription = stringResource(R.string.nav_menu),
+                                    )
+                                }
+                            } else {
+                                IconButton(onClick = goBack) {
+                                    Icon(
+                                        Icons.AutoMirrored.Filled.ArrowBack,
+                                        contentDescription = stringResource(R.string.nav_back),
+                                    )
+                                }
                             }
-                        } else {
-                            IconButton(onClick = goBack) {
-                                Icon(
-                                    Icons.AutoMirrored.Filled.ArrowBack,
-                                    contentDescription = stringResource(R.string.nav_back),
-                                )
+                        },
+                        actions = {
+                            if (NavSection.SEARCH.isVisibleFor(user)) {
+                                IconButton(
+                                    onClick = {
+                                        navController.navigate(SearchRoute) { launchSingleTop = true }
+                                    },
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Search,
+                                        contentDescription = stringResource(R.string.nav_search),
+                                    )
+                                }
                             }
-                        }
-                    },
-                    actions = {
-                        if (NavSection.SEARCH.isVisibleFor(user)) {
-                            IconButton(
-                                onClick = {
-                                    navController.navigate(SearchRoute) { launchSingleTop = true }
-                                },
-                            ) {
-                                Icon(
-                                    Icons.Filled.Search,
-                                    contentDescription = stringResource(R.string.nav_search),
-                                )
-                            }
-                        }
-                    },
-                )
+                        },
+                    )
+                    SyncStatusIndicator(
+                        state = syncState,
+                        onClick = { showSyncSheet = true },
+                    )
+                }
             },
             bottomBar = {
                 NavigationBar {
@@ -273,6 +288,7 @@ fun MainShell(
                             navController.navigate(AppointmentDetailRoute(localId))
                         },
                         onOpenHelp = { navController.navigate(HelpRoute) { launchSingleTop = true } },
+                        onOpenSyncStatus = { showSyncSheet = true },
                     )
                 }
                 composable<ClientsRoute> {
@@ -664,6 +680,35 @@ fun MainShell(
 
     if (onboarding.visible) {
         OnboardingDialog(user = user, onDismiss = onboardingViewModel::dismiss)
+    }
+
+    if (showSyncSheet) {
+        SyncStatusSheet(
+            state = syncState,
+            canViewClients = user.hasPermission(Permissions.CLIENT_VIEW),
+            canViewAnimals = user.hasPermission(Permissions.ANIMAL_VIEW),
+            canViewAppointments = user.hasPermission(Permissions.APPOINTMENT_VIEW),
+            onRetry = syncStatusViewModel::retryNow,
+            onOpenClient = { localId ->
+                showSyncSheet = false
+                if (user.hasPermission(Permissions.CLIENT_VIEW)) {
+                    navController.navigate(ClientDetailRoute(localId))
+                }
+            },
+            onOpenAnimal = { localId ->
+                showSyncSheet = false
+                if (user.hasPermission(Permissions.ANIMAL_VIEW)) {
+                    navController.navigate(AnimalDetailRoute(localId))
+                }
+            },
+            onOpenAppointment = { localId ->
+                showSyncSheet = false
+                if (user.hasPermission(Permissions.APPOINTMENT_VIEW)) {
+                    navController.navigate(AppointmentDetailRoute(localId))
+                }
+            },
+            onDismiss = { showSyncSheet = false },
+        )
     }
 }
 

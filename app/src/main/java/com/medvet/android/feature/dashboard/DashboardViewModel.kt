@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.medvet.android.data.local.AnimalEntity
 import com.medvet.android.data.local.AppointmentEntity
+import com.medvet.android.data.local.PendingSyncOpEntity
 import com.medvet.android.data.repository.AnimalRepository
 import com.medvet.android.data.repository.AppointmentRepository
 import com.medvet.android.domain.model.AppointmentStatus
@@ -72,6 +73,7 @@ data class DashboardUiState(
     val kpis: List<DashboardKpi> = emptyList(),
     val next: List<DashboardNextItem> = emptyList(),
     val pending: Int = 0,
+    val conflicts: Int = 0,
     val offline: Boolean = false,
     val canView: Boolean = false,
     val canAdd: Boolean = false,
@@ -121,7 +123,7 @@ class DashboardViewModel @Inject constructor(
                 animals.observe(""),
                 repository.observeFailedOps(),
             ) { appointments, next, pending, animalRows, failedOps ->
-                buildState(query, appointments, next, pending, animalRows, failedOps.isNotEmpty())
+                buildState(query, appointments, next, pending, animalRows, failedOps)
             }
         }.stateIn(viewModelScope, SharingStarted.Eagerly, DashboardUiState())
 
@@ -172,7 +174,7 @@ class DashboardViewModel @Inject constructor(
         next: List<AppointmentEntity>,
         pending: Int,
         animalRows: List<AnimalEntity>,
-        offline: Boolean,
+        failedOps: List<PendingSyncOpEntity>,
     ): DashboardUiState {
         val professionalId = query.viewer.professionalId
         val inScope = { appointment: AppointmentEntity ->
@@ -213,7 +215,8 @@ class DashboardViewModel @Inject constructor(
                 )
             },
             pending = pending,
-            offline = offline,
+            conflicts = failedOps.count { it.terminal },
+            offline = failedOps.isNotEmpty(),
             canView = query.viewer.canView,
             canAdd = query.viewer.canAdd,
             canChange = query.viewer.canChange,
