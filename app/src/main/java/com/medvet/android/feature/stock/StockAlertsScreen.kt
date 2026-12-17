@@ -26,7 +26,9 @@ import com.medvet.android.data.local.ProductEntity
 
 @Composable
 fun StockAlertsScreen(
+    canMove: Boolean,
     onOpenProduct: (Int) -> Unit,
+    onNewEntry: (Int) -> Unit,
     viewModel: StockAlertsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -62,31 +64,51 @@ fun StockAlertsScreen(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            item {
-                Text(
-                    text = stringResource(R.string.stock_alerts_low),
-                    style = MaterialTheme.typography.titleSmall,
-                )
-            }
-            items(state.lowStock) { product ->
-                LowStockRow(product = product, onOpen = { onOpenProduct(product.id) })
+            if (state.lowStock.isNotEmpty()) {
+                item(key = "low_stock_header") {
+                    Text(
+                        text = stringResource(R.string.stock_alerts_low),
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                }
+                items(state.lowStock, key = { "low_${it.id}" }) { product ->
+                    LowStockRow(
+                        product = product,
+                        canMove = canMove,
+                        onOpen = { onOpenProduct(product.id) },
+                        onNewEntry = { onNewEntry(product.id) },
+                    )
+                }
             }
 
-            item {
-                Text(
-                    text = stringResource(R.string.stock_alerts_expiring),
-                    style = MaterialTheme.typography.titleSmall,
-                )
-            }
-            items(state.expiring) { row ->
-                ExpiringRow(row = row, daysLeft = viewModel.daysLeft(row), onOpen = { onOpenProduct(row.productId) })
+            if (state.expiring.isNotEmpty()) {
+                item(key = "expiring_header") {
+                    Text(
+                        text = stringResource(R.string.stock_alerts_expiring),
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                }
+                items(state.expiring, key = { "expiring_${it.batchId}" }) { row ->
+                    ExpiringRow(
+                        row = row,
+                        daysLeft = viewModel.daysLeft(row),
+                        canMove = canMove,
+                        onOpen = { onOpenProduct(row.productId) },
+                        onNewEntry = { onNewEntry(row.productId) },
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-private fun LowStockRow(product: ProductEntity, onOpen: () -> Unit) {
+private fun LowStockRow(
+    product: ProductEntity,
+    canMove: Boolean,
+    onOpen: () -> Unit,
+    onNewEntry: () -> Unit,
+) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
@@ -109,15 +131,28 @@ private fun LowStockRow(product: ProductEntity, onOpen: () -> Unit) {
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
-            TextButton(onClick = onOpen) {
-                Text(stringResource(R.string.clinical_detail_open))
+            Column(horizontalAlignment = Alignment.End) {
+                TextButton(onClick = onOpen) {
+                    Text(stringResource(R.string.clinical_detail_open))
+                }
+                if (canMove) {
+                    TextButton(onClick = onNewEntry) {
+                        Text(stringResource(R.string.stock_alerts_new_entry))
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun ExpiringRow(row: ExpiringBatchRow, daysLeft: Long, onOpen: () -> Unit) {
+private fun ExpiringRow(
+    row: ExpiringBatchRow,
+    daysLeft: Long,
+    canMove: Boolean,
+    onOpen: () -> Unit,
+    onNewEntry: () -> Unit,
+) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
@@ -138,8 +173,15 @@ private fun ExpiringRow(row: ExpiringBatchRow, daysLeft: Long, onOpen: () -> Uni
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
-            TextButton(onClick = onOpen) {
-                Text(stringResource(R.string.clinical_detail_open))
+            Column(horizontalAlignment = Alignment.End) {
+                TextButton(onClick = onOpen) {
+                    Text(stringResource(R.string.clinical_detail_open))
+                }
+                if (canMove) {
+                    TextButton(onClick = onNewEntry) {
+                        Text(stringResource(R.string.stock_alerts_new_entry))
+                    }
+                }
             }
         }
     }
