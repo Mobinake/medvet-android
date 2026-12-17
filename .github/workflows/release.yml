@@ -140,7 +140,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Configurar Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           # why: el Dockerfile del server usa python:3.12-slim y ruff apunta a py312 — #18
           python-version: "3.12"
