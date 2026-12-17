@@ -53,6 +53,7 @@ internal suspend fun awaitSavedConfirmationVisible(
 fun SettingsScreen(
     user: UserAccount,
     onOpenInvoiceSeries: () -> Unit,
+    onRestartOnboarding: () -> Unit,
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -111,6 +112,22 @@ fun SettingsScreen(
         if (user.hasPermission(Permissions.INVOICE_SERIE_VIEW)) {
             HorizontalDivider()
             InvoiceSeriesSection(onOpen = onOpenInvoiceSeries)
+        }
+
+        HorizontalDivider()
+        OnboardingSection(onRestart = onRestartOnboarding)
+    }
+}
+
+@Composable
+private fun OnboardingSection(onRestart: () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = stringResource(R.string.settings_onboarding),
+            style = MaterialTheme.typography.titleMedium,
+        )
+        Button(onClick = onRestart) {
+            Text(stringResource(R.string.onboarding_restart))
         }
     }
 }
