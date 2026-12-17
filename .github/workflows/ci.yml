@@ -42,7 +42,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Configurar Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           # why: el Dockerfile del server usa python:3.12-slim y ruff apunta a py312 — #18
           python-version: "3.12"
@@ -74,7 +74,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Configurar JDK
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "21"
@@ -87,7 +87,7 @@ jobs:
 
       - name: Subir reportes de tests y lint
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: android-reports
           path: |
