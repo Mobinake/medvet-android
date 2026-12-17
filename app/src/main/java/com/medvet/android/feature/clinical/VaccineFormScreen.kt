@@ -9,8 +9,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -20,6 +21,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.SavedStateHandle
@@ -35,6 +38,10 @@ import com.medvet.android.data.repository.ClinicalCatalogRepository
 import com.medvet.android.data.repository.ClinicalRepository
 import com.medvet.android.data.repository.VaccineDraft
 import com.medvet.android.data.repository.boosterDate
+import com.medvet.android.ui.DateField
+import com.medvet.android.ui.DiscardChangesHandler
+import com.medvet.android.ui.FormTextField
+import com.medvet.android.ui.Selector
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.LocalDate
 import javax.inject.Inject
@@ -57,6 +64,10 @@ data class VaccineFormState(
     val booster: String = "",
     val note: String = "",
     val error: String? = null,
+    val errorRes: Int? = null,
+    val errorField: String? = null,
+    val saving: Boolean = false,
+    val dirty: Boolean = false,
     val saved: Boolean = false,
 )
 
@@ -69,7 +80,8 @@ class VaccineFormViewModel @Inject constructor(
     private val savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
     private val _state = MutableStateFlow(
-        restoreDraft() ?: VaccineFormState(animalLocalId = savedStateHandle[KEY_ANIMAL] ?: ""),
+        restoreDraft()?.copy(dirty = true)
+            ?: VaccineFormState(animalLocalId = savedStateHandle[KEY_ANIMAL] ?: ""),
     )
     val uiState: StateFlow<VaccineFormState> = _state
 
@@ -90,29 +102,54 @@ class VaccineFormViewModel @Inject constructor(
     }
 
     fun update(transform: (VaccineFormState) -> VaccineFormState) {
-        val next = transform(_state.value).copy(error = null)
-        _state.value = next
-        persist(next)
+        val current = _state.value
+        val next = transform(current)
+        val marked = if (next != current) {
+            next.copy(
+                dirty = true,
+                error = null,
+                errorRes = null,
+                errorField = null,
+            )
+        } else {
+            current
+        }
+        _state.value = marked
+        persist(marked)
     }
 
     fun save(onSaved: () -> Unit) {
         val state = _state.value
+        if (state.saving) return
         val type = state.vaccineTypeId
         if (type == null) {
-            _state.value = state.copy(error = ERROR_TYPE)
+            _state.value = state.copy(
+                error = ERROR_TYPE,
+                errorRes = R.string.error_form_vaccine_type,
+                errorField = "type",
+            )
             return
         }
         if (runCatching { LocalDate.parse(state.date) }.isFailure) {
-            _state.value = state.copy(error = ERROR_DATE)
+            _state.value = state.copy(
+                error = ERROR_DATE,
+                errorRes = R.string.error_form_date,
+                errorField = "date",
+            )
             return
         }
         if (state.boosterFrequency == BOOSTER_CUSTOM && state.booster.isNotBlank() &&
             runCatching { LocalDate.parse(state.booster) }.isFailure
         ) {
-            _state.value = state.copy(error = ERROR_BOOSTER)
+            _state.value = state.copy(
+                error = ERROR_BOOSTER,
+                errorRes = R.string.error_form_vaccine_booster,
+                errorField = "booster",
+            )
             return
         }
         viewModelScope.launch {
+            _state.value = state.copy(saving = true)
             val result = repository.saveVaccine(
                 VaccineDraft(
                     animalLocalId = state.animalLocalId,
@@ -126,10 +163,15 @@ class VaccineFormViewModel @Inject constructor(
             )
             val failure = result.exceptionOrNull()
             if (failure != null) {
-                _state.value = state.copy(error = failure.message)
+                _state.value = _state.value.copy(
+                    saving = false,
+                    error = failure.message,
+                    errorRes = null,
+                    errorField = null,
+                )
                 return@launch
             }
-            _state.value = _state.value.copy(saved = true)
+            _state.value = _state.value.copy(saved = true, saving = false)
             clearDraft()
             onSaved()
         }
@@ -190,6 +232,9 @@ fun VaccineFormScreen(
     } else {
         boosterDate(state.date, state.boosterFrequency)
     }
+    val fieldError = state.errorRes?.let { stringResource(it) } ?: state.error
+
+    DiscardChangesHandler(dirty = state.dirty, onDiscard = onDone)
 
     Column(
         modifier = Modifier
@@ -201,27 +246,29 @@ fun VaccineFormScreen(
     ) {
         Text(stringResource(R.string.clinical_new_vaccine), style = MaterialTheme.typography.titleLarge)
         Selector(
-            label = stringResource(R.string.clinical_vaccine_type),
+            label = "${stringResource(R.string.clinical_vaccine_type)} *",
             options = types.map { it.id.toString() to it.name },
             selectedKey = state.vaccineTypeId?.toString(),
             onSelect = { key -> viewModel.update { it.copy(vaccineTypeId = key.toInt()) } },
         )
+        if (state.errorField == "type") {
+            Text(fieldError.orEmpty(), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        }
         if (types.isEmpty()) {
             Text(stringResource(R.string.clinical_vaccine_types_empty), style = MaterialTheme.typography.bodySmall)
         }
-        OutlinedTextField(
+        DateField(
+            label = stringResource(R.string.field_date),
             value = state.date,
-            onValueChange = { value -> viewModel.update { it.copy(date = value) } },
-            label = { Text(stringResource(R.string.field_date)) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
+            onChange = { value -> viewModel.update { it.copy(date = value) } },
+            isError = state.errorField == "date",
+            supportingText = fieldError.takeIf { state.errorField == "date" },
         )
-        OutlinedTextField(
+        FormTextField(
             value = state.lot,
             onValueChange = { value -> viewModel.update { it.copy(lot = value) } },
-            label = { Text(stringResource(R.string.clinical_lot)) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
+            label = stringResource(R.string.clinical_lot),
+            imeAction = ImeAction.Next,
         )
         Text(stringResource(R.string.clinical_booster_frequency))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -234,12 +281,12 @@ fun VaccineFormScreen(
             }
         }
         if (state.boosterFrequency == BOOSTER_CUSTOM) {
-            OutlinedTextField(
+            DateField(
+                label = stringResource(R.string.clinical_booster_custom),
                 value = state.booster,
-                onValueChange = { value -> viewModel.update { it.copy(booster = value) } },
-                label = { Text(stringResource(R.string.clinical_booster_custom)) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
+                onChange = { value -> viewModel.update { it.copy(booster = value) } },
+                isError = state.errorField == "booster",
+                supportingText = fieldError.takeIf { state.errorField == "booster" },
             )
         } else {
             preview?.let { date ->
@@ -253,12 +300,19 @@ fun VaccineFormScreen(
             value = state.note,
             onValueChange = { value -> viewModel.update { it.copy(note = value) } },
             label = { Text(stringResource(R.string.field_note)) },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
             modifier = Modifier.fillMaxWidth(),
         )
-        state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        if (fieldError != null && state.errorField == null) {
+            Text(fieldError, color = MaterialTheme.colorScheme.error)
+        }
 
-        Button(onClick = { viewModel.save(onDone) }, modifier = Modifier.fillMaxWidth()) {
-            Text(stringResource(R.string.save))
+        Button(
+            onClick = { viewModel.save(onDone) },
+            enabled = !state.saving,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(stringResource(if (state.saving) R.string.form_saving else R.string.save))
         }
         TextButton(onClick = onDone, modifier = Modifier.fillMaxWidth()) {
             Text(stringResource(R.string.cancel))

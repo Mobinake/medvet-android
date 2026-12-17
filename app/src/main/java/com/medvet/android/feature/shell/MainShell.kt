@@ -370,7 +370,14 @@ fun MainShell(
                     if (user.hasPermission(Permissions.APPOINTMENT_ADD) ||
                         user.hasPermission(Permissions.APPOINTMENT_CHANGE)
                     ) {
-                        AppointmentFormScreen(onDone = { navController.popBackStack() })
+                        AppointmentFormScreen(
+                            onDone = { navController.popBackStack() },
+                            onNewAnimal = if (user.hasPermission(Permissions.ANIMAL_ADD)) {
+                                { navController.navigate(AnimalFormRoute()) }
+                            } else {
+                                null
+                            },
+                        )
                     } else {
                         ForbiddenScreen()
                     }
