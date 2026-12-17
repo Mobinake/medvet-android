@@ -57,6 +57,9 @@ data object RemindersRoute
 data object SettingsRoute
 
 @Serializable
+data object HelpRoute
+
+@Serializable
 data class PaymentsRoute(val clientId: Int? = null, val clientName: String? = null)
 
 @Serializable

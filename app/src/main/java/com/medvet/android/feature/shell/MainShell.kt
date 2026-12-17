@@ -53,6 +53,7 @@ import com.medvet.android.feature.clinical.ConsultationFormScreen
 import com.medvet.android.feature.clinical.ExamFormScreen
 import com.medvet.android.feature.clinical.VaccineFormScreen
 import com.medvet.android.feature.dashboard.DashboardScreen
+import com.medvet.android.feature.help.HelpCenterScreen
 import com.medvet.android.feature.onboarding.OnboardingDialog
 import com.medvet.android.feature.onboarding.OnboardingViewModel
 import com.medvet.android.feature.payments.ChargeScreen
@@ -160,6 +161,7 @@ fun MainShell(
                         onOpenAppointment = { localId ->
                             navController.navigate(AppointmentDetailRoute(localId))
                         },
+                        onOpenHelp = { navController.navigate(HelpRoute) { launchSingleTop = true } },
                     )
                 }
                 composable<ClientsRoute> {
@@ -481,6 +483,13 @@ fun MainShell(
                         user = user,
                         onOpenInvoiceSeries = { navController.navigate(InvoiceSeriesRoute) },
                         onRestartOnboarding = onboardingViewModel::restart,
+                        onOpenHelp = { navController.navigate(HelpRoute) { launchSingleTop = true } },
+                    )
+                }
+                composable<HelpRoute> {
+                    HelpCenterScreen(
+                        user = user,
+                        onRestartOnboarding = onboardingViewModel::restart,
                     )
                 }
                 composable<ProfileRoute> {
@@ -540,6 +549,7 @@ private fun NavBackStackEntry?.currentSection(): NavSection {
             entry.destination.hasRoute<StockAlertsRoute>() -> NavSection.STOCK
         entry.destination.hasRoute<SettingsRoute>() ||
             entry.destination.hasRoute<InvoiceSeriesRoute>() -> NavSection.SETTINGS
+        entry.destination.hasRoute<HelpRoute>() -> NavSection.HELP
         else -> NavSection.PROFILE
     }
 }
@@ -555,5 +565,6 @@ private fun NavSection.route(): Any = when (this) {
     NavSection.STOCK -> StockRoute
     NavSection.USERS -> UsersRoute
     NavSection.SETTINGS -> SettingsRoute
+    NavSection.HELP -> HelpRoute
     NavSection.PROFILE -> ProfileRoute
 }
