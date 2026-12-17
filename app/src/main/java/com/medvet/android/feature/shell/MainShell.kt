@@ -263,8 +263,12 @@ fun MainShell(
                 composable<HomeRoute> {
                     DashboardScreen(
                         user = user,
-                        onOpenAgenda = { navController.navigate(AgendaRoute) },
+                        onOpenAgenda = { status, date ->
+                            navController.navigate(AgendaRoute(status = status, date = date))
+                        },
                         onNewAppointment = { navController.navigate(AppointmentFormRoute()) },
+                        onOpenSearch = { navController.navigate(SearchRoute) { launchSingleTop = true } },
+                        onNewClient = { navController.navigate(ClientFormRoute()) },
                         onOpenAppointment = { localId ->
                             navController.navigate(AppointmentDetailRoute(localId))
                         },
@@ -418,8 +422,9 @@ fun MainShell(
                         ForbiddenScreen(onBackHome = goHome)
                     }
                 }
-                composable<AgendaRoute> {
+                composable<AgendaRoute> { entry ->
                     if (user.hasPermission(Permissions.APPOINTMENT_VIEW)) {
+                        val route = entry.toRoute<AgendaRoute>()
                         AgendaScreen(
                             canAdd = user.hasPermission(Permissions.APPOINTMENT_ADD),
                             canChange = user.hasPermission(Permissions.APPOINTMENT_CHANGE),
@@ -427,6 +432,8 @@ fun MainShell(
                                 navController.navigate(AppointmentDetailRoute(localId))
                             },
                             onNew = { date -> navController.navigate(AppointmentFormRoute(date = date)) },
+                            initialDate = route.date,
+                            initialStatus = route.date?.let { route.status.orEmpty() },
                         )
                     } else {
                         ForbiddenScreen(onBackHome = goHome)
@@ -795,7 +802,7 @@ private fun NavSection.route(): Any = when (this) {
     NavSection.HOME -> HomeRoute
     NavSection.CLIENTS -> ClientsRoute
     NavSection.ANIMALS -> AnimalsRoute
-    NavSection.AGENDA -> AgendaRoute
+    NavSection.AGENDA -> AgendaRoute()
     NavSection.SEARCH -> SearchRoute
     NavSection.REMINDERS -> RemindersRoute
     NavSection.PAYMENTS -> PaymentsRoute()
