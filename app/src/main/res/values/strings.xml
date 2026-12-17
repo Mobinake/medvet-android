@@ -29,6 +29,14 @@
     <string name="nav_settings">Ajustes</string>
     <string name="nav_profile">Perfil</string>
     <string name="nav_menu">Abrir menú</string>
+    <string name="nav_back">Volver</string>
+    <string name="nav_drawer_role">Rol: %1$s</string>
+    <string name="nav_group_clinical">Operación clínica</string>
+    <string name="nav_group_management">Gestión</string>
+    <string name="nav_group_account">Cuenta / Ayuda</string>
+    <string name="forbidden_back_home">Volver al inicio</string>
+    <string name="client_detail_title">Detalle del cliente</string>
+    <string name="animal_detail_title">Detalle del animal</string>
     <string name="fab_new_client">Nuevo cliente</string>
     <string name="fab_new_animal">Nuevo animal</string>
     <string name="fab_new_appointment">Nueva cita</string>
