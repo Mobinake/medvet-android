@@ -267,7 +267,7 @@ jobs:
         run: rm -f keystore.properties "$RUNNER_TEMP/medvet-release.jks"
 
       - name: Subir artefactos de release
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-assets
           path: release-assets/
