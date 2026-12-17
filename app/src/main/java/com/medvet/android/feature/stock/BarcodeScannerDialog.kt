@@ -106,11 +106,11 @@ fun BarcodeScannerDialog(
 
 @Composable
 private fun CameraPreview(onScanned: (String) -> Unit) {
-    val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val executor = remember { Executors.newSingleThreadExecutor() }
     val scanned = remember { AtomicBoolean(false) }
     val binding = remember { CameraBinding() }
+    var cameraError by remember { mutableStateOf(false) }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -119,60 +119,82 @@ private fun CameraPreview(onScanned: (String) -> Unit) {
         }
     }
 
-    AndroidView(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(240.dp),
-        factory = { viewContext ->
-            val previewView = PreviewView(viewContext)
-            val providerFuture = ProcessCameraProvider.getInstance(viewContext)
-            providerFuture.addListener(
-                {
-                    val provider = providerFuture.get()
-                    binding.provider = provider
-                    val preview = Preview.Builder().build().also {
-                        it.setSurfaceProvider(previewView.surfaceProvider)
-                    }
-                    val analysis = ImageAnalysis.Builder()
-                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                        .build()
-                    val scanner = BarcodeScanning.getClient(
-                        BarcodeScannerOptions.Builder()
-                            .setBarcodeFormats(Barcode.FORMAT_ALL_FORMATS)
-                            .build(),
-                    )
-                    binding.scanner = scanner
-                    binding.analysis = analysis
-                    analysis.setAnalyzer(
-                        executor,
-                        BarcodeAnalyzer(scanner, scanned) { value ->
-                            previewView.post { onScanned(value) }
-                        },
-                    )
-                    provider.unbindAll()
-                    provider.bindToLifecycle(
-                        lifecycleOwner,
-                        CameraSelector.DEFAULT_BACK_CAMERA,
-                        preview,
-                        analysis,
-                    )
-                },
-                ContextCompat.getMainExecutor(viewContext),
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        AndroidView(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(240.dp),
+            factory = { viewContext ->
+                val previewView = PreviewView(viewContext)
+                val providerFuture = ProcessCameraProvider.getInstance(viewContext)
+                providerFuture.addListener(
+                    {
+                        if (binding.disposed) return@addListener
+                        try {
+                            val provider = providerFuture.get()
+                            val preview = Preview.Builder().build().also {
+                                it.setSurfaceProvider(previewView.surfaceProvider)
+                            }
+                            val analysis = ImageAnalysis.Builder()
+                                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                                .build()
+                            val scanner = BarcodeScanning.getClient(
+                                BarcodeScannerOptions.Builder()
+                                    .setBarcodeFormats(Barcode.FORMAT_ALL_FORMATS)
+                                    .build(),
+                            )
+                            binding.provider = provider
+                            binding.scanner = scanner
+                            binding.analysis = analysis
+                            analysis.setAnalyzer(
+                                executor,
+                                BarcodeAnalyzer(scanner, scanned) { value ->
+                                    if (!binding.disposed) previewView.post { onScanned(value) }
+                                },
+                            )
+                            provider.unbindAll()
+                            provider.bindToLifecycle(
+                                lifecycleOwner,
+                                CameraSelector.DEFAULT_BACK_CAMERA,
+                                preview,
+                                analysis,
+                            )
+                        } catch (failure: Exception) {
+                            binding.release()
+                            cameraError = true
+                        }
+                    },
+                    ContextCompat.getMainExecutor(viewContext),
+                )
+                previewView
+            },
+        )
+        if (cameraError) {
+            Text(
+                text = stringResource(R.string.stock_scan_camera_error),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
             )
-            previewView
-        },
-    )
+        }
+    }
 }
 
 private class CameraBinding {
     var provider: ProcessCameraProvider? = null
     var scanner: BarcodeScanner? = null
     var analysis: ImageAnalysis? = null
+    @Volatile
+    var disposed: Boolean = false
 
     fun release() {
+        if (disposed) return
+        disposed = true
         analysis?.clearAnalyzer()
         provider?.unbindAll()
         scanner?.close()
+        analysis = null
+        provider = null
+        scanner = null
     }
 }
 
