@@ -3,17 +3,23 @@ package com.medvet.android.feature.dashboard
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.medvet.android.core.network.ConnectivityObserver
 import com.medvet.android.data.local.AnimalEntity
 import com.medvet.android.data.local.AppointmentEntity
+import com.medvet.android.data.local.PendingSyncOpEntity
 import com.medvet.android.data.repository.AnimalRepository
 import com.medvet.android.data.repository.AppointmentRepository
 import com.medvet.android.domain.model.AppointmentStatus
 import com.medvet.android.domain.model.Permissions
 import com.medvet.android.domain.model.UserAccount
 import com.medvet.android.domain.model.UserRole
+import com.medvet.android.domain.navigation.NavSection
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.Clock
 import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import javax.inject.Inject
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -22,8 +28,35 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 
 data class DashboardKpi(val key: String, val value: Int)
+
+data class DashboardQuickActions(
+    val newAppointment: Boolean,
+    val search: Boolean,
+    val newClient: Boolean,
+)
+
+fun quickActionsFor(user: UserAccount): DashboardQuickActions = DashboardQuickActions(
+    newAppointment = user.hasPermission(Permissions.APPOINTMENT_ADD),
+    search = NavSection.SEARCH.isVisibleFor(user),
+    newClient = user.hasPermission(Permissions.CLIENT_ADD),
+)
+
+fun kpiStatusFilter(key: String): String? =
+    key.takeUnless { it == DashboardUiState.TOTAL_KEY }
+
+fun dashboardDayRange(date: LocalDate, zone: ZoneId): Pair<Long, Long> {
+    val start = date.atStartOfDay(zone).toInstant().toEpochMilli()
+    val end = date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+    return start to end
+}
+
+fun formatDashboardDate(date: LocalDate, today: LocalDate, locale: Locale): String {
+    val pattern = if (date.year == today.year) "dd MMM" else "dd MMM yyyy"
+    return date.format(DateTimeFormatter.ofPattern(pattern, locale))
+}
 
 data class DashboardNextItem(
     val localId: String,
@@ -35,11 +68,14 @@ data class DashboardNextItem(
 
 data class DashboardUiState(
     val date: LocalDate = LocalDate.now(),
+    val today: LocalDate = LocalDate.now(),
     val counts: Map<String, Int> = emptyMap(),
     val total: Int = 0,
     val kpis: List<DashboardKpi> = emptyList(),
     val next: List<DashboardNextItem> = emptyList(),
     val pending: Int = 0,
+    val conflicts: Int = 0,
+    val offline: Boolean = false,
     val canView: Boolean = false,
     val canAdd: Boolean = false,
     val canChange: Boolean = false,
@@ -58,6 +94,14 @@ private data class Viewer(
 
 private data class DayQuery(val date: LocalDate, val nowMillis: Long, val viewer: Viewer)
 
+private data class DashboardSources(
+    val appointments: List<AppointmentEntity>,
+    val next: List<AppointmentEntity>,
+    val pending: Int,
+    val animalRows: List<AnimalEntity>,
+    val failedOps: List<PendingSyncOpEntity>,
+)
+
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class DashboardViewModel @Inject constructor(
@@ -67,10 +111,13 @@ class DashboardViewModel @Inject constructor(
     // why: el instante del reloj se inyecta para que la ventana de `next` no dependa de la hora
     // real de ejecucion (el test fallaba entre las 00:00 y las 08:00) — #94
     private val clock: Clock,
+    private val connectivity: ConnectivityObserver,
 ) : ViewModel() {
     private val dateEpochDay = savedStateHandle.getStateFlow(KEY_DATE, LocalDate.now(clock).toEpochDay())
     private val nowMillis = MutableStateFlow(clock.millis())
     private val viewer = MutableStateFlow(Viewer())
+    private val _refreshing = MutableStateFlow(false)
+    val refreshing: StateFlow<Boolean> = _refreshing
 
     val uiState: StateFlow<DashboardUiState> = combine(
         dateEpochDay,
@@ -78,14 +125,25 @@ class DashboardViewModel @Inject constructor(
         viewer,
     ) { epochDay, now, granted -> DayQuery(LocalDate.ofEpochDay(epochDay), now, granted) }
         .flatMapLatest { query ->
-            val (start, end) = dayRange(query.date)
+            val (start, end) = dashboardDayRange(query.date, clock.zone)
             combine(
                 repository.observeRange(start, end),
                 repository.observeNext(query.nowMillis, nextWindow(query.viewer)),
                 repository.observePendingCount(),
                 animals.observe(""),
-            ) { appointments, next, pending, animalRows ->
-                buildState(query, appointments, next, pending, animalRows)
+                repository.observeFailedOps(),
+            ) { appointments, next, pending, animalRows, failedOps ->
+                DashboardSources(appointments, next, pending, animalRows, failedOps)
+            }.combine(connectivity.isOnline) { sources, online ->
+                buildState(
+                    query,
+                    sources.appointments,
+                    sources.next,
+                    sources.pending,
+                    sources.animalRows,
+                    sources.failedOps,
+                    offline = !online,
+                )
             }
         }.stateIn(viewModelScope, SharingStarted.Eagerly, DashboardUiState())
 
@@ -111,15 +169,24 @@ class DashboardViewModel @Inject constructor(
         setDate(currentDate().plusDays(days))
     }
 
+    fun goToday() {
+        setDate(LocalDate.now(clock))
+    }
+
+    fun pullRefresh() {
+        viewModelScope.launch {
+            _refreshing.value = true
+            try {
+                repository.refresh()
+            } finally {
+                _refreshing.value = false
+            }
+            refresh()
+        }
+    }
+
     private fun currentDate(): LocalDate =
         savedStateHandle.get<Long>(KEY_DATE)?.let(LocalDate::ofEpochDay) ?: LocalDate.now(clock)
-
-    private fun dayRange(date: LocalDate): Pair<Long, Long> {
-        val zone = clock.zone
-        val start = date.atStartOfDay(zone).toInstant().toEpochMilli()
-        val end = date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
-        return start to end
-    }
 
     private fun buildState(
         query: DayQuery,
@@ -127,6 +194,8 @@ class DashboardViewModel @Inject constructor(
         next: List<AppointmentEntity>,
         pending: Int,
         animalRows: List<AnimalEntity>,
+        failedOps: List<PendingSyncOpEntity>,
+        offline: Boolean,
     ): DashboardUiState {
         val professionalId = query.viewer.professionalId
         val inScope = { appointment: AppointmentEntity ->
@@ -153,6 +222,7 @@ class DashboardViewModel @Inject constructor(
         val animalNames = animalRows.associate { it.localId to it.name }
         return DashboardUiState(
             date = query.date,
+            today = LocalDate.now(clock),
             counts = counts,
             total = scoped.size,
             kpis = kpis,
@@ -166,6 +236,8 @@ class DashboardViewModel @Inject constructor(
                 )
             },
             pending = pending,
+            conflicts = failedOps.count { it.terminal },
+            offline = offline,
             canView = query.viewer.canView,
             canAdd = query.viewer.canAdd,
             canChange = query.viewer.canChange,

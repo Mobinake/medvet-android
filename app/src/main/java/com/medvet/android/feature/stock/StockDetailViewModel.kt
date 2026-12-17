@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.medvet.android.data.local.ProductEntity
 import com.medvet.android.data.local.StockBatchEntity
 import com.medvet.android.data.local.StockMovementEntity
+import com.medvet.android.data.local.StockRules
 import com.medvet.android.data.repository.InventoryRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -27,6 +28,9 @@ data class StockDetailUiState(
     val deactivated: Boolean = false,
 ) {
     val isLowStock: Boolean get() = product?.isLowStock() == true
+
+    /** Primer lote que el servidor descontaria por FIFO. */
+    val fifoBatchId: Int? get() = StockRules.fifoFirst(batches)?.id
 }
 
 @HiltViewModel
@@ -68,7 +72,7 @@ class StockDetailViewModel @Inject constructor(
                         it.copy(
                             refreshing = false,
                             loading = false,
-                            errorRes = stockErrorRes(error),
+                            errorRes = stockReadErrorRes(error, hasCache = it.product != null),
                             errorDetail = stockErrorDetail(error),
                         )
                     }

@@ -140,7 +140,7 @@ class UnpaidViewModelTest {
     }
 
     @Test
-    fun `sin red conserva la lista cacheada y avisa que el cobro es online`() = runTest {
+    fun `sin red conserva la lista cacheada y avisa que se muestran datos guardados`() = runTest {
         dao.insertUnpaid(listOf(entity(10)))
         api.unpaidError = IOException("sin red")
 
@@ -148,7 +148,18 @@ class UnpaidViewModelTest {
         advanceUntilIdle()
 
         assertEquals(1, viewModel.state.value.services.size)
-        assertEquals(R.string.payment_error_offline, viewModel.state.value.errorRes)
+        assertEquals(R.string.payment_unpaid_offline_cached, viewModel.state.value.errorRes)
+    }
+
+    @Test
+    fun `sin red y sin cache avisa que no hay servicios guardados`() = runTest {
+        api.unpaidError = IOException("sin red")
+
+        val viewModel = UnpaidViewModel(repository, savedStateHandleFor(PaymentsRoute()))
+        advanceUntilIdle()
+
+        assertTrue(viewModel.state.value.services.isEmpty())
+        assertEquals(R.string.payment_unpaid_offline_empty, viewModel.state.value.errorRes)
     }
 
     @Test

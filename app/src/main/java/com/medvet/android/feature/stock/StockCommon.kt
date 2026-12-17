@@ -5,6 +5,7 @@ import com.medvet.android.R
 import com.medvet.android.core.network.ApiFailure
 import com.medvet.android.core.network.toApiFailure
 import com.medvet.android.data.local.StockRules
+import com.medvet.android.data.repository.PaymentMath
 import java.time.LocalDate
 import java.time.format.DateTimeParseException
 
@@ -46,6 +47,14 @@ fun stockErrorDetail(error: Throwable): String? = when (val failure = error.toAp
 }
 
 @StringRes
+fun stockReadErrorRes(error: Throwable, hasCache: Boolean): Int =
+    if (error.toApiFailure() is ApiFailure.Network) {
+        if (hasCache) R.string.stock_detail_offline_cached else R.string.stock_detail_offline_empty
+    } else {
+        stockErrorRes(error)
+    }
+
+@StringRes
 fun movementTypeLabelRes(type: String): Int = when (type) {
     "entry" -> R.string.stock_movement_entry
     "sale" -> R.string.stock_movement_sale
@@ -56,6 +65,10 @@ fun movementTypeLabelRes(type: String): Int = when (type) {
 
 /** Cantidad con 2 decimales para mostrar; los importes del contrato ya vienen asi. */
 fun stockQuantityLabel(value: String?): String = StockRules.formatQuantity(StockRules.parseQuantity(value))
+
+/** Importe de stock en guaranies con el formato compartido de cobros. */
+fun stockPriceLabel(value: String?): String =
+    PaymentMath.formatGs(PaymentMath.parseMoney(value))
 
 fun isIsoDate(value: String): Boolean = try {
     LocalDate.parse(value)

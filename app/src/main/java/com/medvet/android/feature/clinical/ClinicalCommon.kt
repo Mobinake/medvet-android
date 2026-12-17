@@ -1,21 +1,17 @@
 package com.medvet.android.feature.clinical
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Card
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -38,34 +34,6 @@ internal fun timelineKindLabel(kind: String): Int = when (kind) {
 }
 
 @Composable
-internal fun Selector(
-    label: String,
-    options: List<Pair<String, String>>,
-    selectedKey: String?,
-    onSelect: (String) -> Unit,
-) {
-    var open by rememberSaveable { mutableStateOf(false) }
-    val selectedName = options.firstOrNull { it.first == selectedKey }?.second
-
-    Box {
-        TextButton(onClick = { open = true }) {
-            Text(if (selectedName == null) "$label: -" else "$label: $selectedName")
-        }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            options.forEach { (key, name) ->
-                DropdownMenuItem(
-                    text = { Text(name) },
-                    onClick = {
-                        open = false
-                        onSelect(key)
-                    },
-                )
-            }
-        }
-    }
-}
-
-@Composable
 internal fun TimelineCard(
     row: TimelineRow,
     canRetry: Boolean,
@@ -77,10 +45,10 @@ internal fun TimelineCard(
             .fillMaxWidth()
             .clickable(onClick = onOpen),
     ) {
-        androidx.compose.foundation.layout.Column(modifier = Modifier.padding(12.dp)) {
+        Column(modifier = Modifier.padding(12.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
@@ -88,7 +56,15 @@ internal fun TimelineCard(
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary,
                 )
-                Text(row.date, style = MaterialTheme.typography.labelMedium)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (!row.serviceCost.isNullOrBlank()) {
+                        PaymentBadge(paid = row.paid)
+                    }
+                    Text(row.date, style = MaterialTheme.typography.labelMedium)
+                }
             }
             Text(row.title, style = MaterialTheme.typography.titleSmall)
             if (row.detail.isNotBlank()) {
@@ -123,6 +99,28 @@ internal fun TimelineCard(
             }
             TextButton(onClick = onOpen) { Text(stringResource(R.string.clinical_detail_open)) }
         }
+    }
+}
+
+@Composable
+private fun PaymentBadge(paid: Boolean) {
+    val container = if (paid) {
+        MaterialTheme.colorScheme.primaryContainer
+    } else {
+        MaterialTheme.colorScheme.errorContainer
+    }
+    val content = if (paid) {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    } else {
+        MaterialTheme.colorScheme.onErrorContainer
+    }
+    Surface(shape = MaterialTheme.shapes.small, color = container) {
+        Text(
+            text = stringResource(if (paid) R.string.clinical_badge_paid else R.string.clinical_badge_unpaid),
+            style = MaterialTheme.typography.labelSmall,
+            color = content,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+        )
     }
 }
 

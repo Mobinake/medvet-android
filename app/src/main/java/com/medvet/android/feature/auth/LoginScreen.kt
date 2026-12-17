@@ -7,18 +7,27 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -26,6 +35,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -36,6 +46,7 @@ import com.medvet.android.ui.messageText
 @Composable
 fun LoginScreen(viewModel: LoginViewModel = hiltViewModel()) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    var passwordVisible by rememberSaveable { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -76,7 +87,21 @@ fun LoginScreen(viewModel: LoginViewModel = hiltViewModel()) {
             onValueChange = viewModel::onPasswordChange,
             label = { Text(stringResource(R.string.login_password)) },
             singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
+            visualTransformation = if (passwordVisible) {
+                VisualTransformation.None
+            } else {
+                PasswordVisualTransformation()
+            },
+            trailingIcon = {
+                IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                    Icon(
+                        imageVector = if (passwordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                        contentDescription = stringResource(
+                            if (passwordVisible) R.string.login_password_hide else R.string.login_password_show,
+                        ),
+                    )
+                }
+            },
             isError = state.missingFields && state.password.isBlank(),
             keyboardOptions = KeyboardOptions(
                 keyboardType = KeyboardType.Password,
@@ -109,7 +134,9 @@ fun LoginScreen(viewModel: LoginViewModel = hiltViewModel()) {
         ) {
             if (state.submitting) {
                 CircularProgressIndicator(
-                    modifier = Modifier.padding(end = 12.dp),
+                    modifier = Modifier
+                        .padding(end = 12.dp)
+                        .size(18.dp),
                     strokeWidth = 2.dp,
                 )
                 Text(stringResource(R.string.login_in_progress))
@@ -120,7 +147,7 @@ fun LoginScreen(viewModel: LoginViewModel = hiltViewModel()) {
 
         if (BuildConfig.DEBUG) {
             HorizontalDivider()
-            Text("URL del servidor (debug)", style = MaterialTheme.typography.titleSmall)
+            Text(stringResource(R.string.settings_server), style = MaterialTheme.typography.titleSmall)
             OutlinedTextField(
                 value = state.serverUrl,
                 onValueChange = viewModel::onServerUrlChange,
@@ -133,7 +160,7 @@ fun LoginScreen(viewModel: LoginViewModel = hiltViewModel()) {
                 Text(text = it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             }
             if (state.hostChanged) {
-                Text("Host actualizado. Ingresá con tu cuenta del nuevo servidor.")
+                Text(stringResource(R.string.login_host_changed))
             }
             Button(onClick = viewModel::saveServerUrl, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.settings_server_save))

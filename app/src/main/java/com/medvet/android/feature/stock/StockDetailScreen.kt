@@ -8,14 +8,19 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -25,6 +30,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.medvet.android.R
 import com.medvet.android.data.local.StockBatchEntity
 import com.medvet.android.data.local.StockMovementEntity
+import com.medvet.android.data.local.StockRules
 
 @Composable
 fun StockDetailScreen(
@@ -36,6 +42,7 @@ fun StockDetailScreen(
     viewModel: StockDetailViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    var confirmDeactivate by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(state.deactivated) {
         if (state.deactivated) onDeactivated()
@@ -109,7 +116,7 @@ fun StockDetailScreen(
                 OutlinedButton(onClick = { onEdit(product.id) }) {
                     Text(stringResource(R.string.stock_detail_edit))
                 }
-                OutlinedButton(onClick = viewModel::deactivate, enabled = !state.refreshing) {
+                OutlinedButton(onClick = { confirmDeactivate = true }, enabled = !state.refreshing) {
                     Text(stringResource(R.string.stock_detail_deactivate))
                 }
             }
@@ -135,7 +142,9 @@ fun StockDetailScreen(
             if (state.batches.isEmpty()) {
                 item { Text(stringResource(R.string.stock_detail_batches_empty)) }
             }
-            items(state.batches) { batch -> StockBatchRow(batch = batch) }
+            items(state.batches) { batch ->
+                StockBatchRow(batch = batch, isFifoFirst = batch.id == state.fifoBatchId)
+            }
 
             item {
                 Text(
@@ -149,10 +158,33 @@ fun StockDetailScreen(
             items(state.movements) { movement -> StockMovementRow(movement = movement) }
         }
     }
+
+    if (confirmDeactivate) {
+        AlertDialog(
+            onDismissRequest = { confirmDeactivate = false },
+            title = { Text(stringResource(R.string.stock_detail_deactivate_confirm_title)) },
+            text = { Text(stringResource(R.string.stock_detail_deactivate_confirm_message)) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        confirmDeactivate = false
+                        viewModel.deactivate()
+                    },
+                ) {
+                    Text(stringResource(R.string.stock_detail_deactivate))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDeactivate = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+        )
+    }
 }
 
 @Composable
-private fun StockBatchRow(batch: StockBatchEntity) {
+private fun StockBatchRow(batch: StockBatchEntity, isFifoFirst: Boolean) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier
@@ -165,11 +197,20 @@ private fun StockBatchRow(batch: StockBatchEntity) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = stringResource(R.string.stock_detail_lot, batch.lotNumber),
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.weight(1f),
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.stock_detail_lot, batch.lotNumber),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (isFifoFirst) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    )
+                    if (isFifoFirst) {
+                        Text(
+                            text = stringResource(R.string.stock_detail_fifo_first),
+                            color = MaterialTheme.colorScheme.primary,
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
+                }
                 Text(
                     text = stockQuantityLabel(batch.quantity),
                     style = MaterialTheme.typography.titleSmall,
@@ -187,6 +228,12 @@ private fun StockBatchRow(batch: StockBatchEntity) {
                     if (batch.isExpired) {
                         Text(
                             text = stringResource(R.string.stock_detail_expired),
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    } else if (StockRules.isExpiring(expiry)) {
+                        Text(
+                            text = stringResource(R.string.stock_detail_expiring_badge),
                             color = MaterialTheme.colorScheme.error,
                             style = MaterialTheme.typography.labelSmall,
                         )

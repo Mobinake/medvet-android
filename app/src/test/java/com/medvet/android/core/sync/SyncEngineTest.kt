@@ -643,6 +643,8 @@ private class FakePendingOpDao : PendingOpDao {
 
     override suspend fun all(): List<PendingSyncOpEntity> = rows.toList()
 
+    override fun observeAll(): Flow<List<PendingSyncOpEntity>> = flowOf(rows.toList())
+
     override suspend fun forEntity(localId: String): List<PendingSyncOpEntity> =
         rows.filter { it.entityLocalId == localId }
 
@@ -657,6 +659,13 @@ private class FakePendingOpDao : PendingOpDao {
     override suspend fun markAttempt(id: String, error: String?) {
         val index = rows.indexOfFirst { it.id == id }
         if (index >= 0) rows[index] = rows[index].copy(attempts = rows[index].attempts + 1, lastError = error)
+    }
+
+    override suspend fun clearTerminal(id: String) {
+        val index = rows.indexOfFirst { it.id == id && it.terminal }
+        if (index >= 0) {
+            rows[index] = rows[index].copy(attempts = 0, lastError = null, terminal = false)
+        }
     }
 
     override suspend fun markTerminal(id: String, error: String?) {

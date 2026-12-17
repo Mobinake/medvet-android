@@ -213,6 +213,9 @@ interface PendingOpDao {
     @Query("SELECT * FROM pending_sync_ops ORDER BY createdAt")
     suspend fun all(): List<PendingSyncOpEntity>
 
+    @Query("SELECT * FROM pending_sync_ops ORDER BY createdAt")
+    fun observeAll(): Flow<List<PendingSyncOpEntity>>
+
     @Query("SELECT * FROM pending_sync_ops WHERE entityLocalId = :localId")
     suspend fun forEntity(localId: String): List<PendingSyncOpEntity>
 
@@ -229,6 +232,11 @@ interface PendingOpDao {
         "UPDATE pending_sync_ops SET attempts = attempts + 1, lastError = :error, terminal = 1 WHERE id = :id",
     )
     suspend fun markTerminal(id: String, error: String?)
+
+    @Query(
+        "UPDATE pending_sync_ops SET attempts = 0, lastError = NULL, terminal = 0 WHERE id = :id AND terminal = 1",
+    )
+    suspend fun clearTerminal(id: String)
 
     @Query("SELECT COUNT(*) FROM pending_sync_ops")
     fun observePendingCount(): Flow<Int>

@@ -30,6 +30,7 @@ class SyncIssueNotifier @Inject constructor(
     }
 
     private suspend fun notifyOnce(post: () -> Boolean) {
+        if (!preferences.syncEnabled()) return
         val today = LocalDate.now()
         if (!shouldNotify(preferences.lastSyncNotice(), today)) return
         if (post()) preferences.setLastSyncNotice(today.toString())

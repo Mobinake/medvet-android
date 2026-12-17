@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -19,6 +20,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -38,6 +42,17 @@ fun StockCatalogScreen(
     viewModel: StockCatalogViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    var scanning by rememberSaveable { mutableStateOf(false) }
+
+    if (scanning) {
+        BarcodeScannerDialog(
+            onDismiss = { scanning = false },
+            onScanned = { code ->
+                scanning = false
+                viewModel.onQueryChange(code)
+            },
+        )
+    }
 
     Column(
         modifier = Modifier
@@ -45,13 +60,22 @@ fun StockCatalogScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        OutlinedTextField(
-            value = state.query,
-            onValueChange = viewModel::onQueryChange,
-            label = { Text(stringResource(R.string.stock_search_hint)) },
-            singleLine = true,
+        Row(
             modifier = Modifier.fillMaxWidth(),
-        )
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            OutlinedTextField(
+                value = state.query,
+                onValueChange = viewModel::onQueryChange,
+                label = { Text(stringResource(R.string.stock_search_hint)) },
+                singleLine = true,
+                modifier = Modifier.weight(1f),
+            )
+            OutlinedButton(onClick = { scanning = true }) {
+                Text(stringResource(R.string.stock_scan_button))
+            }
+        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -75,19 +99,17 @@ fun StockCatalogScreen(
                 .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            OutlinedButton(
+            FilterChip(
+                selected = state.categoryId == null,
                 onClick = { viewModel.selectCategory(null) },
-                enabled = state.categoryId != null,
-            ) {
-                Text(stringResource(R.string.stock_all_categories))
-            }
+                label = { Text(stringResource(R.string.stock_all_categories)) },
+            )
             state.categories.forEach { category ->
-                OutlinedButton(
+                FilterChip(
+                    selected = state.categoryId == category.id,
                     onClick = { viewModel.selectCategory(category.id) },
-                    enabled = state.categoryId != category.id,
-                ) {
-                    Text(category.name)
-                }
+                    label = { Text(category.name) },
+                )
             }
         }
         if (state.lowStockCount > 0) {
@@ -156,6 +178,10 @@ private fun StockProductRow(product: ProductEntity, onOpen: () -> Unit) {
                     stockQuantityLabel(product.stockQuantity),
                     product.unitName,
                 ) + " · " + stringResource(R.string.stock_detail_min, stockQuantityLabel(product.minStock)),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Text(
+                text = stringResource(R.string.stock_price_label, stockPriceLabel(product.salePrice)),
                 style = MaterialTheme.typography.bodyMedium,
             )
             if (product.isMedication) {

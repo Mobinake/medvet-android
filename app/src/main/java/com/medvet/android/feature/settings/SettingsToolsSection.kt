@@ -10,10 +10,12 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.RequiresApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -21,6 +23,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -156,6 +159,37 @@ fun SettingsToolsSection(
                 )
             }
         }
+        NotificationCategoryToggle(
+            label = stringResource(R.string.settings_notifications_appointments),
+            checked = state.appointmentsEnabled,
+            onCheckedChange = viewModel::setAppointmentsEnabled,
+        )
+        NotificationCategoryToggle(
+            label = stringResource(R.string.settings_notifications_boosters),
+            checked = state.boostersEnabled,
+            onCheckedChange = viewModel::setBoostersEnabled,
+        )
+        NotificationCategoryToggle(
+            label = stringResource(R.string.settings_notifications_sync),
+            checked = state.syncEnabled,
+            onCheckedChange = viewModel::setSyncEnabled,
+        )
+    }
+}
+
+@Composable
+private fun NotificationCategoryToggle(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, style = MaterialTheme.typography.bodyMedium)
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
 

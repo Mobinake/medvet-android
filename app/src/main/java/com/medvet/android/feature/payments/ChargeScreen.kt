@@ -12,6 +12,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -24,6 +26,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -34,11 +37,16 @@ import com.medvet.android.data.repository.PaymentMath
 @Composable
 fun ChargeScreen(
     canAddMethod: Boolean,
+    canCharge: Boolean = true,
     onClose: () -> Unit,
     onOpenPayment: (Int) -> Unit,
     viewModel: ChargeViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val isOnline = rememberIsOnline()
+    val context = LocalContext.current
+    var showConfirm by rememberSaveable { mutableStateOf(false) }
+    val selectedMethodName = state.methods.firstOrNull { it.id == state.selectedMethodId }?.name
 
     Column(
         modifier = Modifier
@@ -49,6 +57,34 @@ fun ChargeScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(stringResource(R.string.payment_charge_title), style = MaterialTheme.typography.titleLarge)
+        if (!isOnline) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                ),
+            ) {
+                Text(
+                    text = stringResource(R.string.payment_offline_banner),
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.padding(12.dp),
+                )
+            }
+        }
+        if (!canCharge) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                ),
+            ) {
+                Text(
+                    text = stringResource(R.string.payment_rbac_no_charge),
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.padding(12.dp),
+                )
+            }
+        }
         if (state.clientName.isNotBlank()) {
             Text(
                 text = stringResource(R.string.payment_client_filter, state.clientName),
@@ -56,7 +92,7 @@ fun ChargeScreen(
             )
         }
         Text(
-            text = stringResource(R.string.payment_total, state.total),
+            text = stringResource(R.string.payment_total, PaymentMath.formatGs(state.total)),
             style = MaterialTheme.typography.titleMedium,
         )
 
@@ -72,7 +108,11 @@ fun ChargeScreen(
         }
         state.installmentValues.forEachIndexed { index, value ->
             Text(
-                text = stringResource(R.string.payment_installment_breakdown, index + 1, value),
+                text = stringResource(
+                    R.string.payment_installment_breakdown,
+                    index + 1,
+                    PaymentMath.formatGs(value),
+                ),
                 style = MaterialTheme.typography.bodySmall,
             )
         }
@@ -89,7 +129,10 @@ fun ChargeScreen(
             Text(stringResource(res), color = MaterialTheme.colorScheme.error)
         }
         Text(
-            text = stringResource(R.string.payment_total_final, state.totalFinal),
+            text = stringResource(
+                R.string.payment_total_final,
+                PaymentMath.formatGs(state.totalFinal),
+            ),
             style = MaterialTheme.typography.titleMedium,
         )
 
@@ -123,8 +166,9 @@ fun ChargeScreen(
         }
 
         Button(
-            onClick = viewModel::confirm,
-            enabled = !state.submitting && state.receipt == null && state.serviceIds.isNotEmpty(),
+            onClick = { showConfirm = true },
+            enabled = !state.submitting && state.receipt == null &&
+                state.serviceIds.isNotEmpty() && canCharge,
             modifier = Modifier.fillMaxWidth(),
         ) {
             Text(
@@ -135,7 +179,80 @@ fun ChargeScreen(
         }
     }
 
+    if (showConfirm) {
+        AlertDialog(
+            onDismissRequest = { showConfirm = false },
+            title = { Text(stringResource(R.string.payment_confirm_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (state.clientName.isNotBlank()) {
+                        Text(stringResource(R.string.payment_share_client, state.clientName))
+                    }
+                    Text(
+                        stringResource(R.string.payment_confirm_services, state.serviceIds.size),
+                    )
+                    Text(stringResource(R.string.payment_receipt_installments, state.installment))
+                    Text(
+                        stringResource(
+                            R.string.payment_share_method,
+                            selectedMethodName ?: "—",
+                        ),
+                    )
+                    Text(
+                        stringResource(
+                            R.string.payment_total_final,
+                            PaymentMath.formatGs(state.totalFinal),
+                        ),
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showConfirm = false
+                        viewModel.confirm()
+                    },
+                ) {
+                    Text(stringResource(R.string.payment_confirm_action))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showConfirm = false }) {
+                    Text(stringResource(R.string.payment_confirm_cancel))
+                }
+            },
+        )
+    }
+
     state.receipt?.let { receipt ->
+        val shareBody = receiptText(
+            listOf(
+                stringResource(R.string.payment_share_title),
+                if (state.clientName.isNotBlank()) {
+                    stringResource(R.string.payment_share_client, state.clientName)
+                } else {
+                    ""
+                },
+                selectedMethodName?.let {
+                    stringResource(R.string.payment_share_method, it)
+                }.orEmpty(),
+                stringResource(
+                    R.string.payment_receipt_total,
+                    PaymentMath.formatGs(receipt.total),
+                ),
+                stringResource(R.string.payment_receipt_installments, receipt.installment),
+                when {
+                    receipt.invoiceNumber != null ->
+                        stringResource(R.string.payment_receipt_invoice, receipt.invoiceNumber)
+                    receipt.pendingTimbrado ->
+                        stringResource(R.string.payment_receipt_pending_timbrado)
+                    else -> ""
+                },
+            ),
+        )
+        val shareSubject = stringResource(R.string.payment_share_subject)
+        val chooserTitle = stringResource(R.string.payment_share_chooser)
         AlertDialog(
             onDismissRequest = {},
             title = { Text(stringResource(R.string.payment_receipt_title)) },
@@ -146,18 +263,37 @@ fun ChargeScreen(
                     } else if (receipt.pendingTimbrado) {
                         Text(stringResource(R.string.payment_receipt_pending_timbrado))
                     }
-                    Text(stringResource(R.string.payment_receipt_total, receipt.total))
+                    Text(
+                        stringResource(
+                            R.string.payment_receipt_total,
+                            PaymentMath.formatGs(receipt.total),
+                        ),
+                    )
                     Text(stringResource(R.string.payment_receipt_installments, receipt.installment))
                 }
             },
             confirmButton = {
-                TextButton(onClick = { onOpenPayment(receipt.paymentId) }) {
-                    Text(stringResource(R.string.clinical_detail_open))
+                TextButton(
+                    onClick = {
+                        shareText(
+                            context = context,
+                            text = shareBody,
+                            subject = shareSubject,
+                            chooserTitle = chooserTitle,
+                        )
+                    },
+                ) {
+                    Text(stringResource(R.string.payment_share_action))
                 }
             },
             dismissButton = {
-                TextButton(onClick = onClose) {
-                    Text(stringResource(R.string.payment_receipt_close))
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = { onOpenPayment(receipt.paymentId) }) {
+                        Text(stringResource(R.string.clinical_detail_open))
+                    }
+                    TextButton(onClick = onClose) {
+                        Text(stringResource(R.string.payment_receipt_close))
+                    }
                 }
             },
         )

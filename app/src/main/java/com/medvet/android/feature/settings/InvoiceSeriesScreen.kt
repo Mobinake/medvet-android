@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -15,6 +16,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -128,6 +130,19 @@ fun InvoiceSeriesScreen(
                                 style = MaterialTheme.typography.labelSmall,
                             )
                         }
+                        if (isInvoiceSerieExpired(serie.validUntil)) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.errorContainer,
+                                shape = MaterialTheme.shapes.small,
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.invoicing_series_expired),
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    modifier = Modifier.padding(8.dp),
+                                )
+                            }
+                        }
                         if (serie.isPlaceholder) {
                             Text(
                                 text = stringResource(R.string.invoicing_series_placeholder),
@@ -214,6 +229,11 @@ private fun InvoiceSerieDialog(
     var validFrom by rememberSaveable(existing?.id) { mutableStateOf(existing?.validFrom.orEmpty()) }
     var validUntil by rememberSaveable(existing?.id) { mutableStateOf(existing?.validUntil.orEmpty()) }
     var active by rememberSaveable(existing?.id) { mutableStateOf(existing?.active ?: true) }
+    val scrollState = rememberScrollState()
+
+    LaunchedEffect(errorRes) {
+        if (errorRes != null) scrollState.animateScrollTo(scrollState.maxValue)
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -227,19 +247,22 @@ private fun InvoiceSerieDialog(
         text = {
             Column(
                 modifier = Modifier
-                    .verticalScroll(rememberScrollState()),
+                    .imePadding()
+                    .verticalScroll(scrollState),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 OutlinedTextField(
                     value = timbrado,
                     onValueChange = { timbrado = it },
                     label = { Text(stringResource(R.string.invoicing_series_timbrado)) },
+                    supportingText = { Text(stringResource(R.string.invoicing_series_timbrado_guide)) },
                     singleLine = true,
                 )
                 OutlinedTextField(
                     value = serie,
                     onValueChange = { serie = it },
                     label = { Text(stringResource(R.string.invoicing_series_serie)) },
+                    supportingText = { Text(stringResource(R.string.invoicing_series_serie_guide)) },
                     singleLine = true,
                 )
                 OutlinedTextField(
@@ -275,6 +298,13 @@ private fun InvoiceSerieDialog(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(R.string.invoicing_series_active))
                     Switch(checked = active, onCheckedChange = { active = it })
+                }
+                if (isInvoiceSerieExpired(validUntil)) {
+                    Text(
+                        text = stringResource(R.string.invoicing_series_expired),
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.labelLarge,
+                    )
                 }
                 errorRes?.let { res ->
                     Text(stringResource(res), color = MaterialTheme.colorScheme.error)

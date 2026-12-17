@@ -1,6 +1,7 @@
 package com.medvet.android
 
 import android.content.Context
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -11,10 +12,13 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.medvet.android.core.notifications.LocalNotifier
 import com.medvet.android.core.platform.withAppLanguage
 import com.medvet.android.core.session.SessionState
 import com.medvet.android.feature.auth.LoginScreen
@@ -25,30 +29,50 @@ import dagger.hilt.android.AndroidEntryPoint
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
+    private var destination by mutableStateOf<String?>(null)
+
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(newBase.withAppLanguage())
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        destination = intent?.getStringExtra(LocalNotifier.EXTRA_DESTINATION)
         enableEdgeToEdge()
         setContent {
             MedVetTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
-                    MedVetRoot()
+                    MedVetRoot(
+                        destination = destination,
+                        onDestinationConsumed = { destination = null },
+                    )
                 }
             }
         }
     }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        destination = intent.getStringExtra(LocalNotifier.EXTRA_DESTINATION)
+    }
 }
 
 @Composable
-private fun MedVetRoot(viewModel: SessionViewModel = hiltViewModel()) {
+private fun MedVetRoot(
+    destination: String?,
+    onDestinationConsumed: () -> Unit,
+    viewModel: SessionViewModel = hiltViewModel(),
+) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     when (val session = state) {
         is SessionState.Loading -> LoadingScreen()
         is SessionState.LoggedOut -> LoginScreen()
-        is SessionState.LoggedIn -> MainShell(user = session.user)
+        is SessionState.LoggedIn -> MainShell(
+            user = session.user,
+            initialDestination = destination,
+            onDestinationConsumed = onDestinationConsumed,
+        )
     }
 }
 

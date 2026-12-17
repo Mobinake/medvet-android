@@ -9,11 +9,15 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -22,16 +26,25 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.medvet.android.R
+import com.medvet.android.core.attachments.attachmentMimeType
+import com.medvet.android.core.attachments.isImageAttachment
 import com.medvet.android.data.local.ExamCategoryEntity
 import com.medvet.android.data.local.ExamNameEntity
 import com.medvet.android.data.repository.EXAM_TYPE_ANNEX
@@ -40,7 +53,15 @@ import com.medvet.android.data.repository.EXAM_TYPE_REQUEST
 import com.medvet.android.data.repository.ClinicalCatalogRepository
 import com.medvet.android.data.repository.ClinicalRepository
 import com.medvet.android.data.repository.ExamDraft
+import com.medvet.android.data.repository.PaymentMath
+import com.medvet.android.ui.DateField
+import com.medvet.android.ui.DiscardChangesHandler
+import com.medvet.android.ui.FormTextField
+import com.medvet.android.ui.Selector
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.io.File
+import java.math.BigDecimal
+import java.math.RoundingMode
 import java.time.LocalDate
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -63,6 +84,10 @@ data class ExamFormState(
     val quickCategoryId: Int? = null,
     val editingNameId: String? = null,
     val error: String? = null,
+    val errorRes: Int? = null,
+    val errorField: String? = null,
+    val saving: Boolean = false,
+    val dirty: Boolean = false,
     val saved: Boolean = false,
 )
 
@@ -73,7 +98,8 @@ class ExamFormViewModel @Inject constructor(
     private val savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
     private val _state = MutableStateFlow(
-        restoreDraft() ?: ExamFormState(animalLocalId = savedStateHandle[KEY_ANIMAL] ?: ""),
+        restoreDraft()?.copy(dirty = true)
+            ?: ExamFormState(animalLocalId = savedStateHandle[KEY_ANIMAL] ?: ""),
     )
     val uiState: StateFlow<ExamFormState> = _state
 
@@ -94,9 +120,20 @@ class ExamFormViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ExamCatalogState())
 
     fun update(transform: (ExamFormState) -> ExamFormState) {
-        val next = transform(_state.value).copy(error = null)
-        _state.value = next
-        persist(next)
+        val current = _state.value
+        val next = transform(current)
+        val marked = if (next != current) {
+            next.copy(
+                dirty = true,
+                error = null,
+                errorRes = null,
+                errorField = null,
+            )
+        } else {
+            current
+        }
+        _state.value = marked
+        persist(marked)
     }
 
     fun toggleName(localId: String) {
@@ -123,7 +160,11 @@ class ExamFormViewModel @Inject constructor(
         val name = state.quickName.trim()
         val category = state.quickCategoryId
         if (name.isBlank() || category == null) {
-            _state.value = state.copy(error = ERROR_QUICK)
+            _state.value = state.copy(
+                error = ERROR_QUICK,
+                errorRes = R.string.error_form_exam_quick,
+                errorField = "quick",
+            )
             return
         }
         val editingId = state.editingNameId
@@ -171,6 +212,9 @@ class ExamFormViewModel @Inject constructor(
             quickPrice = name.price,
             quickCategoryId = name.categoryId,
             error = null,
+            errorRes = null,
+            errorField = null,
+            dirty = true,
         )
         _state.value = next
         persist(next)
@@ -182,15 +226,25 @@ class ExamFormViewModel @Inject constructor(
 
     fun save(onSaved: () -> Unit) {
         val state = _state.value
+        if (state.saving) return
         if (state.selectedIds.isEmpty()) {
-            _state.value = state.copy(error = ERROR_NAMES)
+            _state.value = state.copy(
+                error = ERROR_NAMES,
+                errorRes = R.string.error_form_exam_names,
+                errorField = "names",
+            )
             return
         }
         if (runCatching { LocalDate.parse(state.date) }.isFailure) {
-            _state.value = state.copy(error = ERROR_DATE)
+            _state.value = state.copy(
+                error = ERROR_DATE,
+                errorRes = R.string.error_form_date,
+                errorField = "date",
+            )
             return
         }
         viewModelScope.launch {
+            _state.value = state.copy(saving = true)
             val result = repository.saveExam(
                 ExamDraft(
                     animalLocalId = state.animalLocalId,
@@ -204,10 +258,15 @@ class ExamFormViewModel @Inject constructor(
             )
             val failure = result.exceptionOrNull()
             if (failure != null) {
-                _state.value = state.copy(error = failure.message)
+                _state.value = _state.value.copy(
+                    saving = false,
+                    error = failure.message,
+                    errorRes = null,
+                    errorField = null,
+                )
                 return@launch
             }
-            _state.value = _state.value.copy(saved = true)
+            _state.value = _state.value.copy(saved = true, saving = false)
             clearDraft()
             onSaved()
         }
@@ -275,6 +334,19 @@ data class ExamCatalogState(
 /** El selector del sistema acepta fotos y PDF; el mime/extension se valida al copiar. */
 private val ATTACHMENT_MIME_FILTER = arrayOf("image/*", "application/pdf")
 
+/** Subtotal orientativo: solo la toma cobra y suma el precio de cada examen elegido. */
+internal fun selectedExamTotal(
+    names: List<ExamNameEntity>,
+    selectedIds: Set<String>,
+    examType: String,
+): BigDecimal {
+    if (examType != EXAM_TYPE_COLLECT) return BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP)
+    return names
+        .filter { it.localId in selectedIds }
+        .fold(BigDecimal.ZERO) { total, name -> total + PaymentMath.parseMoney(name.price) }
+        .setScale(2, RoundingMode.HALF_UP)
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ExamFormScreen(
@@ -285,14 +357,23 @@ fun ExamFormScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val catalog by viewModel.catalogState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var copyingAttachment by remember { mutableStateOf(false) }
+    val fieldError = state.errorRes?.let { stringResource(it) } ?: state.error
     // why: el adjunto del examen puede ser una foto o un PDF, no solo imagen — #49
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        copyPickedAttachment(context, uri).fold(
-            onSuccess = { (path, name) -> viewModel.onAttachmentPicked(path, name) },
-            onFailure = { viewModel.onAttachmentError(it.message ?: "No se pudo adjuntar el archivo.") },
-        )
+        if (uri == null || viewModel.uiState.value.saving) return@rememberLauncherForActivityResult
+        copyingAttachment = true
+        scope.launch {
+            copyPickedAttachment(context, uri).fold(
+                onSuccess = { (path, name) -> viewModel.onAttachmentPicked(path, name) },
+                onFailure = { viewModel.onAttachmentError(it.message ?: "No se pudo adjuntar el archivo.") },
+            )
+            copyingAttachment = false
+        }
     }
+
+    DiscardChangesHandler(dirty = state.dirty, onDiscard = onDone)
 
     Column(
         modifier = Modifier
@@ -303,12 +384,12 @@ fun ExamFormScreen(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(stringResource(R.string.clinical_new_exam), style = MaterialTheme.typography.titleLarge)
-        OutlinedTextField(
+        DateField(
+            label = stringResource(R.string.field_date),
             value = state.date,
-            onValueChange = { value -> viewModel.update { it.copy(date = value) } },
-            label = { Text(stringResource(R.string.field_date)) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
+            onChange = { value -> viewModel.update { it.copy(date = value) } },
+            isError = state.errorField == "date",
+            supportingText = fieldError.takeIf { state.errorField == "date" },
         )
         SectionTitle(stringResource(R.string.clinical_exam_type))
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -324,7 +405,10 @@ fun ExamFormScreen(
                 )
             }
         }
-        SectionTitle(stringResource(R.string.clinical_exam_names))
+        SectionTitle("${stringResource(R.string.clinical_exam_names)} *")
+        if (state.errorField == "names") {
+            Text(fieldError.orEmpty(), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        }
         if (catalog.names.isEmpty()) {
             Text(stringResource(R.string.clinical_exam_names_empty), style = MaterialTheme.typography.bodySmall)
         }
@@ -337,12 +421,27 @@ fun ExamFormScreen(
                     onClick = { viewModel.toggleName(name.localId) },
                     label = {
                         val suffix = if (failed) " !" else ""
-                        Text(
-                            if (category == null) "${name.name}$suffix" else "${name.name} · $category$suffix",
-                        )
+                        Column {
+                            Text(
+                                if (category == null) "${name.name}$suffix" else "${name.name} · $category$suffix",
+                            )
+                            if (state.examType == EXAM_TYPE_COLLECT) {
+                                Text(
+                                    text = PaymentMath.formatGs(name.price),
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                            }
+                        }
                     },
                 )
             }
+        }
+        if (state.examType == EXAM_TYPE_COLLECT && state.selectedIds.isNotEmpty()) {
+            val subtotal = selectedExamTotal(catalog.names, state.selectedIds, state.examType)
+            Text(
+                text = stringResource(R.string.clinical_exam_subtotal, PaymentMath.formatGs(subtotal)),
+                style = MaterialTheme.typography.titleSmall,
+            )
         }
         // why: un nombre rechazado por el servidor no puede trabar el examen; desde aca se
         // reintenta o se corrige antes de volver a encolarlo — #111
@@ -373,24 +472,50 @@ fun ExamFormScreen(
             value = state.note,
             onValueChange = { value -> viewModel.update { it.copy(note = value) } },
             label = { Text(stringResource(R.string.field_note)) },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
             modifier = Modifier.fillMaxWidth(),
         )
         SectionTitle(stringResource(R.string.clinical_exam_attachment))
-        if (state.attachmentName == null) {
+        if (copyingAttachment) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+            ) {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp))
+                Text(stringResource(R.string.clinical_attachment_copying), style = MaterialTheme.typography.bodySmall)
+            }
+        } else if (state.attachmentName == null) {
             OutlinedButton(
                 onClick = { picker.launch(ATTACHMENT_MIME_FILTER) },
+                enabled = !state.saving,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(stringResource(R.string.clinical_attachment_pick))
             }
         } else {
-            Row(
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Text(state.attachmentName.orEmpty(), style = MaterialTheme.typography.bodySmall)
-                TextButton(onClick = viewModel::clearAttachment) {
-                    Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
+                val previewPath = state.attachmentPath
+                val previewMime = attachmentMimeType(null, state.attachmentName)
+                if (previewPath != null && isImageAttachment(previewMime)) {
+                    AsyncImage(
+                        model = File(previewPath),
+                        contentDescription = state.attachmentName,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 220.dp),
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(state.attachmentName.orEmpty(), style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = viewModel::clearAttachment) {
+                        Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
+                    }
                 }
             }
         }
@@ -404,20 +529,21 @@ fun ExamFormScreen(
                     color = MaterialTheme.colorScheme.tertiary,
                 )
             }
-            OutlinedTextField(
+            FormTextField(
                 value = state.quickName,
                 onValueChange = { value -> viewModel.update { it.copy(quickName = value) } },
-                label = { Text(stringResource(R.string.clinical_exam_name)) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
+                label = "${stringResource(R.string.clinical_exam_name)} *",
+                imeAction = ImeAction.Next,
             )
-            OutlinedTextField(
+            FormTextField(
                 value = state.quickPrice,
                 onValueChange = { value -> viewModel.update { it.copy(quickPrice = value) } },
-                label = { Text(stringResource(R.string.clinical_exam_price)) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
+                label = stringResource(R.string.clinical_exam_price),
+                keyboardType = KeyboardType.Decimal,
             )
+            if (state.errorField == "quick") {
+                Text(fieldError.orEmpty(), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            }
             Selector(
                 label = stringResource(R.string.clinical_exam_category),
                 options = catalog.categories.map { it.id.toString() to it.name },
@@ -444,10 +570,16 @@ fun ExamFormScreen(
             }
         }
 
-        state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        if (fieldError != null && state.errorField == null) {
+            Text(fieldError, color = MaterialTheme.colorScheme.error)
+        }
 
-        Button(onClick = { viewModel.save(onDone) }, modifier = Modifier.fillMaxWidth()) {
-            Text(stringResource(R.string.save))
+        Button(
+            onClick = { viewModel.save(onDone) },
+            enabled = !state.saving && !copyingAttachment,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(stringResource(if (state.saving) R.string.form_saving else R.string.save))
         }
         TextButton(onClick = onDone, modifier = Modifier.fillMaxWidth()) {
             Text(stringResource(R.string.cancel))

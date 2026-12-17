@@ -14,6 +14,7 @@ import com.medvet.android.domain.model.UserAccount
 import com.medvet.android.domain.model.UserRole
 import com.medvet.android.testing.FakeAnimalDao
 import com.medvet.android.testing.FakeAppointmentDao
+import com.medvet.android.testing.FakeConnectivityObserver
 import com.medvet.android.testing.FakeMedVetApi
 import com.medvet.android.testing.FakePendingOpDao
 import com.medvet.android.testing.FakeSyncTrigger
@@ -67,7 +68,8 @@ class DashboardViewModelTest {
     private fun viewModel(
         handle: SavedStateHandle = SavedStateHandle(),
         clock: Clock = clockAt(today, 12L),
-    ) = DashboardViewModel(repository, animals, handle, clock)
+        connectivity: FakeConnectivityObserver = FakeConnectivityObserver(),
+    ) = DashboardViewModel(repository, animals, handle, clock, connectivity)
 
     private fun admin() = UserAccount(
         id = 1,

@@ -10,12 +10,14 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -53,6 +55,8 @@ internal suspend fun awaitSavedConfirmationVisible(
 fun SettingsScreen(
     user: UserAccount,
     onOpenInvoiceSeries: () -> Unit,
+    onRestartOnboarding: () -> Unit,
+    onOpenHelp: () -> Unit,
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -112,6 +116,38 @@ fun SettingsScreen(
             HorizontalDivider()
             InvoiceSeriesSection(onOpen = onOpenInvoiceSeries)
         }
+
+        HorizontalDivider()
+        OnboardingSection(onRestart = onRestartOnboarding)
+
+        HorizontalDivider()
+        HelpSection(onOpen = onOpenHelp)
+    }
+}
+
+@Composable
+private fun HelpSection(onOpen: () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = stringResource(R.string.settings_help),
+            style = MaterialTheme.typography.titleMedium,
+        )
+        Button(onClick = onOpen) {
+            Text(stringResource(R.string.help_open))
+        }
+    }
+}
+
+@Composable
+private fun OnboardingSection(onRestart: () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = stringResource(R.string.settings_onboarding),
+            style = MaterialTheme.typography.titleMedium,
+        )
+        Button(onClick = onRestart) {
+            Text(stringResource(R.string.onboarding_restart))
+        }
     }
 }
 
@@ -156,6 +192,7 @@ private fun LanguageSection(activity: Activity?) {
 @Composable
 private fun ServerUrlSection(url: String, invalid: Boolean, onSave: (String) -> Unit) {
     var value by rememberSaveable(url) { mutableStateOf(url) }
+    var confirmChange by rememberSaveable { mutableStateOf(false) }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(
@@ -166,9 +203,36 @@ private fun ServerUrlSection(url: String, invalid: Boolean, onSave: (String) -> 
             isError = invalid,
             modifier = Modifier.fillMaxWidth(),
         )
-        Button(onClick = { onSave(value) }) {
+        Button(
+            onClick = {
+                if (value.trim() == url.trim()) onSave(value) else confirmChange = true
+            },
+        ) {
             Text(stringResource(R.string.settings_server_save))
         }
+    }
+
+    if (confirmChange) {
+        AlertDialog(
+            onDismissRequest = { confirmChange = false },
+            title = { Text(stringResource(R.string.settings_server_confirm_title)) },
+            text = { Text(stringResource(R.string.settings_server_confirm_message)) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        confirmChange = false
+                        onSave(value)
+                    },
+                ) {
+                    Text(stringResource(R.string.settings_server_confirm_action))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmChange = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+        )
     }
 }
 

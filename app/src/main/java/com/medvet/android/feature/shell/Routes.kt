@@ -15,7 +15,7 @@ data object ClientsRoute
 data class ClientDetailRoute(val localId: String)
 
 @Serializable
-data class ClientFormRoute(val localId: String? = null)
+data class ClientFormRoute(val localId: String? = null, val serverId: Int? = null)
 
 @Serializable
 data object AnimalsRoute
@@ -39,13 +39,18 @@ data class ExamFormRoute(val animalLocalId: String)
 data object BoostersRoute
 
 @Serializable
-data object AgendaRoute
+data class AgendaRoute(val status: String? = null, val date: String? = null)
 
 @Serializable
 data class AppointmentDetailRoute(val localId: String)
 
 @Serializable
-data class AppointmentFormRoute(val localId: String? = null, val date: String? = null)
+data class AppointmentFormRoute(
+    val localId: String? = null,
+    val date: String? = null,
+    val animalLocalId: String? = null,
+    val clientLocalId: String? = null,
+)
 
 @Serializable
 data object SearchRoute
@@ -55,6 +60,9 @@ data object RemindersRoute
 
 @Serializable
 data object SettingsRoute
+
+@Serializable
+data object HelpRoute
 
 @Serializable
 data class PaymentsRoute(val clientId: Int? = null, val clientName: String? = null)

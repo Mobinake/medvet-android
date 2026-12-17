@@ -1,5 +1,6 @@
 package com.medvet.android.testing
 
+import com.medvet.android.core.network.ConnectivityObserver
 import com.medvet.android.core.datastore.AgendaPreference
 import com.medvet.android.core.datastore.AgendaPreferencesStorage
 import com.medvet.android.core.datastore.ServerUrlStorage
@@ -108,6 +109,7 @@ import okhttp3.MultipartBody
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import okhttp3.MediaType.Companion.toMediaType
@@ -981,10 +983,12 @@ class FakePendingOpDao : PendingOpDao {
     val rows = mutableListOf<PendingSyncOpEntity>()
     private val count = MutableStateFlow(0)
     private val failed = MutableStateFlow<List<PendingSyncOpEntity>>(emptyList())
+    private val allOps = MutableStateFlow<List<PendingSyncOpEntity>>(emptyList())
 
     private fun publish() {
         count.value = rows.size
         failed.value = rows.filter { it.lastError != null }
+        allOps.value = rows.toList()
     }
 
     override suspend fun insert(op: PendingSyncOpEntity) {
@@ -993,6 +997,8 @@ class FakePendingOpDao : PendingOpDao {
     }
 
     override suspend fun all(): List<PendingSyncOpEntity> = rows.toList()
+
+    override fun observeAll(): Flow<List<PendingSyncOpEntity>> = allOps
 
     override suspend fun forEntity(localId: String): List<PendingSyncOpEntity> =
         rows.filter { it.entityLocalId == localId }
@@ -1011,6 +1017,14 @@ class FakePendingOpDao : PendingOpDao {
         val index = rows.indexOfFirst { it.id == id }
         if (index >= 0) {
             rows[index] = rows[index].copy(attempts = rows[index].attempts + 1, lastError = error)
+            publish()
+        }
+    }
+
+    override suspend fun clearTerminal(id: String) {
+        val index = rows.indexOfFirst { it.id == id && it.terminal }
+        if (index >= 0) {
+            rows[index] = rows[index].copy(attempts = 0, lastError = null, terminal = false)
             publish()
         }
     }
@@ -1487,5 +1501,10 @@ class FakeAttachmentStore : AttachmentStore {
         clearCalls += 1
         files.clear()
     }
+}
+
+class FakeConnectivityObserver(online: Boolean = true) : ConnectivityObserver {
+    val online = MutableStateFlow(online)
+    override val isOnline: StateFlow<Boolean> = this.online
 }
 
