@@ -1,0 +1,377 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag SemVer a publicar (ej. v1.0.0)"
+        required: true
+        type: string
+      draft:
+        description: "Publicar como borrador (draft)"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Validar tag y consistencia de versión
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.check.outputs.tag }}
+      version: ${{ steps.check.outputs.version }}
+      is_prerelease: ${{ steps.check.outputs.is_prerelease }}
+      is_draft: ${{ steps.check.outputs.is_draft }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validar SemVer y consistencia de versión
+        id: check
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+          INPUT_DRAFT: ${{ github.event.inputs.draft }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            TAG="$INPUT_TAG"
+          else
+            TAG="$REF_NAME"
+          fi
+
+          SEMVER_RE='^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
+          if [[ ! "$TAG" =~ $SEMVER_RE ]]; then
+            echo "::error::El tag '$TAG' no cumple SemVer estricto (^v[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$)."
+            exit 1
+          fi
+
+          VERSION="${TAG#v}"
+          if [[ "$VERSION" == *-* ]]; then
+            IS_PRERELEASE="true"
+          else
+            IS_PRERELEASE="false"
+          fi
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$INPUT_DRAFT" = "true" ]; then
+            IS_DRAFT="true"
+          else
+            IS_DRAFT="false"
+          fi
+
+          export VERSION
+          python3 - <<'PY'
+          import os
+          import re
+          import sys
+          from pathlib import Path
+
+          version = os.environ["VERSION"]
+
+          gradle_text = Path("app/build.gradle.kts").read_text(encoding="utf-8")
+          m_gradle = re.search(r'^\s*versionName\s*=\s*"([^"]+)"', gradle_text, re.MULTILINE)
+          if not m_gradle:
+              print("::error::No se encontró versionName en app/build.gradle.kts", file=sys.stderr)
+              sys.exit(1)
+          if m_gradle.group(1) != version:
+              print(
+                  f'::error::Versión inconsistente en app/build.gradle.kts: '
+                  f'se esperaba versionName = "{version}", se encontró "{m_gradle.group(1)}"',
+                  file=sys.stderr,
+              )
+              sys.exit(1)
+
+          config_text = Path("server/app/core/config.py").read_text(encoding="utf-8")
+          m_cfg = re.search(r'^\s*app_version\s*:\s*str\s*=\s*"([^"]+)"', config_text, re.MULTILINE)
+          if not m_cfg:
+              print("::error::No se encontró app_version: str en server/app/core/config.py", file=sys.stderr)
+              sys.exit(1)
+          if m_cfg.group(1) != version:
+              print(
+                  f'::error::Versión inconsistente en server/app/core/config.py: '
+                  f'se esperaba app_version: str = "{version}", se encontró "{m_cfg.group(1)}"',
+                  file=sys.stderr,
+              )
+              sys.exit(1)
+
+          print(f"Versión validada: {version}")
+          PY
+
+          {
+            echo "tag=$TAG"
+            echo "version=$VERSION"
+            echo "is_prerelease=$IS_PRERELEASE"
+            echo "is_draft=$IS_DRAFT"
+          } >> "$GITHUB_OUTPUT"
+
+  server-checks:
+    name: Server (ruff + alembic + pytest)
+    needs: validate
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        # why: el mirror público de ECR evita el rate limit de Docker Hub que deja sin Postgres al job — #110
+        image: public.ecr.aws/docker/library/postgres:18
+        env:
+          POSTGRES_USER: medvet
+          POSTGRES_DB: medvet
+          # why: auth trust sólo dentro del service container efímero, sin literal de password en el repo — #18
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U medvet -d medvet"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      # why: el service container acepta auth trust; la URL no lleva password — #18
+      DATABASE_URL: postgresql+psycopg://medvet@localhost:5432/medvet
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          # why: el Dockerfile del server usa python:3.12-slim y ruff apunta a py312 — #18
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            server/requirements.txt
+            server/requirements-dev.txt
+
+      - name: Instalar dependencias
+        run: pip install -r server/requirements.txt -r server/requirements-dev.txt
+
+      - name: Lint (ruff)
+        working-directory: server
+        run: ruff check .
+
+      - name: Migraciones (alembic upgrade head)
+        working-directory: server
+        run: alembic upgrade head
+
+      - name: Tests (pytest)
+        working-directory: server
+        run: python -m pytest -q
+
+  android-release:
+    name: Android Release (APK + AAB firmados)
+    needs: [validate, server-checks]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configurar JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Configurar Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: lintDebug + testDebugUnitTest
+        run: ./gradlew :app:lintDebug :app:testDebugUnitTest --no-daemon
+
+      - name: Verificar secretos y preparar keystore de release
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          missing=()
+          for var in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "${!var:-}" ]; then
+              missing+=("$var")
+            fi
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::Faltan secretos requeridos para firmar release: ${missing[*]}"
+            exit 1
+          fi
+
+          umask 077
+          KEYSTORE_PATH="$RUNNER_TEMP/medvet-release.jks"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\n\r ' | base64 --decode > "$KEYSTORE_PATH"
+          chmod 600 "$KEYSTORE_PATH"
+
+          {
+            printf 'storeFile=%s\n' "$KEYSTORE_PATH"
+            printf 'storePassword=%s\n' "$ANDROID_KEYSTORE_PASSWORD"
+            printf 'keyAlias=%s\n' "$ANDROID_KEY_ALIAS"
+            printf 'keyPassword=%s\n' "$ANDROID_KEY_PASSWORD"
+          } > keystore.properties
+          chmod 600 keystore.properties
+
+      - name: Compilar APK y AAB de release
+        run: ./gradlew :app:assembleRelease :app:bundleRelease --no-daemon
+
+      - name: Verificar firma y hardening del APK
+        env:
+          EXPECTED_VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/release/app-release.apk"
+          BUILD_TOOLS=$(ls -d "$ANDROID_HOME/build-tools"/* | sort -V | tail -n1)
+
+          "$BUILD_TOOLS/apksigner" verify --print-certs "$APK"
+
+          BADGING=$("$BUILD_TOOLS/aapt2" dump badging "$APK")
+          echo "$BADGING" | grep -Fq "package: name='com.medvet.android'" || {
+            echo "::error::applicationId inesperado en $APK"
+            exit 1
+          }
+          echo "$BADGING" | grep -Fq "versionName='$EXPECTED_VERSION'" || {
+            echo "::error::versionName esperado '$EXPECTED_VERSION' no encontrado en $APK"
+            exit 1
+          }
+
+          "$BUILD_TOOLS/aapt2" dump resources "$APK" | grep -Fq "xml/network_security_config" || {
+            echo "::error::xml/network_security_config no encontrado en recursos de $APK"
+            exit 1
+          }
+
+          COUNT=$(unzip -p "$APK" resources.arsc | grep -c "URL del servidor (debug)" || true)
+          if [ "$COUNT" -ne 0 ]; then
+            echo "::error::Cadena de debug 'URL del servidor (debug)' encontrada en $APK (count=$COUNT)"
+            exit 1
+          fi
+
+      - name: Empaquetar artefactos y generar SHA256SUMS.txt
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          cp app/build/outputs/apk/release/app-release.apk "release-assets/medvet-v${VERSION}.apk"
+          cp app/build/outputs/bundle/release/app-release.aab "release-assets/medvet-v${VERSION}.aab"
+          cp app/build/outputs/mapping/release/mapping.txt "release-assets/medvet-v${VERSION}-mapping.txt"
+          (cd release-assets && sha256sum * > SHA256SUMS.txt)
+          cat release-assets/SHA256SUMS.txt
+
+      - name: Limpiar credenciales temporales de firma
+        if: always()
+        run: rm -f keystore.properties "$RUNNER_TEMP/medvet-release.jks"
+
+      - name: Subir artefactos de release
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-assets
+          path: release-assets/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publicar GitHub Release
+    needs: [validate, android-release]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Descargar artefactos de release
+        uses: actions/download-artifact@v4
+        with:
+          name: release-assets
+          path: release-assets
+
+      - name: Extraer notas de CHANGELOG.md
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          version = os.environ["VERSION"]
+          changelog_path = Path("CHANGELOG.md")
+          notes_path = Path("release-notes.md")
+
+          if changelog_path.is_file():
+              lines = changelog_path.read_text(encoding="utf-8").splitlines()
+              header_re = re.compile(rf"^## \[{re.escape(version)}\](?:\s|$|-)")
+              stop_re = re.compile(r"^(?:## \[|\[[^\]]+\]:\s+\S)")
+              capturing = False
+              section_lines: list[str] = []
+              for line in lines:
+                  if not capturing:
+                      if header_re.match(line):
+                          capturing = True
+                          section_lines.append(line)
+                  else:
+                      if stop_re.match(line):
+                          break
+                      section_lines.append(line)
+
+              content = "\n".join(section_lines).strip()
+              if content:
+                  notes_path.write_text(content + "\n", encoding="utf-8")
+                  print(f"Notas extraídas de CHANGELOG.md para versión {version} ({len(section_lines)} líneas).")
+              else:
+                  print(f"No se encontró sección [{version}] en CHANGELOG.md; se usarán notas autogeneradas.")
+          else:
+              print("CHANGELOG.md no encontrado; se usarán notas autogeneradas.")
+          PY
+
+      - name: Crear o actualizar GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.validate.outputs.tag }}
+          IS_PRERELEASE: ${{ needs.validate.outputs.is_prerelease }}
+          IS_DRAFT: ${{ needs.validate.outputs.is_draft }}
+          EVENT_NAME: ${{ github.event_name }}
+          TARGET_REF: ${{ github.ref_type == 'branch' && github.ref_name || github.sha }}
+        run: |
+          set -euo pipefail
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber
+            edit_args=(--title "MedVet Android $TAG")
+            if [ -s release-notes.md ]; then
+              edit_args+=(--notes-file release-notes.md)
+            fi
+            if [ "$IS_PRERELEASE" = "true" ]; then
+              edit_args+=(--prerelease)
+            else
+              edit_args+=(--prerelease=false)
+            fi
+            if [ "$IS_DRAFT" = "true" ]; then
+              edit_args+=(--draft=true)
+            else
+              edit_args+=(--draft=false)
+            fi
+            gh release edit "$TAG" "${edit_args[@]}"
+          else
+            create_args=(--title "MedVet Android $TAG" --generate-notes)
+            if [ -s release-notes.md ]; then
+              create_args+=(--notes-file release-notes.md)
+            fi
+            if [ "$IS_PRERELEASE" = "true" ]; then
+              create_args+=(--prerelease)
+            fi
+            if [ "$IS_DRAFT" = "true" ]; then
+              create_args+=(--draft)
+            fi
+            if [ "$EVENT_NAME" = "push" ]; then
+              create_args+=(--verify-tag)
+            else
+              create_args+=(--target "$TARGET_REF")
+            fi
+            gh release create "$TAG" release-assets/* "${create_args[@]}"
+          fi
