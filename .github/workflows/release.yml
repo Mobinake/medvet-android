@@ -30,7 +30,7 @@ jobs:
       is_draft: ${{ steps.check.outputs.is_draft }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Validar SemVer y consistencia de versión
         id: check
@@ -137,7 +137,7 @@ jobs:
       DATABASE_URL: postgresql+psycopg://medvet@localhost:5432/medvet
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Configurar Python
         uses: actions/setup-python@v7
@@ -170,7 +170,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Configurar JDK
         uses: actions/setup-java@v6
@@ -179,7 +179,7 @@ jobs:
           java-version: "21"
 
       - name: Configurar Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
 
       - name: lintDebug + testDebugUnitTest
         run: ./gradlew :app:lintDebug :app:testDebugUnitTest --no-daemon
@@ -282,7 +282,7 @@ jobs:
       contents: write
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Descargar artefactos de release
         uses: actions/download-artifact@v8
