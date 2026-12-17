@@ -3,8 +3,7 @@ updates:
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
-      interval: "weekly"
-      day: "monday"
+      interval: "monthly"
     target-branch: "dev"
     groups:
       github-actions:
@@ -17,8 +16,7 @@ updates:
   - package-ecosystem: "pip"
     directory: "/server"
     schedule:
-      interval: "weekly"
-      day: "monday"
+      interval: "monthly"
     target-branch: "dev"
     groups:
       python-server:
@@ -31,8 +29,7 @@ updates:
   - package-ecosystem: "gradle"
     directory: "/"
     schedule:
-      interval: "weekly"
-      day: "monday"
+      interval: "monthly"
     target-branch: "dev"
     groups:
       android-gradle:
