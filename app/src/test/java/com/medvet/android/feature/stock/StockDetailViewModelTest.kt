@@ -66,7 +66,7 @@ class StockDetailViewModelTest {
     }
 
     @Test
-    fun `sin red conserva el detalle cacheado y avisa`() = runTest {
+    fun `sin red conserva el detalle cacheado y avisa que se muestran datos guardados`() = runTest {
         dao.upsertProducts(listOf(productEntity(id = 1)))
         dao.upsertBatches(listOf(com.medvet.android.testing.batchEntity(id = 5, quantity = "5.00")))
         api.error = IOException("offline")
@@ -75,7 +75,18 @@ class StockDetailViewModelTest {
         advanceUntilIdle()
 
         assertEquals(listOf(5), viewModel.state.value.batches.map { it.id })
-        assertEquals(R.string.stock_error_offline, viewModel.state.value.errorRes)
+        assertEquals(R.string.stock_detail_offline_cached, viewModel.state.value.errorRes)
+    }
+
+    @Test
+    fun `sin red y sin cache avisa que no hay datos guardados`() = runTest {
+        api.error = IOException("offline")
+
+        val viewModel = StockDetailViewModel(repository, savedState())
+        advanceUntilIdle()
+
+        assertEquals(null, viewModel.state.value.product)
+        assertEquals(R.string.stock_detail_offline_empty, viewModel.state.value.errorRes)
     }
 
     @Test

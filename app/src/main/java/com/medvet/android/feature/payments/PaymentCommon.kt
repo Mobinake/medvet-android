@@ -41,6 +41,14 @@ fun paymentErrorRes(error: Throwable): Int = when (val failure = error.toApiFail
 }
 
 @StringRes
+fun paymentReadErrorRes(error: Throwable, hasCache: Boolean): Int =
+    if (error.toApiFailure() is ApiFailure.Network) {
+        if (hasCache) R.string.payment_unpaid_offline_cached else R.string.payment_unpaid_offline_empty
+    } else {
+        paymentErrorRes(error)
+    }
+
+@StringRes
 fun serviceTypeLabelRes(serviceType: String): Int = when (serviceType) {
     "consultation" -> R.string.clinical_kind_consultation
     "vaccine" -> R.string.clinical_kind_vaccine

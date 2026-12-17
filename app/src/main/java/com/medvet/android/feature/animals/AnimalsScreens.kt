@@ -1,5 +1,6 @@
 package com.medvet.android.feature.animals
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,9 +17,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -36,8 +40,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -85,6 +87,20 @@ fun ageLabel(birthdate: String?): String? {
     val date = birthdate?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: return null
     val period = Period.between(date, LocalDate.now())
     return "${period.years}a ${period.months}m"
+}
+
+@StringRes
+internal fun sexLabelRes(value: String?): Int? = when (value?.trim()?.lowercase()) {
+    "male", "m" -> R.string.sex_male
+    "female", "f" -> R.string.sex_female
+    else -> null
+}
+
+@StringRes
+internal fun furLabelRes(value: String?): Int? = when (value?.trim()?.lowercase()) {
+    "short" -> R.string.fur_short
+    "long" -> R.string.fur_long
+    else -> null
 }
 
 data class AnimalRow(val animal: AnimalEntity, val ownerName: String)
@@ -558,9 +574,8 @@ fun AnimalsScreen(
                 onClick = onNew,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(16.dp)
-                    .semantics { contentDescription = newAnimalDescription },
-            ) { Text("+") }
+                    .padding(16.dp),
+            ) { Icon(Icons.Default.Add, contentDescription = newAnimalDescription) }
         }
     }
 }
@@ -831,18 +846,26 @@ fun AnimalDetailScreen(
                 }
                 HorizontalDivider()
                 listOfNotNull(
-                    current.birthdate?.let { "Nacimiento: $it" },
-                    current.sex?.let { "Sexo: $it" },
-                    current.fur?.let { "Pelaje: $it" },
-                    "Microchip: ${current.microchip.ifBlank { "-" }}",
+                    current.birthdate?.let { stringResource(R.string.animal_detail_birthdate, it) },
+                    current.sex?.let { value ->
+                        val label = stringResource(sexLabelRes(value) ?: R.string.animal_detail_unknown)
+                        stringResource(R.string.animal_detail_sex, label)
+                    },
+                    current.fur?.let { value ->
+                        val label = stringResource(furLabelRes(value) ?: R.string.animal_detail_unknown)
+                        stringResource(R.string.animal_detail_fur, label)
+                    },
+                    stringResource(R.string.animal_detail_microchip, current.microchip.ifBlank { "-" }),
                     if (current.spayNeuter) {
-                        "Castrado / esterilizado${current.spayNeuterDate?.let { ": $it" }.orEmpty()}"
+                        current.spayNeuterDate?.let {
+                            stringResource(R.string.animal_detail_neutered_date, it)
+                        } ?: stringResource(R.string.animal_detail_neutered)
                     } else {
                         null
                     },
                 ).forEach { line -> Text(line, style = MaterialTheme.typography.bodyMedium) }
                 if (current.note.isNotBlank()) {
-                    Text("Nota: ${current.note}", style = MaterialTheme.typography.bodySmall)
+                    Text(stringResource(R.string.animal_detail_note, current.note), style = MaterialTheme.typography.bodySmall)
                 }
                 syncLabel(current.syncStatus)?.let { label ->
                     Text(stringResource(label), style = MaterialTheme.typography.labelSmall)

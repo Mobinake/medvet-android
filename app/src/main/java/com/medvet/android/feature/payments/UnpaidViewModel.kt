@@ -107,7 +107,11 @@ class UnpaidViewModel @Inject constructor(
             repository.refreshUnpaid(current.dateFrom, current.dateTo, current.clientId)
                 .onFailure { error ->
                     _state.update {
-                        it.copy(refreshing = false, loading = false, errorRes = paymentErrorRes(error))
+                        it.copy(
+                            refreshing = false,
+                            loading = false,
+                            errorRes = paymentReadErrorRes(error, hasCache = it.services.isNotEmpty()),
+                        )
                     }
                 }
                 .onSuccess {
@@ -170,9 +174,17 @@ class UnpaidViewModel @Inject constructor(
             val available = rows.map { it.serviceId }.toSet()
             val selected = current.selected.intersect(available)
             val selectedRows = rows.filter { it.serviceId in selected }
+            val errorRes = if (
+                rows.isNotEmpty() && current.errorRes == R.string.payment_unpaid_offline_empty
+            ) {
+                R.string.payment_unpaid_offline_cached
+            } else {
+                current.errorRes
+            }
             current.copy(
                 services = rows,
                 loading = false,
+                errorRes = errorRes,
                 selected = selected,
                 selectedClientId = selectedRows.firstOrNull()?.clientId,
                 selectedTotal = totalOf(selectedRows),
