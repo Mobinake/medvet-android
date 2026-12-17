@@ -314,7 +314,12 @@ fun MainShell(
                 }
                 composable<BoostersRoute> {
                     if (user.hasPermission(Permissions.VACCINE_VIEW)) {
-                        BoostersScreen()
+                        BoostersScreen(
+                            canAddVaccine = user.hasPermission(Permissions.VACCINE_ADD),
+                            onApplyVaccine = { animalLocalId ->
+                                navController.navigate(VaccineFormRoute(animalLocalId = animalLocalId))
+                            },
+                        )
                     } else {
                         ForbiddenScreen()
                     }

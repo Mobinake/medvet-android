@@ -180,6 +180,10 @@
     <string name="clinical_tab_data">Dados</string>
     <string name="clinical_tab_history">Histórico clínico</string>
     <string name="clinical_history_empty">Sem serviços registrados.</string>
+    <string name="clinical_history_filter_empty">Sem serviços deste tipo.</string>
+    <string name="clinical_filter_all">Todos</string>
+    <string name="clinical_badge_paid">Pago</string>
+    <string name="clinical_badge_unpaid">Pendente de pagamento</string>
     <string name="clinical_new_consultation">Nova consulta</string>
     <string name="clinical_new_consultation_short">Consulta</string>
     <string name="clinical_new_vaccine">Nova vacina</string>
@@ -199,6 +203,14 @@
     <string name="field_temperature">Temperatura (°C, 20–45)</string>
     <string name="field_weight">Peso (kg, 0,01–999)</string>
     <string name="field_body_condition">Condição corporal (0–4)</string>
+    <string name="clinical_field_temperature">Temperatura (°C)</string>
+    <string name="clinical_field_weight">Peso (kg)</string>
+    <string name="clinical_field_temperature_reference">Referência orientativa: 37,5–39,2 °C em cães e gatos.</string>
+    <string name="clinical_field_weight_reference">Referência orientativa: 0,5–45 kg conforme espécie e raça.</string>
+    <string name="clinical_field_body_condition_reference">0 = caquético · 1 = magro · 2 = ideal · 3 = sobrepeso · 4 = obeso</string>
+    <string name="clinical_exam_section_thyroid">Tireoide</string>
+    <string name="clinical_exam_section_auscultation">Auscultação</string>
+    <string name="clinical_exam_section_abdominal">Palpação abdominal</string>
     <string name="field_hydration">Hidratação</string>
     <string name="field_mucous">Mucosas</string>
     <string name="field_thyroid">Tireoide palpável</string>
@@ -213,6 +225,7 @@
     <string name="clinical_vaccine_types_empty">Não há vacinas cadastradas para esta espécie.</string>
     <string name="clinical_lot">Lote</string>
     <string name="clinical_booster_frequency">Frequência de reforço</string>
+    <string name="clinical_booster_7d">7 dias</string>
     <string name="clinical_booster_15d">15 dias</string>
     <string name="clinical_booster_30d">30 dias</string>
     <string name="clinical_booster_1y">1 ano</string>
@@ -221,11 +234,21 @@
     <string name="clinical_booster_custom">Data de reforço</string>
     <string name="clinical_booster_preview">Reforço calculado: %1$s</string>
     <string name="clinical_boosters_title">Reforços próximos</string>
-    <string name="clinical_boosters_days">Dias</string>
-    <string name="clinical_boosters_overdue">Incluir vencidos</string>
     <string name="clinical_boosters_empty">Sem reforços no intervalo.</string>
-    <string name="clinical_booster_days_left">Reforço %1$s · faltam %2$d dias</string>
-    <string name="clinical_booster_overdue">Reforço %1$s · vencido há %2$d dias</string>
+    <string name="clinical_boosters_overdue_section">Vencidos</string>
+    <string name="clinical_boosters_upcoming_section">Próximos</string>
+    <string name="clinical_booster_apply">Aplicar vacina</string>
+    <string name="clinical_booster_no_phone">O cliente não tem telefone cadastrado.</string>
+    <string name="clinical_booster_whatsapp_message">Olá, lembramos que o reforço de %1$s de %2$s está pendente.</string>
+    <string name="clinical_booster_due_today">Reforço %1$s · vence hoje</string>
+    <plurals name="clinical_booster_days_left">
+        <item quantity="one">Reforço %1$s · falta %2$d dia</item>
+        <item quantity="other">Reforço %1$s · faltam %2$d dias</item>
+    </plurals>
+    <plurals name="clinical_booster_overdue">
+        <item quantity="one">Reforço %1$s · vencido há %2$d dia</item>
+        <item quantity="other">Reforço %1$s · vencido há %2$d dias</item>
+    </plurals>
     <string name="clinical_exam_type">Tipo de exame</string>
     <string name="clinical_exam_collect">Coleta</string>
     <string name="clinical_exam_request">Pedido</string>
@@ -234,6 +257,9 @@
     <string name="clinical_exam_names_empty">Não há exames no catálogo; crie um abaixo.</string>
     <string name="clinical_exam_attachment">Anexo</string>
     <string name="clinical_attachment_pick">Escolher arquivo</string>
+    <string name="clinical_attachment_copying">Copiando arquivo…</string>
+    <string name="clinical_attachment_retry">Tentar baixar novamente</string>
+    <string name="clinical_document_view_pdf">Ver PDF</string>
     <string name="clinical_detail_open">Ver detalhe</string>
     <string name="clinical_detail_title">Detalhe</string>
     <string name="clinical_detail_loading">Carregando detalhe…</string>
@@ -250,6 +276,7 @@
     <string name="clinical_exam_quick_create_action">Criar e adicionar</string>
     <string name="clinical_exam_name_failed">Não foi possível criar o exame %1$s: %2$s</string>
     <string name="clinical_exam_name_editing">Corrigindo o nome do exame %1$s</string>
+    <string name="clinical_exam_subtotal">Subtotal estimado: %1$s</string>
 
     <string name="nav_payments">Cobranças</string>
     <string name="payment_title">Serviços não pagos</string>
