@@ -8,9 +8,12 @@ Port nativo **Android (Kotlin + Jetpack Compose)** y backend **API REST (FastAPI
 
 ```text
 medvet-android/
+├── .github/                          # Workflows CI/Release, plantillas de PR/Issues y Dependabot
 ├── AGENTS.md                         # Flujo Git del repo (dev -> main + ramas cortas)
+├── CHANGELOG.md                      # Historial de versiones (Keep a Changelog)
 ├── CONTEXT.md                        # Glosario canónico de dominio (MedVet + sync Android)
 ├── README.md                         # Visión general, stacks y comandos rápidos
+├── SECURITY.md                       # Política de seguridad y manejo de secretos/firmas
 ├── app/                              # Cliente Android (Kotlin + Compose)
 │   ├── build.gradle.kts
 │   └── src/main/java/com/medvet/android/
@@ -49,6 +52,8 @@ medvet-android/
 | :--- | :--- |
 | [`CONTEXT.md`](CONTEXT.md) | Glosario canónico del dominio MedVet y conceptos de sincronización Android |
 | [`AGENTS.md`](AGENTS.md) | Reglas de ramas (`dev -> main`), issues, Conventional Commits y PRs |
+| [`CHANGELOG.md`](CHANGELOG.md) | Registro de cambios por versión en formato Keep a Changelog |
+| [`SECURITY.md`](SECURITY.md) | Política de seguridad, reporte de vulnerabilidades y resguardo de secretos |
 | [`docs/ARCHITECTURE_ANDROID.md`](docs/ARCHITECTURE_ANDROID.md) | Arquitectura MAD, capas, Process Death, Offline-First, capacidades nativas y seguridad |
 | [`docs/DOMAIN_AND_PARITY.md`](docs/DOMAIN_AND_PARITY.md) | Paridad con `medvet` Django, matriz de permisos por rol y mapeo PostgreSQL ↔ Room |
 | [`docs/API_CONTRACT.md`](docs/API_CONTRACT.md) | Contrato REST `/api/v1/*`, códigos de error, paginación y estrategia de sync |
@@ -99,3 +104,10 @@ MEDVET_API_PASSWORD=... ./gradlew :app:testDebugUnitTest --tests "*BackendContra
 ```
 
 En builds `debug` la URL del servidor también se puede cambiar desde **Ajustes**. En `release` el tráfico es HTTPS estricto (`network_security_config.xml`).
+
+## Releases
+
+La versión actual de lanzamiento es **`1.0.0`** (alineada entre `app/build.gradle.kts`, `server/app/core/config.py` y [`CHANGELOG.md`](CHANGELOG.md)).
+
+- Consultá [`docs/RELEASE.md`](docs/RELEASE.md) para el proceso de versionado, firma con keystore, verificación de hardening y publicación automatizada en **GitHub Releases**.
+- Consultá [`CHANGELOG.md`](CHANGELOG.md) para el detalle de capacidades incluidas en cada versión.
