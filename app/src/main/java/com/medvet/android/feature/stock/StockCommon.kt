@@ -47,6 +47,14 @@ fun stockErrorDetail(error: Throwable): String? = when (val failure = error.toAp
 }
 
 @StringRes
+fun stockReadErrorRes(error: Throwable, hasCache: Boolean): Int =
+    if (error.toApiFailure() is ApiFailure.Network) {
+        if (hasCache) R.string.stock_detail_offline_cached else R.string.stock_detail_offline_empty
+    } else {
+        stockErrorRes(error)
+    }
+
+@StringRes
 fun movementTypeLabelRes(type: String): Int = when (type) {
     "entry" -> R.string.stock_movement_entry
     "sale" -> R.string.stock_movement_sale

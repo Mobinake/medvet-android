@@ -8,9 +8,13 @@
     <string name="login_password">Contraseña</string>
     <string name="login_submit">Ingresar</string>
     <string name="login_in_progress">Ingresando…</string>
+    <string name="login_password_show">Mostrar contraseña</string>
+    <string name="login_password_hide">Ocultar contraseña</string>
+    <string name="login_host_changed">Host actualizado. Ingresá con tu cuenta del nuevo servidor.</string>
 
     <string name="error_credentials">Usuario o contraseña incorrectos.</string>
     <string name="error_lockout">Demasiados intentos fallidos. Esperá unos minutos antes de reintentar.</string>
+    <string name="error_lockout_cooldown">Demasiados intentos fallidos. Reintentá en %1$d s.</string>
     <string name="error_forbidden">Tu rol no tiene permiso para esta acción.</string>
     <string name="error_bad_request">La solicitud no es válida.</string>
     <string name="error_not_found">No se encontró el recurso solicitado.</string>
@@ -47,10 +51,16 @@
     <string name="profile_title">Perfil</string>
     <string name="profile_role">Rol</string>
     <string name="profile_logout">Cerrar sesión</string>
+    <string name="profile_logout_confirm_title">¿Cerrar sesión con cambios pendientes?</string>
+    <string name="profile_logout_confirm_message">Hay %1$d cambio(s) sin sincronizar. Si cerrás sesión ahora, se perderán.</string>
+    <string name="profile_logout_confirm_action">Cerrar sesión igualmente</string>
 
     <string name="settings_title">Ajustes</string>
     <string name="settings_language">Idioma</string>
-    <string name="settings_server">URL del servidor (solo debug)</string>
+    <string name="settings_server">URL del servidor</string>
+    <string name="settings_server_confirm_title">¿Cambiar el servidor?</string>
+    <string name="settings_server_confirm_message">Se cerrará la sesión y se borrarán los datos locales de esta clínica.</string>
+    <string name="settings_server_confirm_action">Cambiar servidor</string>
     <string name="settings_server_save">Guardar URL</string>
     <string name="settings_clinic">Configuración clínica</string>
     <string name="settings_currency">Símbolo de moneda</string>
@@ -179,7 +189,7 @@
     <string name="appointment_status_in_consultation">En consulta</string>
     <string name="appointment_status_attended">Atendida</string>
     <string name="appointment_status_cancelled">Cancelada</string>
-    <string name="appointment_status_no_show">No show</string>
+    <string name="appointment_status_no_show">No asistió</string>
     <string name="appointment_all_states">Todas</string>
     <string name="appointment_new">Nueva cita</string>
     <string name="appointment_edit">Editar cita</string>
@@ -197,7 +207,7 @@
     <string name="appointment_finish_attention">Finalizar atención</string>
     <string name="appointment_action_no_show">Marcar no presentado</string>
     <string name="appointment_cancel">Cancelar cita</string>
-    <string name="appointment_no_show">No show</string>
+    <string name="appointment_no_show">No asistió</string>
     <string name="appointment_view_animal">Ver ficha del animal</string>
     <string name="appointment_closed_notice">La cita está cerrada: no admite cambios de estado. Para reagendar, creá una cita nueva.</string>
     <string name="appointment_transition_confirm">¿Aplicar el estado «%1$s» a esta cita?</string>
@@ -397,7 +407,7 @@
     <string name="payment_unpaid_loading">Cargando servicios impagos…</string>
     <string name="payment_unpaid_installments">Cuotas %1$d/%2$d</string>
     <string name="payment_offline_banner">Sin conexión: Cobros requiere internet para registrar cobros.</string>
-    <string name="payment_rbac_no_charge">No tenés permiso para registrar cobros (canCharge).</string>
+    <string name="payment_rbac_no_charge">No tenés permiso para registrar cobros.</string>
     <string name="payment_confirm_title">Confirmar cobro</string>
     <string name="payment_confirm_services">Servicios: %1$d</string>
     <string name="payment_confirm_installment_title">Confirmar registro de cuota</string>
@@ -614,7 +624,7 @@
     <string name="onboarding_online_title">Requiere conexión obligatoria</string>
     <string name="onboarding_online_body">Cobros y Stock se registran directamente en el servidor: sin internet no se pueden guardar.</string>
     <string name="onboarding_step_statuses_title">Estados de citas y sincronización</string>
-    <string name="onboarding_statuses_appointments">Citas: Pendiente, Confirmada, En consulta, Atendida, Cancelada y No show.</string>
+    <string name="onboarding_statuses_appointments">Citas: Pendiente, Confirmada, En consulta, Atendida, Cancelada y No asistió.</string>
     <string name="onboarding_statuses_sync">Sincronización: Sincronizado, Pendiente de crear, Pendiente de actualizar y Conflicto por revisar.</string>
     <string name="onboarding_step_shortcuts_title">Accesos rápidos</string>
     <string name="onboarding_shortcut_pulse">Pulso del Día: resumen de citas y pendientes al abrir la app.</string>
@@ -672,7 +682,7 @@
     <string name="help_glossary_sync_failed_conflict_label">Conflicto por revisar</string>
     <string name="help_glossary_sync_failed_conflict_desc">El servidor tiene una versión distinta y requiere revisión manual.</string>
     <string name="help_faq_offline_question">¿Qué funciona sin conexión y qué requiere internet?</string>
-    <string name="help_faq_offline_answer">Agenda, clientes, animales e historia clínica funcionan sin conexión: se guardan en el dispositivo y se sincronizan solos cuando vuelve la señal. Cobros y Stock son online-only: sin internet no se pueden guardar.</string>
+    <string name="help_faq_offline_answer">Agenda, clientes, animales e historia clínica funcionan sin conexión: se guardan en el dispositivo y se sincronizan solos cuando vuelve la señal. Cobros y Stock requieren conexión obligatoria: sin internet no se pueden guardar.</string>
     <string name="help_faq_conflict_question">¿Cómo resuelvo un conflicto de sincronización?</string>
     <string name="help_faq_conflict_answer">Cuando una operación queda como Conflicto por revisar, abrí Clientes o Animales, mirá la lista de pendientes con error, abrí el registro, corregí los datos y guardá de nuevo. Se reintenta en la próxima sincronización.</string>
     <string name="help_faq_whatsapp_question">¿Cómo envío recordatorios por WhatsApp?</string>
@@ -730,4 +740,21 @@
     <string name="invoicing_series_timbrado_guide">Timbrado SET/DNIT: 8 dígitos, sin puntos ni guiones (ej.: 12345678).</string>
     <string name="invoicing_series_serie_guide">Serie SET/DNIT: 3 dígitos (ej.: 001).</string>
     <string name="invoicing_series_expired">Timbrado vencido: renová la vigencia antes de facturar.</string>
+    <string name="users_more_actions">Más acciones</string>
+    <string name="payment_unpaid_offline_cached">Sin conexión: se muestran los servicios impagos guardados en el dispositivo.</string>
+    <string name="payment_unpaid_offline_empty">Sin conexión y no hay servicios impagos guardados para este filtro.</string>
+    <string name="stock_detail_offline_cached">Sin conexión: se muestran los datos guardados del producto.</string>
+    <string name="stock_detail_offline_empty">Sin conexión y no hay datos guardados de este producto.</string>
+    <string name="stock_detail_deactivate_confirm_title">¿Dar de baja el producto?</string>
+    <string name="stock_detail_deactivate_confirm_message">El producto dejará de estar activo en el catálogo.</string>
+    <string name="appointment_delete_confirm_title">¿Eliminar la cita?</string>
+    <string name="appointment_delete_confirm_message">La cita se eliminará de la agenda.</string>
+    <string name="animal_detail_birthdate">Nacimiento: %1$s</string>
+    <string name="animal_detail_sex">Sexo: %1$s</string>
+    <string name="animal_detail_fur">Pelaje: %1$s</string>
+    <string name="animal_detail_microchip">Microchip: %1$s</string>
+    <string name="animal_detail_neutered">Castrado / esterilizado</string>
+    <string name="animal_detail_neutered_date">Castrado / esterilizado: %1$s</string>
+    <string name="animal_detail_note">Nota: %1$s</string>
+    <string name="animal_detail_unknown">Sin especificar</string>
 </resources>

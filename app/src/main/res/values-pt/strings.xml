@@ -8,9 +8,13 @@
     <string name="login_password">Senha</string>
     <string name="login_submit">Entrar</string>
     <string name="login_in_progress">Entrando…</string>
+    <string name="login_password_show">Mostrar senha</string>
+    <string name="login_password_hide">Ocultar senha</string>
+    <string name="login_host_changed">Host atualizado. Entre com sua conta do novo servidor.</string>
 
     <string name="error_credentials">Usuário ou senha incorretos.</string>
     <string name="error_lockout">Muitas tentativas falhas. Aguarde alguns minutos antes de tentar novamente.</string>
+    <string name="error_lockout_cooldown">Muitas tentativas falhas. Tente novamente em %1$d s.</string>
     <string name="error_forbidden">Seu perfil não tem permissão para esta ação.</string>
     <string name="error_bad_request">A solicitação não é válida.</string>
     <string name="error_not_found">Não foi possível encontrar o recurso solicitado.</string>
@@ -47,10 +51,16 @@
     <string name="profile_title">Perfil</string>
     <string name="profile_role">Perfil</string>
     <string name="profile_logout">Sair</string>
+    <string name="profile_logout_confirm_title">Sair com alterações pendentes?</string>
+    <string name="profile_logout_confirm_message">Há %1$d alteração(ões) sem sincronizar. Se sair agora, elas serão perdidas.</string>
+    <string name="profile_logout_confirm_action">Sair mesmo assim</string>
 
     <string name="settings_title">Configurações</string>
     <string name="settings_language">Idioma</string>
-    <string name="settings_server">URL do servidor (só debug)</string>
+    <string name="settings_server">URL do servidor</string>
+    <string name="settings_server_confirm_title">Alterar o servidor?</string>
+    <string name="settings_server_confirm_message">A sessão será encerrada e os dados locais desta clínica serão apagados.</string>
+    <string name="settings_server_confirm_action">Alterar servidor</string>
     <string name="settings_server_save">Salvar URL</string>
     <string name="settings_clinic">Configuração clínica</string>
     <string name="settings_currency">Símbolo da moeda</string>
@@ -397,7 +407,7 @@
     <string name="payment_unpaid_loading">Carregando serviços não pagos…</string>
     <string name="payment_unpaid_installments">Parcelas %1$d/%2$d</string>
     <string name="payment_offline_banner">Sem conexão: Cobros exige internet para registrar cobranças.</string>
-    <string name="payment_rbac_no_charge">Você não tem permissão para registrar cobranças (canCharge).</string>
+    <string name="payment_rbac_no_charge">Você não tem permissão para registrar cobranças.</string>
     <string name="payment_confirm_title">Confirmar cobrança</string>
     <string name="payment_confirm_services">Serviços: %1$d</string>
     <string name="payment_confirm_installment_title">Confirmar registro de parcela</string>
@@ -672,7 +682,7 @@
     <string name="help_glossary_sync_failed_conflict_label">Conflito para revisar</string>
     <string name="help_glossary_sync_failed_conflict_desc">O servidor tem uma versão diferente e exige revisão manual.</string>
     <string name="help_faq_offline_question">O que funciona sem conexão e o que exige internet?</string>
-    <string name="help_faq_offline_answer">Agenda, clientes, animais e histórico clínico funcionam sem conexão: ficam salvos no dispositivo e sincronizam sozinhos quando a conexão volta. Cobranças e Estoque são online-only: sem internet não é possível salvar.</string>
+    <string name="help_faq_offline_answer">Agenda, clientes, animais e histórico clínico funcionam sem conexão: ficam salvos no dispositivo e sincronizam sozinhos quando a conexão volta. Cobranças e Estoque exigem conexão obrigatória: sem internet não é possível salvar.</string>
     <string name="help_faq_conflict_question">Como resolvo um conflito de sincronização?</string>
     <string name="help_faq_conflict_answer">Quando uma operação fica como Conflito para revisar, abra Clientes ou Animais, veja a lista de pendências com erro, abra o registro, corrija os dados e salve de novo. Ele é reenviado na próxima sincronização.</string>
     <string name="help_faq_whatsapp_question">Como envio lembretes pelo WhatsApp?</string>
@@ -730,4 +740,21 @@
     <string name="invoicing_series_timbrado_guide">Timbrado SET/DNIT: 8 dígitos, sem pontos nem hífens (ex.: 12345678).</string>
     <string name="invoicing_series_serie_guide">Série SET/DNIT: 3 dígitos (ex.: 001).</string>
     <string name="invoicing_series_expired">Timbrado vencido: renove a vigência antes de faturar.</string>
+    <string name="users_more_actions">Mais ações</string>
+    <string name="payment_unpaid_offline_cached">Sem conexão: mostrando os serviços não pagos salvos no dispositivo.</string>
+    <string name="payment_unpaid_offline_empty">Sem conexão e não há serviços não pagos salvos para este filtro.</string>
+    <string name="stock_detail_offline_cached">Sem conexão: mostrando os dados salvos do produto.</string>
+    <string name="stock_detail_offline_empty">Sem conexão e não há dados salvos deste produto.</string>
+    <string name="stock_detail_deactivate_confirm_title">Desativar o produto?</string>
+    <string name="stock_detail_deactivate_confirm_message">O produto deixará de estar ativo no catálogo.</string>
+    <string name="appointment_delete_confirm_title">Excluir a consulta?</string>
+    <string name="appointment_delete_confirm_message">A consulta será excluída da agenda.</string>
+    <string name="animal_detail_birthdate">Nascimento: %1$s</string>
+    <string name="animal_detail_sex">Sexo: %1$s</string>
+    <string name="animal_detail_fur">Pelo: %1$s</string>
+    <string name="animal_detail_microchip">Microchip: %1$s</string>
+    <string name="animal_detail_neutered">Castrado / esterilizado</string>
+    <string name="animal_detail_neutered_date">Castrado / esterilizado: %1$s</string>
+    <string name="animal_detail_note">Nota: %1$s</string>
+    <string name="animal_detail_unknown">Não informado</string>
 </resources>

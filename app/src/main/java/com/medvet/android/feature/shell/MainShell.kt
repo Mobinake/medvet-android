@@ -672,6 +672,7 @@ fun MainShell(
                     ProfileScreen(
                         user = user,
                         onLogout = { sessionViewModel.logout() },
+                        pendingCount = syncState.pendingCount + syncState.conflictCount,
                     )
                 }
             }

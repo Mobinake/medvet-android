@@ -72,7 +72,7 @@ class StockDetailViewModel @Inject constructor(
                         it.copy(
                             refreshing = false,
                             loading = false,
-                            errorRes = stockErrorRes(error),
+                            errorRes = stockReadErrorRes(error, hasCache = it.product != null),
                             errorDetail = stockErrorDetail(error),
                         )
                     }
