@@ -1,6 +1,5 @@
 package com.medvet.android.feature.clients
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -14,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -36,6 +36,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.SavedStateHandle
@@ -52,6 +54,8 @@ import com.medvet.android.data.repository.ClientRepository
 import com.medvet.android.data.repository.ContactDraft
 import com.medvet.android.domain.model.canRetryWrite
 import com.medvet.android.feature.animals.ageLabel
+import com.medvet.android.ui.DiscardChangesHandler
+import com.medvet.android.ui.FormTextField
 import com.medvet.android.ui.RefreshableContent
 import com.medvet.android.ui.openExternalUri
 import com.medvet.android.ui.phoneDigits
@@ -141,6 +145,7 @@ data class ClientFormState(
     val duplicateWarning: Boolean = false,
     val pendingExitAfterDuplicate: Boolean = false,
     val saving: Boolean = false,
+    val dirty: Boolean = false,
 )
 
 @HiltViewModel
@@ -151,7 +156,9 @@ class ClientFormViewModel @Inject constructor(
     private val localId: String? = savedStateHandle["localId"]
     private val serverId: Int? = savedStateHandle["serverId"]
     private val restored = restoreDraft()
-    private val _uiState = MutableStateFlow(restored ?: ClientFormState(localId = localId))
+    private val _uiState = MutableStateFlow(
+        restored?.copy(dirty = true) ?: ClientFormState(localId = localId),
+    )
     val uiState: StateFlow<ClientFormState> = _uiState
 
     init {
@@ -193,9 +200,11 @@ class ClientFormViewModel @Inject constructor(
     }
 
     fun update(transform: (ClientFormState) -> ClientFormState) {
-        val next = transform(_uiState.value)
-        _uiState.value = next
-        persist(next)
+        val current = _uiState.value
+        val next = transform(current)
+        val marked = if (next != current) next.copy(dirty = true) else current
+        _uiState.value = marked
+        persist(marked)
     }
 
     fun requestSave(onSaved: (String) -> Unit) {
@@ -520,8 +529,14 @@ fun ClientFormScreen(
     viewModel: ClientFormViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val nameError = if (state.dirty && state.name.isBlank()) stringResource(R.string.error_required) else null
+    val emailError = if (state.email.isNotBlank() && !state.email.contains("@")) {
+        stringResource(R.string.error_invalid_email)
+    } else {
+        null
+    }
 
-    BackHandler { viewModel.requestExit(onDone) }
+    DiscardChangesHandler(dirty = state.dirty, onDiscard = { viewModel.requestExit(onDone) })
 
     Column(
         modifier = Modifier
@@ -531,103 +546,94 @@ fun ClientFormScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        OutlinedTextField(
+        FormTextField(
             value = state.name,
             onValueChange = { value -> viewModel.update { it.copy(name = value) } },
-            label = { Text(stringResource(R.string.field_full_name)) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
+            label = "${stringResource(R.string.field_full_name)} *",
+            imeAction = ImeAction.Next,
+            isError = nameError != null,
+            supportingText = nameError,
         )
-        OutlinedTextField(
+        FormTextField(
             value = state.cedula,
             onValueChange = { value -> viewModel.update { it.copy(cedula = value) } },
-            label = { Text(stringResource(R.string.field_cedula)) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
+            label = stringResource(R.string.field_cedula),
         )
-        OutlinedTextField(
+        FormTextField(
             value = state.phone,
             onValueChange = { value -> viewModel.update { it.copy(phone = value) } },
-            label = { Text(stringResource(R.string.field_phone)) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
+            label = stringResource(R.string.field_phone),
+            keyboardType = KeyboardType.Phone,
         )
-        OutlinedTextField(
+        FormTextField(
             value = state.cellphone,
             onValueChange = { value -> viewModel.update { it.copy(cellphone = value) } },
-            label = { Text("Celular") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
+            label = stringResource(R.string.field_cellphone),
+            keyboardType = KeyboardType.Phone,
         )
-        OutlinedTextField(
+        FormTextField(
             value = state.email,
             onValueChange = { value -> viewModel.update { it.copy(email = value) } },
-            label = { Text(stringResource(R.string.field_email)) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
+            label = stringResource(R.string.field_email),
+            keyboardType = KeyboardType.Email,
+            isError = emailError != null,
+            supportingText = emailError,
         )
-        OutlinedTextField(
+        FormTextField(
             value = state.zipcode,
             onValueChange = { value -> viewModel.update { it.copy(zipcode = value) } },
-            label = { Text("Código postal") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
+            label = stringResource(R.string.field_zipcode),
         )
-        OutlinedTextField(
+        FormTextField(
             value = state.street,
             onValueChange = { value -> viewModel.update { it.copy(street = value) } },
-            label = { Text("Calle") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
+            label = stringResource(R.string.field_street),
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(
                 value = state.number,
                 onValueChange = { value -> viewModel.update { it.copy(number = value) } },
-                label = { Text("Número") },
+                label = { Text(stringResource(R.string.field_number)) },
                 singleLine = true,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Number,
+                    imeAction = ImeAction.Next,
+                ),
                 modifier = Modifier.weight(1f),
             )
             OutlinedTextField(
                 value = state.streetComplement,
                 onValueChange = { value -> viewModel.update { it.copy(streetComplement = value) } },
-                label = { Text("Complemento") },
+                label = { Text(stringResource(R.string.field_street_complement)) },
                 singleLine = true,
                 modifier = Modifier.weight(2f),
             )
         }
-        OutlinedTextField(
+        FormTextField(
             value = state.district,
             onValueChange = { value -> viewModel.update { it.copy(district = value) } },
-            label = { Text("Barrio / Distrito") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
+            label = stringResource(R.string.field_district),
         )
-        OutlinedTextField(
+        FormTextField(
             value = state.city,
             onValueChange = { value -> viewModel.update { it.copy(city = value) } },
-            label = { Text(stringResource(R.string.field_city)) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
+            label = stringResource(R.string.field_city),
         )
-        OutlinedTextField(
+        FormTextField(
             value = state.state,
             onValueChange = { value -> viewModel.update { it.copy(state = value) } },
-            label = { Text("Departamento / Estado") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
+            label = stringResource(R.string.field_state),
         )
-        OutlinedTextField(
+        FormTextField(
             value = state.country,
             onValueChange = { value -> viewModel.update { it.copy(country = value) } },
-            label = { Text("País") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
+            label = stringResource(R.string.field_country),
         )
         OutlinedTextField(
             value = state.note,
             onValueChange = { value -> viewModel.update { it.copy(note = value) } },
             label = { Text(stringResource(R.string.field_note)) },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
             modifier = Modifier.fillMaxWidth(),
         )
 
@@ -635,7 +641,7 @@ fun ClientFormScreen(
         state.contacts.forEachIndexed { index, contact ->
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(12.dp)) {
-                    OutlinedTextField(
+                    FormTextField(
                         value = contact.name,
                         onValueChange = { value ->
                             viewModel.update { current ->
@@ -646,11 +652,9 @@ fun ClientFormScreen(
                                 )
                             }
                         },
-                        label = { Text(stringResource(R.string.field_full_name)) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
+                        label = stringResource(R.string.field_full_name),
                     )
-                    OutlinedTextField(
+                    FormTextField(
                         value = contact.phone,
                         onValueChange = { value ->
                             viewModel.update { current ->
@@ -661,11 +665,10 @@ fun ClientFormScreen(
                                 )
                             }
                         },
-                        label = { Text(stringResource(R.string.field_phone)) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
+                        label = stringResource(R.string.field_phone),
+                        keyboardType = KeyboardType.Phone,
                     )
-                    OutlinedTextField(
+                    FormTextField(
                         value = contact.cellphone,
                         onValueChange = { value ->
                             viewModel.update { current ->
@@ -676,9 +679,8 @@ fun ClientFormScreen(
                                 )
                             }
                         },
-                        label = { Text("Celular") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
+                        label = stringResource(R.string.field_cellphone),
+                        keyboardType = KeyboardType.Phone,
                     )
                     TextButton(
                         onClick = {
@@ -703,7 +705,7 @@ fun ClientFormScreen(
             enabled = !state.saving && state.name.isNotBlank(),
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Text(stringResource(R.string.save))
+            Text(stringResource(if (state.saving) R.string.form_saving else R.string.save))
         }
         TextButton(onClick = { viewModel.requestExit(onDone) }, modifier = Modifier.fillMaxWidth()) {
             Text(stringResource(R.string.cancel))
@@ -713,12 +715,18 @@ fun ClientFormScreen(
     if (state.duplicateWarning) {
         AlertDialog(
             onDismissRequest = viewModel::dismissDuplicate,
-            title = { Text("Nombre duplicado") },
+            title = { Text(stringResource(R.string.duplicate_name_title)) },
             text = { Text(stringResource(R.string.duplicate_name_warning)) },
             confirmButton = {
                 Button(onClick = { viewModel.confirmDuplicate({ onDone() }, onDone) }) {
                     Text(
-                        if (state.pendingExitAfterDuplicate) "Volver igualmente" else "Guardar igualmente",
+                        stringResource(
+                            if (state.pendingExitAfterDuplicate) {
+                                R.string.duplicate_exit_action
+                            } else {
+                                R.string.duplicate_save_action
+                            },
+                        ),
                     )
                 }
             },
