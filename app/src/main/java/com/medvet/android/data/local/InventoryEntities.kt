@@ -144,4 +144,17 @@ object StockRules {
         val date = expiryDate?.takeIf { it.isNotBlank() } ?: return false
         return daysUntilExpiry(date, today) < EXPIRING_DAYS
     }
+
+    const val INICIAL_LOT = "INICIAL-SIN-LOTE"
+
+    /** Orden FIFO del servidor: primero lotes reales, vencimiento mas cercano y mas viejo antes. */
+    fun fifoFirst(batches: List<StockBatchEntity>): StockBatchEntity? = batches.minWithOrNull(
+        compareBy<StockBatchEntity>(
+            { it.lotNumber == INICIAL_LOT },
+            { it.expiryDate.isNullOrBlank() },
+            { it.expiryDate.orEmpty() },
+            { it.createdAt },
+            { it.id },
+        ),
+    )
 }

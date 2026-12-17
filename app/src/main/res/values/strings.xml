@@ -416,7 +416,7 @@
     <!-- Stock (contrato 2.14) — #16 -->
     <string name="nav_stock">Stock</string>
     <string name="stock_title">Catálogo</string>
-    <string name="stock_search_hint">Buscar por nombre o categoría</string>
+    <string name="stock_search_hint">Buscar por nombre, categoría o código</string>
     <string name="stock_all_categories">Todas</string>
     <string name="stock_empty">No hay productos que coincidan.</string>
     <string name="stock_low_badge">Bajo mínimo</string>
@@ -591,4 +591,20 @@
     <string name="help_faq_conflict_answer">Cuando una operación queda como Conflicto por revisar, abrí Clientes o Animales, mirá la lista de pendientes con error, abrí el registro, corregí los datos y guardá de nuevo. Se reintenta en la próxima sincronización.</string>
     <string name="help_faq_whatsapp_question">¿Cómo envío recordatorios por WhatsApp?</string>
     <string name="help_faq_whatsapp_answer">Entrá a Recordatorios, elegí el recordatorio pendiente y tocá Abrir WhatsApp. La app prepara el mensaje para el número del cliente.</string>
+    <string name="stock_price_label">Venta: %1$s</string>
+    <string name="stock_movement_preview">Stock: %1$s -> %2$s</string>
+    <string name="stock_movement_below_min_warning">Queda por debajo del stock mínimo (%1$s).</string>
+    <string name="stock_detail_fifo_first">Primer lote FIFO</string>
+    <string name="stock_detail_expiring_badge">Próximo a vencer</string>
+    <string name="stock_alerts_new_entry">+ Entrada</string>
+    <string name="stock_scan_button">Escanear</string>
+    <string name="stock_scan_dialog_title">Escanear código de barras</string>
+    <string name="stock_scan_hint">Apuntá la cámara al código de barras.</string>
+    <string name="stock_scan_requesting_permission">Solicitando permiso de cámara…</string>
+    <string name="stock_scan_permission_denied">Sin permiso de cámara. Podés ingresar el código manualmente.</string>
+    <string name="stock_scan_manual_fallback">Ingresar manualmente</string>
+    <string name="stock_scan_close">Cerrar</string>
+    <string name="invoicing_series_timbrado_guide">Timbrado SET/DNIT: 8 dígitos, sin puntos ni guiones (ej.: 12345678).</string>
+    <string name="invoicing_series_serie_guide">Serie SET/DNIT: 3 dígitos (ej.: 001).</string>
+    <string name="invoicing_series_expired">Timbrado vencido: renová la vigencia antes de facturar.</string>
 </resources>

@@ -131,3 +131,10 @@ class InvoiceSeriesViewModel @Inject constructor(
         null
     }
 }
+
+/** Un timbrado vence al terminar `validUntil`; la fecha limite sigue vigente ese dia. */
+fun isInvoiceSerieExpired(validUntil: String, today: LocalDate = LocalDate.now()): Boolean = try {
+    LocalDate.parse(validUntil) < today
+} catch (error: DateTimeParseException) {
+    false
+}
