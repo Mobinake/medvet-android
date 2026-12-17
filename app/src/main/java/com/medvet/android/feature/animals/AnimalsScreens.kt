@@ -16,8 +16,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
@@ -40,6 +38,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.SavedStateHandle
@@ -61,7 +60,11 @@ import com.medvet.android.domain.model.canRetryWrite
 import com.medvet.android.feature.clients.QuickContactActions
 import com.medvet.android.feature.clients.syncLabel
 import com.medvet.android.feature.clinical.AnimalHistorySection
+import com.medvet.android.ui.DateField
+import com.medvet.android.ui.DiscardChangesHandler
+import com.medvet.android.ui.FormTextField
 import com.medvet.android.ui.RefreshableContent
+import com.medvet.android.ui.Selector
 import com.medvet.android.ui.openExternalUri
 import com.medvet.android.ui.telUri
 import com.medvet.android.ui.whatsAppUri
@@ -157,6 +160,10 @@ data class AnimalFormState(
     val isDeceased: Boolean = false,
     val note: String = "",
     val error: String? = null,
+    val errorRes: Int? = null,
+    val errorField: String? = null,
+    val saving: Boolean = false,
+    val dirty: Boolean = false,
     val dependencyCount: Int? = null,
     val deleteFeedback: String? = null,
 )
@@ -173,7 +180,8 @@ class AnimalFormViewModel @Inject constructor(
     private val initialOwner: String = savedStateHandle["ownerLocalId"] ?: ""
     private val restored = restoreDraft()
     private val _state = MutableStateFlow(
-        restored ?: AnimalFormState(localId = localId, ownerLocalId = initialOwner),
+        restored?.copy(dirty = true)
+            ?: AnimalFormState(localId = localId, ownerLocalId = initialOwner),
     )
     val uiState: StateFlow<AnimalFormState> = _state
 
@@ -222,14 +230,28 @@ class AnimalFormViewModel @Inject constructor(
     }
 
     fun update(transform: (AnimalFormState) -> AnimalFormState) {
-        val next = transform(_state.value)
-        _state.value = next
-        persist(next)
+        val current = _state.value
+        val next = transform(current)
+        val marked = if (next != current) {
+            next.copy(dirty = true, error = null, errorRes = null, errorField = null)
+        } else {
+            current
+        }
+        _state.value = marked
+        persist(marked)
     }
 
     fun onSpecieChange(id: Int) {
         specieId.value = id
-        val next = _state.value.copy(specieId = id, breedId = null, colorId = null)
+        val next = _state.value.copy(
+            specieId = id,
+            breedId = null,
+            colorId = null,
+            dirty = true,
+            error = null,
+            errorRes = null,
+            errorField = null,
+        )
         _state.value = next
         persist(next)
     }
@@ -241,32 +263,53 @@ class AnimalFormViewModel @Inject constructor(
 
     fun save(onSaved: () -> Unit) {
         val state = _state.value
+        if (state.saving) return
         val owner = state.ownerLocalId
         val specie = state.specieId
         val breed = state.breedId
-        if (owner.isBlank() || specie == null || breed == null || state.name.isBlank()) {
-            _state.value = state.copy(error = "Completá propietario, especie, raza y nombre.")
+        val missing = when {
+            owner.isBlank() -> "owner" to R.string.error_animal_owner
+            specie == null -> "specie" to R.string.error_animal_specie
+            breed == null -> "breed" to R.string.error_animal_breed
+            state.name.isBlank() -> "name" to R.string.error_animal_name
+            else -> null
+        }
+        if (missing != null) {
+            _state.value = state.copy(
+                errorField = missing.first,
+                errorRes = missing.second,
+                error = null,
+            )
             return
         }
         val invalidBirthdate = state.birthdate.isNotBlank() &&
             runCatching { LocalDate.parse(state.birthdate) }.isFailure
-        val invalidSpayDate = state.spayNeuterDate.isNotBlank() &&
-            runCatching { LocalDate.parse(state.spayNeuterDate) }.isFailure
         if (invalidBirthdate) {
-            _state.value = state.copy(error = "Fecha de nacimiento inválida (AAAA-MM-DD).")
+            _state.value = state.copy(
+                errorField = "birthdate",
+                errorRes = R.string.error_form_date,
+                error = null,
+            )
             return
         }
+        val invalidSpayDate = state.spayNeuterDate.isNotBlank() &&
+            runCatching { LocalDate.parse(state.spayNeuterDate) }.isFailure
         if (invalidSpayDate) {
-            _state.value = state.copy(error = "Fecha de castración inválida (AAAA-MM-DD).")
+            _state.value = state.copy(
+                errorField = "spayNeuterDate",
+                errorRes = R.string.error_form_date,
+                error = null,
+            )
             return
         }
         viewModelScope.launch {
+            _state.value = state.copy(saving = true)
             repository.save(
                 AnimalDraft(
                     localId = state.localId,
                     ownerLocalId = owner,
-                    specieId = specie,
-                    breedId = breed,
+                    specieId = specie!!,
+                    breedId = breed!!,
                     colorId = state.colorId,
                     name = state.name,
                     sex = state.sex,
@@ -279,6 +322,7 @@ class AnimalFormViewModel @Inject constructor(
                     note = state.note,
                 ),
             )
+            _state.value = _state.value.copy(saving = false)
             clearDraft()
             onSaved()
         }
@@ -522,32 +566,6 @@ fun AnimalsScreen(
 }
 
 @Composable
-private fun Selector(
-    label: String,
-    options: List<Pair<String, String>>,
-    selectedKey: String?,
-    onSelect: (String) -> Unit,
-) {
-    var open by rememberSaveable { mutableStateOf(false) }
-    val selectedName = options.firstOrNull { it.first == selectedKey }?.second ?: "-"
-
-    Box {
-        TextButton(onClick = { open = true }) { Text("$label: $selectedName") }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            options.forEach { (key, name) ->
-                DropdownMenuItem(
-                    text = { Text(name) },
-                    onClick = {
-                        open = false
-                        onSelect(key)
-                    },
-                )
-            }
-        }
-    }
-}
-
-@Composable
 fun AnimalFormScreen(
     canDelete: Boolean,
     onClose: () -> Unit,
@@ -558,6 +576,10 @@ fun AnimalFormScreen(
     val breeds by viewModel.breeds.collectAsStateWithLifecycle()
     val colors by viewModel.colors.collectAsStateWithLifecycle()
     val owners by viewModel.owners.collectAsStateWithLifecycle()
+    val fieldError = state.errorRes?.let { stringResource(it) }
+        ?: state.error
+
+    DiscardChangesHandler(dirty = state.dirty, onDiscard = onClose)
 
     Column(
         modifier = Modifier
@@ -568,30 +590,40 @@ fun AnimalFormScreen(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Selector(
-            label = stringResource(R.string.field_owner),
+            label = "${stringResource(R.string.field_owner)} *",
             options = owners.map { it.localId to it.name },
-            selectedKey = state.ownerLocalId,
+            selectedKey = state.ownerLocalId.takeIf { it.isNotBlank() },
             onSelect = { localId -> viewModel.update { it.copy(ownerLocalId = localId) } },
         )
-        OutlinedTextField(
+        if (state.errorField == "owner") {
+            Text(fieldError.orEmpty(), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        }
+        FormTextField(
             value = state.name,
             onValueChange = { value -> viewModel.update { it.copy(name = value) } },
-            label = { Text(stringResource(R.string.field_full_name)) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
+            label = "${stringResource(R.string.field_full_name)} *",
+            imeAction = ImeAction.Next,
+            isError = state.errorField == "name",
+            supportingText = fieldError.takeIf { state.errorField == "name" },
         )
         Selector(
-            label = stringResource(R.string.field_specie),
+            label = "${stringResource(R.string.field_specie)} *",
             options = species.map { it.id.toString() to it.name },
             selectedKey = state.specieId?.toString(),
             onSelect = { key -> viewModel.onSpecieChange(key.toInt()) },
         )
+        if (state.errorField == "specie") {
+            Text(fieldError.orEmpty(), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        }
         Selector(
-            label = stringResource(R.string.field_breed),
+            label = "${stringResource(R.string.field_breed)} *",
             options = breeds.map { it.id.toString() to it.name },
             selectedKey = state.breedId?.toString(),
             onSelect = { key -> viewModel.onBreedChange(key.toInt()) },
         )
+        if (state.errorField == "breed") {
+            Text(fieldError.orEmpty(), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        }
         Selector(
             label = stringResource(R.string.field_color),
             options = colors.map { it.id.toString() to it.name },
@@ -616,48 +648,49 @@ fun AnimalFormScreen(
                 )
             }
         }
-        OutlinedTextField(
+        DateField(
+            label = stringResource(R.string.field_birthdate),
             value = state.birthdate,
-            onValueChange = { value -> viewModel.update { it.copy(birthdate = value) } },
-            label = { Text(stringResource(R.string.field_birthdate)) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
+            onChange = { value -> viewModel.update { it.copy(birthdate = value) } },
+            isError = state.errorField == "birthdate",
+            supportingText = fieldError.takeIf { state.errorField == "birthdate" },
         )
         FilterChip(
             selected = state.spayNeuter,
             onClick = { viewModel.update { it.copy(spayNeuter = !it.spayNeuter) } },
-            label = { Text("Castrado / esterilizado") },
+            label = { Text(stringResource(R.string.field_spay_neuter)) },
         )
         if (state.spayNeuter) {
-            OutlinedTextField(
+            DateField(
+                label = stringResource(R.string.field_spay_neuter_date),
                 value = state.spayNeuterDate,
-                onValueChange = { value -> viewModel.update { it.copy(spayNeuterDate = value) } },
-                label = { Text("Fecha de castración (AAAA-MM-DD)") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
+                onChange = { value -> viewModel.update { it.copy(spayNeuterDate = value) } },
+                isError = state.errorField == "spayNeuterDate",
+                supportingText = fieldError.takeIf { state.errorField == "spayNeuterDate" },
             )
         }
         FilterChip(
             selected = state.isDeceased,
             onClick = { viewModel.update { it.copy(isDeceased = !it.isDeceased) } },
-            label = { Text("Fallecido") },
+            label = { Text(stringResource(R.string.field_deceased)) },
         )
-        OutlinedTextField(
+        FormTextField(
             value = state.microchip,
             onValueChange = { value -> viewModel.update { it.copy(microchip = value) } },
-            label = { Text(stringResource(R.string.field_microchip)) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
+            label = stringResource(R.string.field_microchip),
         )
         OutlinedTextField(
             value = state.note,
             onValueChange = { value -> viewModel.update { it.copy(note = value) } },
             label = { Text(stringResource(R.string.field_note)) },
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                imeAction = ImeAction.Done,
+            ),
             modifier = Modifier.fillMaxWidth(),
         )
 
-        state.error?.let {
-            Text(text = it, color = MaterialTheme.colorScheme.error)
+        if (fieldError != null && state.errorField == null) {
+            Text(text = fieldError, color = MaterialTheme.colorScheme.error)
         }
         state.deleteFeedback?.let { feedback ->
             Text(text = feedback, color = MaterialTheme.colorScheme.error)
@@ -666,8 +699,12 @@ fun AnimalFormScreen(
             }
         }
 
-        Button(onClick = { viewModel.save(onClose) }, modifier = Modifier.fillMaxWidth()) {
-            Text(stringResource(R.string.save))
+        Button(
+            onClick = { viewModel.save(onClose) },
+            enabled = !state.saving,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(stringResource(if (state.saving) R.string.form_saving else R.string.save))
         }
 
         if (canDelete && state.localId != null) {
@@ -697,7 +734,7 @@ fun AnimalFormScreen(
                     }
                 } else {
                     TextButton(onClick = viewModel::cancelDelete) {
-                        Text("Entendido")
+                        Text(stringResource(R.string.understood))
                     }
                 }
             },
