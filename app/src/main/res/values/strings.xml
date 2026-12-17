@@ -168,6 +168,14 @@
     <string name="reminders_badges">%1$d refuerzos · %2$d impagos</string>
     <string name="reminders_open_whatsapp">Abrir WhatsApp</string>
     <string name="reminders_whatsapp_missing">No hay ninguna app para abrir WhatsApp.</string>
+    <string name="reminders_preview_show">Ver mensaje</string>
+    <string name="reminders_preview_hide">Ocultar mensaje</string>
+    <string name="reminders_opened_chip">Abierto</string>
+    <string name="reminders_edit_client">Editar cliente</string>
+    <string name="action_call">Llamar</string>
+    <string name="action_whatsapp">WhatsApp</string>
+    <string name="action_schedule_appointment">Agendar cita</string>
+    <string name="animal_deceased">Fallecido</string>
 
     <string name="clinical_tab_data">Datos</string>
     <string name="clinical_tab_history">Historia clínica</string>
@@ -373,6 +381,9 @@
     <string name="settings_notifications_disabled">Las notificaciones están deshabilitadas: no se avisarán citas ni refuerzos.</string>
     <string name="settings_notifications_enable">Habilitar notificaciones</string>
     <string name="settings_notifications_open_settings">Abrir ajustes del sistema</string>
+    <string name="settings_notifications_appointments">Citas</string>
+    <string name="settings_notifications_boosters">Refuerzos</string>
+    <string name="settings_notifications_sync">Sincronización</string>
     <string name="channel_appointments_name">Citas del día siguiente</string>
     <string name="channel_appointments_desc">Aviso diario con las citas agendadas para mañana.</string>
     <string name="channel_boosters_name">Refuerzos de vacunas</string>

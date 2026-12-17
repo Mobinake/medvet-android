@@ -35,6 +35,7 @@ class LocalNotifier @Inject constructor(
         id = ID_APPOINTMENTS,
         title = context.getString(R.string.notification_appointments_title),
         text = context.getString(R.string.notification_appointments_text, count),
+        destination = DESTINATION_APPOINTMENTS,
     )
 
     fun notifyBoosters(count: Int): Boolean = post(
@@ -42,6 +43,7 @@ class LocalNotifier @Inject constructor(
         id = ID_BOOSTERS,
         title = context.getString(R.string.notification_boosters_title),
         text = context.getString(R.string.notification_boosters_text, count),
+        destination = DESTINATION_BOOSTERS,
     )
 
     fun notifySyncIssues(count: Int): Boolean = post(
@@ -49,6 +51,7 @@ class LocalNotifier @Inject constructor(
         id = ID_SYNC,
         title = context.getString(R.string.notification_sync_title),
         text = context.getString(R.string.notification_sync_text, count),
+        destination = DESTINATION_SYNC,
     )
 
     fun notifySyncFailure(): Boolean = post(
@@ -56,28 +59,41 @@ class LocalNotifier @Inject constructor(
         id = ID_SYNC,
         title = context.getString(R.string.notification_sync_title),
         text = context.getString(R.string.notification_sync_failed_text),
+        destination = DESTINATION_SYNC,
     )
 
-    private fun post(channelId: String, id: Int, title: String, text: String): Boolean =
-        runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
-                PackageManager.PERMISSION_GRANTED
-            ) {
-                return false
-            }
-            if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false
-            NotificationManagerCompat.from(context).notify(id, build(channelId, title, text))
-            true
-        }.getOrDefault(false)
+    private fun post(
+        channelId: String,
+        id: Int,
+        title: String,
+        text: String,
+        destination: String,
+    ): Boolean = runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return false
+        }
+        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false
+        NotificationManagerCompat.from(context).notify(id, build(id, channelId, title, text, destination))
+        true
+    }.getOrDefault(false)
 
-    private fun build(channelId: String, title: String, text: String): Notification {
+    private fun build(
+        id: Int,
+        channelId: String,
+        title: String,
+        text: String,
+        destination: String,
+    ): Notification {
         val open = Intent(context, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            putExtra(EXTRA_DESTINATION, destination)
         }
         val pending = PendingIntent.getActivity(
             context,
-            0,
+            id,
             open,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
@@ -104,6 +120,10 @@ class LocalNotifier @Inject constructor(
         const val ID_APPOINTMENTS = 1701
         const val ID_BOOSTERS = 1702
         const val ID_SYNC = 1703
+        const val EXTRA_DESTINATION = "com.medvet.android.extra.DESTINATION"
+        const val DESTINATION_APPOINTMENTS = "appointments"
+        const val DESTINATION_BOOSTERS = "boosters"
+        const val DESTINATION_SYNC = "sync"
     }
 }
 

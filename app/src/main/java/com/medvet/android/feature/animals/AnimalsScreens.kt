@@ -23,6 +23,7 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
@@ -35,6 +36,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -56,9 +58,13 @@ import com.medvet.android.data.repository.AnimalRepository
 import com.medvet.android.data.repository.CatalogRepository
 import com.medvet.android.data.repository.ClientRepository
 import com.medvet.android.domain.model.canRetryWrite
+import com.medvet.android.feature.clients.QuickContactActions
 import com.medvet.android.feature.clients.syncLabel
 import com.medvet.android.feature.clinical.AnimalHistorySection
 import com.medvet.android.ui.RefreshableContent
+import com.medvet.android.ui.openExternalUri
+import com.medvet.android.ui.telUri
+import com.medvet.android.ui.whatsAppUri
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.LocalDate
 import java.time.Period
@@ -380,15 +386,28 @@ class AnimalFormViewModel @Inject constructor(
     }
 }
 
+data class AnimalDetailState(
+    val animal: AnimalEntity? = null,
+    val owner: ClientEntity? = null,
+)
+
 @HiltViewModel
 class AnimalDetailViewModel @Inject constructor(
     repository: AnimalRepository,
+    clients: ClientRepository,
     private val savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
     private val localId: String = savedStateHandle["localId"] ?: ""
 
-    val animal: StateFlow<AnimalEntity?> = repository.observeOne(localId)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+    val uiState: StateFlow<AnimalDetailState> = combine(
+        repository.observeOne(localId),
+        clients.observeAll(),
+    ) { animal, clientList ->
+        AnimalDetailState(
+            animal = animal,
+            owner = animal?.let { current -> clientList.firstOrNull { it.localId == current.ownerLocalId } },
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AnimalDetailState())
 }
 
 @Composable
@@ -463,7 +482,13 @@ fun AnimalsScreen(
                             .clickable { onOpen(row.animal.localId) },
                     ) {
                         Column(modifier = Modifier.padding(16.dp)) {
-                            Text(row.animal.name, style = MaterialTheme.typography.titleMedium)
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(row.animal.name, style = MaterialTheme.typography.titleMedium)
+                                if (row.animal.isDeceased) DeceasedBadge()
+                            }
                             val age = ageLabel(row.animal.birthdate)
                             Text(
                                 listOf(row.ownerName, age ?: "")
@@ -688,13 +713,30 @@ fun AnimalFormScreen(
 }
 
 @Composable
+internal fun DeceasedBadge() {
+    Surface(
+        color = MaterialTheme.colorScheme.errorContainer,
+        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+        shape = MaterialTheme.shapes.small,
+    ) {
+        Text(
+            text = stringResource(R.string.animal_deceased),
+            style = MaterialTheme.typography.labelMedium,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+        )
+    }
+}
+
+@Composable
 fun AnimalDetailScreen(
     canEdit: Boolean,
     canAddConsultation: Boolean,
     canAddVaccine: Boolean,
     canAddExam: Boolean,
     canViewBoosters: Boolean,
+    canScheduleAppointment: Boolean,
     onEdit: (String) -> Unit,
+    onScheduleAppointment: (String?, String) -> Unit,
     onClose: () -> Unit,
     onNewConsultation: (String) -> Unit,
     onNewVaccine: (String) -> Unit,
@@ -702,8 +744,10 @@ fun AnimalDetailScreen(
     onOpenBoosters: () -> Unit,
     viewModel: AnimalDetailViewModel = hiltViewModel(),
 ) {
-    val currentState by viewModel.animal.collectAsStateWithLifecycle()
-    val current = currentState
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val current = state.animal
+    val owner = state.owner
+    val context = LocalContext.current
     var tab by rememberSaveable { mutableIntStateOf(0) }
 
     Column(
@@ -717,7 +761,21 @@ fun AnimalDetailScreen(
         if (current == null) {
             Text(stringResource(R.string.empty_list))
         } else {
-            Text(current.name, style = MaterialTheme.typography.titleLarge)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(current.name, style = MaterialTheme.typography.titleLarge)
+                if (current.isDeceased) DeceasedBadge()
+            }
+            val ownerPhone = owner?.let { it.cellphone.ifBlank { it.phone } }.orEmpty()
+            QuickContactActions(
+                phone = ownerPhone,
+                canScheduleAppointment = canScheduleAppointment,
+                onCall = { telUri(ownerPhone)?.let { uri -> openExternalUri(context, uri) } },
+                onWhatsApp = { whatsAppUri(ownerPhone)?.let { uri -> openExternalUri(context, uri) } },
+                onScheduleAppointment = { onScheduleAppointment(owner?.localId, current.localId) },
+            )
             TabRow(selectedTabIndex = tab) {
                 Tab(
                     selected = tab == 0,
@@ -745,7 +803,6 @@ fun AnimalDetailScreen(
                     } else {
                         null
                     },
-                    if (current.isDeceased) "Fallecido" else null,
                 ).forEach { line -> Text(line, style = MaterialTheme.typography.bodyMedium) }
                 if (current.note.isNotBlank()) {
                     Text("Nota: ${current.note}", style = MaterialTheme.typography.bodySmall)

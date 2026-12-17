@@ -570,6 +570,7 @@ fun AppointmentDetailScreen(
 data class AppointmentFormState(
     val localId: String? = null,
     val animalLocalId: String = "",
+    val clientLocalId: String = "",
     val consultationTypeName: String = "Consulta general",
     val date: String = "",
     val startTime: String = "09:00",
@@ -588,12 +589,19 @@ class AppointmentFormViewModel @Inject constructor(
     private val savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
     private val routeLocalId: String? = savedStateHandle[KEY_ROUTE_LOCAL_ID]
+    private val initialAnimal: String = savedStateHandle.get<String>("animalLocalId").orEmpty()
+    private val initialClient: String = savedStateHandle.get<String>("clientLocalId").orEmpty()
     private val initialDate: String = savedStateHandle.get<String>("date").orEmpty()
         .ifBlank { savedStateHandle.get<String>(KEY_DATE).orEmpty() }
         .ifBlank { LocalDate.now().toString() }
     private val restored = restoreDraft()
     private val _uiState = MutableStateFlow(
-        restored ?: AppointmentFormState(localId = routeLocalId, date = initialDate),
+        restored ?: AppointmentFormState(
+            localId = routeLocalId,
+            animalLocalId = initialAnimal,
+            clientLocalId = initialClient,
+            date = initialDate,
+        ),
     )
     val uiState: StateFlow<AppointmentFormState> = _uiState
 
@@ -607,6 +615,7 @@ class AppointmentFormViewModel @Inject constructor(
                     val loaded = AppointmentFormState(
                         localId = stored.localId,
                         animalLocalId = stored.animalLocalId,
+                        clientLocalId = initialClient,
                         consultationTypeName = stored.consultationTypeName,
                         date = java.time.Instant.ofEpochMilli(stored.startAt)
                             .atZone(ZoneId.systemDefault()).toLocalDate().toString(),
@@ -672,6 +681,7 @@ class AppointmentFormViewModel @Inject constructor(
         return AppointmentFormState(
             localId = local,
             animalLocalId = animal,
+            clientLocalId = savedStateHandle.get<String>(KEY_CLIENT).orEmpty().ifBlank { initialClient },
             consultationTypeName = savedStateHandle.get<String>(KEY_TYPE)
                 ?: "Consulta general",
             date = savedStateHandle.get<String>(KEY_DATE).orEmpty().ifBlank { initialDate },
@@ -685,6 +695,7 @@ class AppointmentFormViewModel @Inject constructor(
     private fun persist(state: AppointmentFormState) {
         savedStateHandle[KEY_LOCAL_ID] = state.localId
         savedStateHandle[KEY_ANIMAL] = state.animalLocalId
+        savedStateHandle[KEY_CLIENT] = state.clientLocalId
         savedStateHandle[KEY_TYPE] = state.consultationTypeName
         savedStateHandle[KEY_DATE] = state.date
         savedStateHandle[KEY_START] = state.startTime
@@ -695,8 +706,8 @@ class AppointmentFormViewModel @Inject constructor(
 
     private fun clearDraft() {
         listOf(
-            KEY_LOCAL_ID, KEY_ANIMAL, KEY_TYPE, KEY_DATE, KEY_START, KEY_END, KEY_PROFESSIONAL,
-            KEY_NOTES,
+            KEY_LOCAL_ID, KEY_ANIMAL, KEY_CLIENT, KEY_TYPE, KEY_DATE, KEY_START, KEY_END,
+            KEY_PROFESSIONAL, KEY_NOTES,
         ).forEach { savedStateHandle.remove<Any>(it) }
     }
 
@@ -720,7 +731,8 @@ class AppointmentFormViewModel @Inject constructor(
         private const val KEY_ANIMAL = "draft_appointment_animal"
         private const val KEY_TYPE = "draft_appointment_type"
         private const val KEY_DATE = "draft_appointment_date"
-        private const val KEY_START = "draft_appointment_start"
+        private const val KEY_CLIENT = "draft_appointment_client"
+        const val KEY_START = "draft_appointment_start"
         private const val KEY_END = "draft_appointment_end"
         private const val KEY_PROFESSIONAL = "draft_appointment_professional"
         private const val KEY_NOTES = "draft_appointment_notes"

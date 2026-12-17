@@ -168,6 +168,14 @@
     <string name="reminders_badges">%1$d reforços · %2$d inadimplências</string>
     <string name="reminders_open_whatsapp">Abrir WhatsApp</string>
     <string name="reminders_whatsapp_missing">Não há nenhum app para abrir o WhatsApp.</string>
+    <string name="reminders_preview_show">Ver mensagem</string>
+    <string name="reminders_preview_hide">Ocultar mensagem</string>
+    <string name="reminders_opened_chip">Aberto</string>
+    <string name="reminders_edit_client">Editar cliente</string>
+    <string name="action_call">Ligar</string>
+    <string name="action_whatsapp">WhatsApp</string>
+    <string name="action_schedule_appointment">Agendar consulta</string>
+    <string name="animal_deceased">Falecido</string>
 
     <string name="clinical_tab_data">Dados</string>
     <string name="clinical_tab_history">Histórico clínico</string>
@@ -373,6 +381,9 @@
     <string name="settings_notifications_disabled">As notificações estão desabilitadas: não serão avisadas consultas nem reforços.</string>
     <string name="settings_notifications_enable">Habilitar notificações</string>
     <string name="settings_notifications_open_settings">Abrir ajustes do sistema</string>
+    <string name="settings_notifications_appointments">Consultas</string>
+    <string name="settings_notifications_boosters">Reforços</string>
+    <string name="settings_notifications_sync">Sincronização</string>
     <string name="channel_appointments_name">Consultas do dia seguinte</string>
     <string name="channel_appointments_desc">Aviso diário com as consultas agendadas para amanhã.</string>
     <string name="channel_boosters_name">Reforços de vacinas</string>
