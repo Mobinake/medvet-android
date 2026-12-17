@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.medvet.android.core.network.ConnectivityObserver
 import com.medvet.android.core.sync.SyncActivity
+import com.medvet.android.core.sync.SyncConflictRetrier
 import com.medvet.android.core.sync.SyncTrigger
 import com.medvet.android.data.local.PendingOpDao
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -17,6 +18,7 @@ import kotlinx.coroutines.launch
 @HiltViewModel
 class SyncStatusViewModel @Inject constructor(
     private val pendingOpDao: PendingOpDao,
+    private val conflictRetrier: SyncConflictRetrier,
     private val trigger: SyncTrigger,
     connectivity: ConnectivityObserver,
     activity: SyncActivity,
@@ -31,7 +33,7 @@ class SyncStatusViewModel @Inject constructor(
 
     fun retryNow() {
         viewModelScope.launch {
-            pendingOpDao.clearTerminal()
+            conflictRetrier.resetConflicts()
             trigger.requestSync()
         }
     }

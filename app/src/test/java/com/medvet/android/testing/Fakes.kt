@@ -1,5 +1,6 @@
 package com.medvet.android.testing
 
+import com.medvet.android.core.network.ConnectivityObserver
 import com.medvet.android.core.datastore.AgendaPreference
 import com.medvet.android.core.datastore.AgendaPreferencesStorage
 import com.medvet.android.core.datastore.ServerUrlStorage
@@ -108,6 +109,7 @@ import okhttp3.MultipartBody
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import okhttp3.MediaType.Companion.toMediaType
@@ -1496,5 +1498,10 @@ class FakeAttachmentStore : AttachmentStore {
         clearCalls += 1
         files.clear()
     }
+}
+
+class FakeConnectivityObserver(online: Boolean = true) : ConnectivityObserver {
+    val online = MutableStateFlow(online)
+    override val isOnline: StateFlow<Boolean> = this.online
 }
 
