@@ -761,7 +761,10 @@ private fun NavBackStackEntry?.contextTitleRes(): Int? {
         destination.hasRoute<ClientsRoute>() -> R.string.nav_clients
         destination.hasRoute<ClientDetailRoute>() -> R.string.client_detail_title
         destination.hasRoute<ClientFormRoute>() ->
-            if (entry.toRoute<ClientFormRoute>().localId == null) {
+            if (
+                entry.toRoute<ClientFormRoute>().localId == null &&
+                entry.toRoute<ClientFormRoute>().serverId == null
+            ) {
                 R.string.client_new
             } else {
                 R.string.client_edit

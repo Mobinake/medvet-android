@@ -15,6 +15,8 @@ class PhoneActionsTest {
     @Test
     fun `arma el enlace wa me solo con digitos`() {
         assertEquals("https://wa.me/595981111111", whatsAppUri("+595 981 111 111"))
+        assertEquals("https://wa.me/595981111111", whatsAppUri("00595 981 111 111"))
+        assertNull(whatsAppUri("0981 111 111"))
         assertNull(whatsAppUri("   "))
         assertNull(whatsAppUri("--"))
     }
