@@ -181,7 +181,7 @@ class SyncStatusTest {
 
         override suspend fun resetConflicts() {
             calls += 1
-            dao.clearTerminal()
+            dao.rows.filter { it.terminal }.forEach { dao.clearTerminal(it.id) }
         }
     }
 }
