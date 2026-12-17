@@ -12,10 +12,11 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 
 @HiltViewModel
 class SyncStatusViewModel @Inject constructor(
-    pendingOpDao: PendingOpDao,
+    private val pendingOpDao: PendingOpDao,
     private val trigger: SyncTrigger,
     connectivity: ConnectivityObserver,
     activity: SyncActivity,
@@ -29,6 +30,9 @@ class SyncStatusViewModel @Inject constructor(
     }.stateIn(viewModelScope, SharingStarted.Eagerly, SyncStatusState())
 
     fun retryNow() {
-        trigger.requestSync()
+        viewModelScope.launch {
+            pendingOpDao.clearTerminal()
+            trigger.requestSync()
+        }
     }
 }

@@ -118,11 +118,12 @@ fun MainShell(
 
     LaunchedEffect(user.role) { onboardingViewModel.bind(user.role) }
 
-    LaunchedEffect(initialDestination) {
+    LaunchedEffect(initialDestination, currentEntry != null) {
         val destination = initialDestination ?: return@LaunchedEffect
+        if (currentEntry == null) return@LaunchedEffect
         val route: Any? = when (destination) {
             LocalNotifier.DESTINATION_APPOINTMENTS -> {
-                if (user.hasPermission(Permissions.APPOINTMENT_VIEW)) AgendaRoute else null
+                if (user.hasPermission(Permissions.APPOINTMENT_VIEW)) AgendaRoute() else null
             }
 
             LocalNotifier.DESTINATION_BOOSTERS -> when {
