@@ -158,7 +158,10 @@ class SyncStatusTest {
         assertTrue(state.indicatorVisible)
 
         viewModel.retryNow()
+        advanceUntilIdle()
         assertEquals(1, trigger.requests)
+        assertEquals(0, viewModel.uiState.value.conflictCount)
+        assertEquals(1, viewModel.uiState.value.pendingUpdate)
 
         connectivity.online.value = false
         activity.set(true)

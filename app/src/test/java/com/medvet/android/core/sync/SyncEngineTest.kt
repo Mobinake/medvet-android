@@ -661,6 +661,10 @@ private class FakePendingOpDao : PendingOpDao {
         if (index >= 0) rows[index] = rows[index].copy(attempts = rows[index].attempts + 1, lastError = error)
     }
 
+    override suspend fun clearTerminal() {
+        rows.replaceAll { it.copy(attempts = 0, lastError = null, terminal = false) }
+    }
+
     override suspend fun markTerminal(id: String, error: String?) {
         val index = rows.indexOfFirst { it.id == id }
         if (index >= 0) {

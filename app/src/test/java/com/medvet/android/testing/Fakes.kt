@@ -1019,6 +1019,11 @@ class FakePendingOpDao : PendingOpDao {
         }
     }
 
+    override suspend fun clearTerminal() {
+        rows.replaceAll { it.copy(attempts = 0, lastError = null, terminal = false) }
+        publish()
+    }
+
     override suspend fun markTerminal(id: String, error: String?) {
         val index = rows.indexOfFirst { it.id == id }
         if (index >= 0) {
