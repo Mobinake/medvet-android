@@ -54,6 +54,7 @@ fun SettingsScreen(
     user: UserAccount,
     onOpenInvoiceSeries: () -> Unit,
     onRestartOnboarding: () -> Unit,
+    onOpenHelp: () -> Unit,
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -116,6 +117,22 @@ fun SettingsScreen(
 
         HorizontalDivider()
         OnboardingSection(onRestart = onRestartOnboarding)
+
+        HorizontalDivider()
+        HelpSection(onOpen = onOpenHelp)
+    }
+}
+
+@Composable
+private fun HelpSection(onOpen: () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = stringResource(R.string.settings_help),
+            style = MaterialTheme.typography.titleMedium,
+        )
+        Button(onClick = onOpen) {
+            Text(stringResource(R.string.help_open))
+        }
     }
 }
 

@@ -33,6 +33,7 @@ enum class NavSection(
     STOCK(R.string.nav_stock, setOf(Permissions.INVENTORY_VIEW)),
     USERS(R.string.nav_users, setOf(Permissions.USER_VIEW)),
     SETTINGS(R.string.nav_settings),
+    HELP(R.string.nav_help),
     PROFILE(R.string.nav_profile),
     ;
 
