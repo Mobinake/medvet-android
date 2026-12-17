@@ -68,4 +68,35 @@ class LocalNotifierTest {
         assertTrue(ids.contains(NotificationChannels.BOOSTERS))
         assertTrue(ids.contains(NotificationChannels.SYNC))
     }
+
+    @Test
+    fun `cada aviso abre la pantalla correspondiente a su tipo`() {
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        NotificationChannels.ensure(app)
+        val notifier = LocalNotifier(app)
+
+        assertTrue(notifier.notifyAppointments(1))
+        assertEquals(
+            LocalNotifier.DESTINATION_APPOINTMENTS,
+            destinationOf(LocalNotifier.ID_APPOINTMENTS),
+        )
+
+        assertTrue(notifier.notifyBoosters(1))
+        assertEquals(
+            LocalNotifier.DESTINATION_BOOSTERS,
+            destinationOf(LocalNotifier.ID_BOOSTERS),
+        )
+
+        assertTrue(notifier.notifySyncFailure())
+        assertEquals(
+            LocalNotifier.DESTINATION_SYNC,
+            destinationOf(LocalNotifier.ID_SYNC),
+        )
+    }
+
+    private fun destinationOf(id: Int): String? {
+        val notification = shadowOf(manager).getNotification(id)
+        val intent = shadowOf(notification.contentIntent).savedIntent
+        return intent.getStringExtra(LocalNotifier.EXTRA_DESTINATION)
+    }
 }

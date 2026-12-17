@@ -33,6 +33,18 @@ interface NotificationPreferences {
 
     suspend fun setPermissionRequested(value: Boolean)
 
+    suspend fun appointmentsEnabled(): Boolean = true
+
+    suspend fun setAppointmentsEnabled(enabled: Boolean) = Unit
+
+    suspend fun boostersEnabled(): Boolean = true
+
+    suspend fun setBoostersEnabled(enabled: Boolean) = Unit
+
+    suspend fun syncEnabled(): Boolean = true
+
+    suspend fun setSyncEnabled(enabled: Boolean) = Unit
+
     suspend fun clear()
 }
 
@@ -45,6 +57,9 @@ class DataStoreNotificationPreferences @Inject constructor(
         val BOOSTERS_KEY = stringPreferencesKey("last_boosters_notice")
         val SYNC_KEY = stringPreferencesKey("last_sync_notice")
         val PERMISSION_REQUESTED_KEY = booleanPreferencesKey("permission_requested")
+        val APPOINTMENTS_ENABLED_KEY = booleanPreferencesKey("appointments_enabled")
+        val BOOSTERS_ENABLED_KEY = booleanPreferencesKey("boosters_enabled")
+        val SYNC_ENABLED_KEY = booleanPreferencesKey("sync_enabled")
     }
 
     override suspend fun lastAppointmentsNotice(): String? =
@@ -75,12 +90,36 @@ class DataStoreNotificationPreferences @Inject constructor(
         context.notificationsDataStore.edit { it[PERMISSION_REQUESTED_KEY] = value }
     }
 
+    override suspend fun appointmentsEnabled(): Boolean =
+        context.notificationsDataStore.data.first()[APPOINTMENTS_ENABLED_KEY] ?: true
+
+    override suspend fun setAppointmentsEnabled(enabled: Boolean) {
+        context.notificationsDataStore.edit { it[APPOINTMENTS_ENABLED_KEY] = enabled }
+    }
+
+    override suspend fun boostersEnabled(): Boolean =
+        context.notificationsDataStore.data.first()[BOOSTERS_ENABLED_KEY] ?: true
+
+    override suspend fun setBoostersEnabled(enabled: Boolean) {
+        context.notificationsDataStore.edit { it[BOOSTERS_ENABLED_KEY] = enabled }
+    }
+
+    override suspend fun syncEnabled(): Boolean =
+        context.notificationsDataStore.data.first()[SYNC_ENABLED_KEY] ?: true
+
+    override suspend fun setSyncEnabled(enabled: Boolean) {
+        context.notificationsDataStore.edit { it[SYNC_ENABLED_KEY] = enabled }
+    }
+
     override suspend fun clear() {
         context.notificationsDataStore.edit { preferences ->
             preferences.remove(APPOINTMENTS_KEY)
             preferences.remove(BOOSTERS_KEY)
             preferences.remove(SYNC_KEY)
             preferences.remove(PERMISSION_REQUESTED_KEY)
+            preferences.remove(APPOINTMENTS_ENABLED_KEY)
+            preferences.remove(BOOSTERS_ENABLED_KEY)
+            preferences.remove(SYNC_ENABLED_KEY)
         }
     }
 }

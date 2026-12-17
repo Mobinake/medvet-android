@@ -45,10 +45,14 @@ class ReminderWorker @AssistedInject constructor(
             lastBoostersNotice = preferences.lastBoostersNotice(),
         )
 
-        if (plan.notifyAppointments && notifier.notifyAppointments(plan.appointments.size)) {
+        if (plan.notifyAppointments && preferences.appointmentsEnabled() &&
+            notifier.notifyAppointments(plan.appointments.size)
+        ) {
             preferences.setLastAppointmentsNotice(today.toString())
         }
-        if (plan.notifyBoosters && notifier.notifyBoosters(plan.boosters.size)) {
+        if (plan.notifyBoosters && preferences.boostersEnabled() &&
+            notifier.notifyBoosters(plan.boosters.size)
+        ) {
             preferences.setLastBoostersNotice(today.toString())
         }
         return Result.success()

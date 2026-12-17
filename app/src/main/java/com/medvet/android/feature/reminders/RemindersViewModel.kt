@@ -22,6 +22,7 @@ data class RemindersUiState(
     val loading: Boolean = false,
     val loaded: Boolean = false,
     val invalidDays: Boolean = false,
+    val openedOwnerIds: Set<Int> = emptySet(),
     @StringRes val errorRes: Int? = null,
 )
 
@@ -36,6 +37,7 @@ class RemindersViewModel @Inject constructor(
         RemindersUiState(
             boosterDays = savedStateHandle[KEY_BOOSTER_DAYS] ?: DEFAULT_BOOSTER_DAYS,
             unpaidDays = savedStateHandle[KEY_UNPAID_DAYS] ?: DEFAULT_UNPAID_DAYS,
+            openedOwnerIds = savedStateHandle.get<ArrayList<Int>>(KEY_OPENED)?.toSet().orEmpty(),
         ),
     )
     val state: StateFlow<RemindersUiState> = _state.asStateFlow()
@@ -58,6 +60,12 @@ class RemindersViewModel @Inject constructor(
 
     fun apply() {
         load()
+    }
+
+    fun markOpened(ownerId: Int) {
+        val opened = _state.value.openedOwnerIds + ownerId
+        savedStateHandle[KEY_OPENED] = ArrayList(opened)
+        _state.update { it.copy(openedOwnerIds = opened) }
     }
 
     /** Pull-to-refresh: empuja los cambios pendientes antes de recalcular los recordatorios. */
@@ -103,5 +111,6 @@ class RemindersViewModel @Inject constructor(
         const val DEFAULT_UNPAID_DAYS = "30"
         const val KEY_BOOSTER_DAYS = "reminders_booster_days"
         const val KEY_UNPAID_DAYS = "reminders_unpaid_days"
+        const val KEY_OPENED = "reminders_opened_owner_ids"
     }
 }

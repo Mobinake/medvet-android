@@ -35,6 +35,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.medvet.android.R
+import com.medvet.android.core.notifications.LocalNotifier
 import com.medvet.android.domain.model.Permissions
 import com.medvet.android.domain.model.UserAccount
 import com.medvet.android.domain.navigation.NavSection
@@ -76,6 +77,8 @@ import kotlinx.coroutines.launch
 @Composable
 fun MainShell(
     user: UserAccount,
+    initialDestination: String? = null,
+    onDestinationConsumed: () -> Unit = {},
     sessionViewModel: SessionViewModel = hiltViewModel(),
     onboardingViewModel: OnboardingViewModel = hiltViewModel(),
 ) {
@@ -88,6 +91,28 @@ fun MainShell(
     val onboarding by onboardingViewModel.state.collectAsStateWithLifecycle()
 
     LaunchedEffect(user.role) { onboardingViewModel.bind(user.role) }
+
+    LaunchedEffect(initialDestination) {
+        val destination = initialDestination ?: return@LaunchedEffect
+        val route: Any? = when (destination) {
+            LocalNotifier.DESTINATION_APPOINTMENTS -> {
+                if (user.hasPermission(Permissions.APPOINTMENT_VIEW)) AgendaRoute else null
+            }
+
+            LocalNotifier.DESTINATION_BOOSTERS -> when {
+                user.canViewBoosters() -> BoostersRoute
+                NavSection.REMINDERS.isVisibleFor(user) -> RemindersRoute
+                else -> null
+            }
+
+            LocalNotifier.DESTINATION_SYNC -> SettingsRoute
+            else -> null
+        }
+        if (route != null) {
+            navController.navigate(route) { launchSingleTop = true }
+        }
+        onDestinationConsumed()
+    }
 
     ModalNavigationDrawer(
         drawerState = drawerState,
@@ -181,12 +206,21 @@ fun MainShell(
                             canAddAnimal = user.hasPermission(Permissions.ANIMAL_ADD),
                             canDelete = user.hasPermission(Permissions.CLIENT_DELETE),
                             canViewPayments = user.hasPermission(Permissions.PAYMENT_VIEW),
+                            canScheduleAppointment = user.hasPermission(Permissions.APPOINTMENT_ADD),
                             onEdit = { localId -> navController.navigate(ClientFormRoute(localId)) },
                             onNewAnimal = { localId ->
                                 navController.navigate(AnimalFormRoute(ownerLocalId = localId))
                             },
                             onOpenAnimal = { localId ->
                                 navController.navigate(AnimalDetailRoute(localId))
+                            },
+                            onScheduleAppointment = { clientLocalId, animalLocalId ->
+                                navController.navigate(
+                                    AppointmentFormRoute(
+                                        animalLocalId = animalLocalId,
+                                        clientLocalId = clientLocalId,
+                                    ),
+                                )
                             },
                             onOpenUnpaid = { serverId, clientName ->
                                 navController.navigate(PaymentsRoute(clientId = serverId, clientName = clientName))
@@ -226,7 +260,16 @@ fun MainShell(
                             canAddVaccine = user.hasPermission(Permissions.VACCINE_ADD),
                             canAddExam = user.hasPermission(Permissions.EXAM_ADD),
                             canViewBoosters = user.canViewBoosters(),
+                            canScheduleAppointment = user.hasPermission(Permissions.APPOINTMENT_ADD),
                             onEdit = { localId -> navController.navigate(AnimalFormRoute(localId = localId)) },
+                            onScheduleAppointment = { clientLocalId, animalLocalId ->
+                                navController.navigate(
+                                    AppointmentFormRoute(
+                                        animalLocalId = animalLocalId,
+                                        clientLocalId = clientLocalId,
+                                    ),
+                                )
+                            },
                             onClose = { navController.popBackStack() },
                             onNewConsultation = { localId ->
                                 navController.navigate(ConsultationFormRoute(animalLocalId = localId))
@@ -351,7 +394,12 @@ fun MainShell(
                 }
                 composable<RemindersRoute> {
                     if (NavSection.REMINDERS.isVisibleFor(user)) {
-                        RemindersScreen()
+                        RemindersScreen(
+                            canEditClients = user.hasPermission(Permissions.CLIENT_CHANGE),
+                            onEditClient = { serverId ->
+                                navController.navigate(ClientFormRoute(serverId = serverId))
+                            },
+                        )
                     } else {
                         ForbiddenScreen()
                     }

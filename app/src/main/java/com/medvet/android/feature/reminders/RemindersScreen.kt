@@ -22,11 +22,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -41,7 +46,11 @@ import com.medvet.android.ui.RefreshableContent
 import kotlinx.coroutines.launch
 
 @Composable
-fun RemindersScreen(viewModel: RemindersViewModel = hiltViewModel()) {
+fun RemindersScreen(
+    canEditClients: Boolean,
+    onEditClient: (Int) -> Unit,
+    viewModel: RemindersViewModel = hiltViewModel(),
+) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
@@ -135,11 +144,16 @@ fun RemindersScreen(viewModel: RemindersViewModel = hiltViewModel()) {
                 items(state.bundle.reminders, key = { it.ownerId }) { reminder ->
                     ReminderCard(
                         reminder = reminder,
+                        opened = reminder.ownerId in state.openedOwnerIds,
+                        canEditClients = canEditClients,
                         onOpenWhatsApp = {
-                            if (!openWhatsApp(context, reminder.waUrl)) {
+                            if (openWhatsApp(context, reminder.waUrl)) {
+                                viewModel.markOpened(reminder.ownerId)
+                            } else {
                                 scope.launch { snackbar.showSnackbar(whatsappMissing) }
                             }
                         },
+                        onEditClient = { onEditClient(reminder.ownerId) },
                     )
                 }
             }
@@ -155,13 +169,38 @@ fun RemindersScreen(viewModel: RemindersViewModel = hiltViewModel()) {
 }
 
 @Composable
-private fun ReminderCard(reminder: WhatsAppReminder, onOpenWhatsApp: () -> Unit) {
+private fun ReminderCard(
+    reminder: WhatsAppReminder,
+    opened: Boolean,
+    canEditClients: Boolean,
+    onOpenWhatsApp: () -> Unit,
+    onEditClient: () -> Unit,
+) {
+    var previewExpanded by rememberSaveable(reminder.ownerId) { mutableStateOf(false) }
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Text(reminder.ownerName, style = MaterialTheme.typography.titleMedium)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(reminder.ownerName, style = MaterialTheme.typography.titleMedium)
+                if (opened) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        shape = MaterialTheme.shapes.small,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.reminders_opened_chip),
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+            }
             Text(
                 text = if (reminder.hasPhone) {
                     stringResource(R.string.reminders_phone_available, reminder.phone)
@@ -186,11 +225,42 @@ private fun ReminderCard(reminder: WhatsAppReminder, onOpenWhatsApp: () -> Unit)
             reminder.lines.forEach { line ->
                 Text(text = "• $line", style = MaterialTheme.typography.bodySmall)
             }
+            if (reminder.message.isNotBlank()) {
+                TextButton(onClick = { previewExpanded = !previewExpanded }) {
+                    Text(
+                        stringResource(
+                            if (previewExpanded) {
+                                R.string.reminders_preview_hide
+                            } else {
+                                R.string.reminders_preview_show
+                            },
+                        ),
+                    )
+                }
+                if (previewExpanded) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = reminder.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(8.dp),
+                        )
+                    }
+                }
+            }
             Button(
                 onClick = onOpenWhatsApp,
                 enabled = reminder.hasPhone,
             ) {
                 Text(stringResource(R.string.reminders_open_whatsapp))
+            }
+            if (!reminder.hasPhone && canEditClients) {
+                TextButton(onClick = onEditClient) {
+                    Text(stringResource(R.string.reminders_edit_client))
+                }
             }
         }
     }
