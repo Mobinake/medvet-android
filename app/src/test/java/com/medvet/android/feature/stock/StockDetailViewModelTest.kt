@@ -106,4 +106,33 @@ class StockDetailViewModelTest {
 
         assertTrue(viewModel.state.value.isLowStock)
     }
+
+    @Test
+    fun `senala el primer lote FIFO aunque los lotes lleguen desordenados`() = runTest {
+        dao.upsertProducts(listOf(productEntity(id = 1, stockQuantity = "10.00")))
+        api.detail = ProductDetailDto(
+            product = productDto(id = 1, stockQuantity = "10.00"),
+            batches = listOf(
+                batchDto(
+                    id = 5,
+                    productId = 1,
+                    lotNumber = "L-TARDE",
+                    expiryDate = "2027-06-01",
+                    quantity = "5.00",
+                ),
+                batchDto(
+                    id = 6,
+                    productId = 1,
+                    lotNumber = "L-PRONTO",
+                    expiryDate = "2027-01-15",
+                    quantity = "5.00",
+                ),
+            ),
+        )
+
+        val viewModel = StockDetailViewModel(repository, savedState())
+        advanceUntilIdle()
+
+        assertEquals(6, viewModel.state.value.fifoBatchId)
+    }
 }

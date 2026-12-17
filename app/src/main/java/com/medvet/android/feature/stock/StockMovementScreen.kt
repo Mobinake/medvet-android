@@ -11,8 +11,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -63,12 +63,11 @@ fun StockMovementScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             MovementType.entries.forEach { type ->
-                OutlinedButton(
+                FilterChip(
+                    selected = state.type == type,
                     onClick = { viewModel.selectType(type) },
-                    enabled = state.type != type,
-                ) {
-                    Text(stringResource(movementTypeLabelRes(type.wire)))
-                }
+                    label = { Text(stringResource(movementTypeLabelRes(type.wire))) },
+                )
             }
         }
 
@@ -85,6 +84,28 @@ fun StockMovementScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
+        state.product?.let { product ->
+            state.previewStock?.let { preview ->
+                Text(
+                    text = stringResource(
+                        R.string.stock_movement_preview,
+                        state.available,
+                        stockQuantityLabel(preview.toPlainString()),
+                    ),
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                if (state.previewBelowMinimum) {
+                    Text(
+                        text = stringResource(
+                            R.string.stock_movement_below_min_warning,
+                            stockQuantityLabel(product.minStock),
+                        ),
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
         }
 
         if (state.type == MovementType.ENTRY) {

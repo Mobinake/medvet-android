@@ -25,6 +25,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.medvet.android.R
 import com.medvet.android.data.local.StockBatchEntity
 import com.medvet.android.data.local.StockMovementEntity
+import com.medvet.android.data.local.StockRules
 
 @Composable
 fun StockDetailScreen(
@@ -135,7 +136,9 @@ fun StockDetailScreen(
             if (state.batches.isEmpty()) {
                 item { Text(stringResource(R.string.stock_detail_batches_empty)) }
             }
-            items(state.batches) { batch -> StockBatchRow(batch = batch) }
+            items(state.batches) { batch ->
+                StockBatchRow(batch = batch, isFifoFirst = batch.id == state.fifoBatchId)
+            }
 
             item {
                 Text(
@@ -152,7 +155,7 @@ fun StockDetailScreen(
 }
 
 @Composable
-private fun StockBatchRow(batch: StockBatchEntity) {
+private fun StockBatchRow(batch: StockBatchEntity, isFifoFirst: Boolean) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier
@@ -165,11 +168,20 @@ private fun StockBatchRow(batch: StockBatchEntity) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = stringResource(R.string.stock_detail_lot, batch.lotNumber),
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.weight(1f),
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.stock_detail_lot, batch.lotNumber),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (isFifoFirst) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    )
+                    if (isFifoFirst) {
+                        Text(
+                            text = stringResource(R.string.stock_detail_fifo_first),
+                            color = MaterialTheme.colorScheme.primary,
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
+                }
                 Text(
                     text = stockQuantityLabel(batch.quantity),
                     style = MaterialTheme.typography.titleSmall,
@@ -187,6 +199,12 @@ private fun StockBatchRow(batch: StockBatchEntity) {
                     if (batch.isExpired) {
                         Text(
                             text = stringResource(R.string.stock_detail_expired),
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    } else if (StockRules.isExpiring(expiry)) {
+                        Text(
+                            text = stringResource(R.string.stock_detail_expiring_badge),
                             color = MaterialTheme.colorScheme.error,
                             style = MaterialTheme.typography.labelSmall,
                         )

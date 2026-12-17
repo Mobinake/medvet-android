@@ -48,7 +48,8 @@ interface InventoryDao {
         """
         SELECT * FROM inventory_products
         WHERE active = 1
-            AND (:query = '' OR name LIKE '%' || :query || '%' OR categoryName LIKE '%' || :query || '%')
+            AND (:query = '' OR name LIKE '%' || :query || '%' OR categoryName LIKE '%' || :query || '%'
+                OR barcode LIKE '%' || :query || '%')
             AND (:categoryId IS NULL OR categoryId = :categoryId)
         ORDER BY name
         """,
