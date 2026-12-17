@@ -1,5 +1,6 @@
 package com.medvet.android.feature.clinical
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -9,14 +10,23 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
@@ -325,19 +335,21 @@ fun ConsultationFormScreen(
         FormTextField(
             value = state.temperature,
             onValueChange = { value -> viewModel.update { it.copy(temperature = value) } },
-            label = stringResource(R.string.field_temperature),
+            label = stringResource(R.string.clinical_field_temperature),
             keyboardType = KeyboardType.Decimal,
             isError = state.errorField == "temperature",
             supportingText = fieldError.takeIf { state.errorField == "temperature" },
         )
+        ReferenceText(R.string.clinical_field_temperature_reference)
         FormTextField(
             value = state.bodyweight,
             onValueChange = { value -> viewModel.update { it.copy(bodyweight = value) } },
-            label = stringResource(R.string.field_weight),
+            label = stringResource(R.string.clinical_field_weight),
             keyboardType = KeyboardType.Decimal,
             isError = state.errorField == "weight",
             supportingText = fieldError.takeIf { state.errorField == "weight" },
         )
+        ReferenceText(R.string.clinical_field_weight_reference)
         Text(stringResource(R.string.field_body_condition))
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             (0..4).forEach { value ->
@@ -348,6 +360,7 @@ fun ConsultationFormScreen(
                 )
             }
         }
+        ReferenceText(R.string.clinical_field_body_condition_reference)
         ClinicalTextField(
             value = state.hydration,
             label = R.string.field_hydration,
@@ -359,36 +372,61 @@ fun ConsultationFormScreen(
             onChange = { value -> viewModel.update { it.copy(mucousMembrane = value) } },
         )
         SectionTitle(stringResource(R.string.clinical_section_exam))
-        ClinicalTextField(
-            value = state.palpableThyroid,
-            label = R.string.field_thyroid,
-            onChange = { value -> viewModel.update { it.copy(palpableThyroid = value) } },
-        )
-        ClinicalTextField(
-            value = state.palpableThyroidNote,
-            label = R.string.field_thyroid_note,
-            onChange = { value -> viewModel.update { it.copy(palpableThyroidNote = value) } },
-        )
-        ClinicalTextField(
-            value = state.auscultation,
-            label = R.string.field_auscultation,
-            onChange = { value -> viewModel.update { it.copy(auscultation = value) } },
-        )
-        ClinicalTextField(
-            value = state.auscultationNote,
-            label = R.string.field_auscultation_note,
-            onChange = { value -> viewModel.update { it.copy(auscultationNote = value) } },
-        )
-        ClinicalTextField(
-            value = state.abdominalPalpation,
-            label = R.string.field_abdominal,
-            onChange = { value -> viewModel.update { it.copy(abdominalPalpation = value) } },
-        )
-        ClinicalTextField(
-            value = state.abdominalPalpationNote,
-            label = R.string.field_abdominal_note,
-            onChange = { value -> viewModel.update { it.copy(abdominalPalpationNote = value) } },
-        )
+        var openExamSection by rememberSaveable { mutableStateOf<String?>(EXAM_SECTION_THYROID) }
+        AccordionSection(
+            title = stringResource(R.string.clinical_exam_section_thyroid),
+            expanded = openExamSection == EXAM_SECTION_THYROID,
+            onToggle = {
+                openExamSection = if (openExamSection == EXAM_SECTION_THYROID) null else EXAM_SECTION_THYROID
+            },
+        ) {
+            ClinicalTextField(
+                value = state.palpableThyroid,
+                label = R.string.field_thyroid,
+                onChange = { value -> viewModel.update { it.copy(palpableThyroid = value) } },
+            )
+            ClinicalTextField(
+                value = state.palpableThyroidNote,
+                label = R.string.field_thyroid_note,
+                onChange = { value -> viewModel.update { it.copy(palpableThyroidNote = value) } },
+            )
+        }
+        AccordionSection(
+            title = stringResource(R.string.clinical_exam_section_auscultation),
+            expanded = openExamSection == EXAM_SECTION_AUSCULTATION,
+            onToggle = {
+                openExamSection = if (openExamSection == EXAM_SECTION_AUSCULTATION) null else EXAM_SECTION_AUSCULTATION
+            },
+        ) {
+            ClinicalTextField(
+                value = state.auscultation,
+                label = R.string.field_auscultation,
+                onChange = { value -> viewModel.update { it.copy(auscultation = value) } },
+            )
+            ClinicalTextField(
+                value = state.auscultationNote,
+                label = R.string.field_auscultation_note,
+                onChange = { value -> viewModel.update { it.copy(auscultationNote = value) } },
+            )
+        }
+        AccordionSection(
+            title = stringResource(R.string.clinical_exam_section_abdominal),
+            expanded = openExamSection == EXAM_SECTION_ABDOMINAL,
+            onToggle = {
+                openExamSection = if (openExamSection == EXAM_SECTION_ABDOMINAL) null else EXAM_SECTION_ABDOMINAL
+            },
+        ) {
+            ClinicalTextField(
+                value = state.abdominalPalpation,
+                label = R.string.field_abdominal,
+                onChange = { value -> viewModel.update { it.copy(abdominalPalpation = value) } },
+            )
+            ClinicalTextField(
+                value = state.abdominalPalpationNote,
+                label = R.string.field_abdominal_note,
+                onChange = { value -> viewModel.update { it.copy(abdominalPalpationNote = value) } },
+            )
+        }
         OutlinedTextField(
             value = state.additionalFindings,
             onValueChange = { value -> viewModel.update { it.copy(additionalFindings = value) } },
@@ -414,6 +452,64 @@ fun ConsultationFormScreen(
         }
         TextButton(onClick = onDone, modifier = Modifier.fillMaxWidth()) {
             Text(stringResource(R.string.cancel))
+        }
+    }
+}
+
+private const val EXAM_SECTION_THYROID = "thyroid"
+private const val EXAM_SECTION_AUSCULTATION = "auscultation"
+private const val EXAM_SECTION_ABDOMINAL = "abdominal"
+
+@Composable
+private fun ReferenceText(labelRes: Int) {
+    Text(
+        stringResource(labelRes),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
+private fun AccordionSection(
+    title: String,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onToggle)
+                    .padding(12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Icon(
+                    imageVector = if (expanded) {
+                        Icons.Default.KeyboardArrowUp
+                    } else {
+                        Icons.Default.KeyboardArrowDown
+                    },
+                    contentDescription = null,
+                )
+            }
+            if (expanded) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    content()
+                }
+            }
         }
     }
 }

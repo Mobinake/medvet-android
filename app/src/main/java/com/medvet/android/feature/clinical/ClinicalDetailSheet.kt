@@ -44,8 +44,13 @@ import com.medvet.android.feature.clients.syncLabel
 @Composable
 internal fun ClinicalDetailSheet(
     state: ClinicalDetailUiState,
+    preview: DocumentPreviewState,
     onDismiss: () -> Unit,
     onDownload: () -> Unit,
+    onViewPrescription: (String) -> Unit,
+    onViewExamRequest: (String) -> Unit,
+    onRetryPreview: () -> Unit,
+    onRetryDownload: () -> Unit,
     onSharePrescription: (String) -> Unit,
     onShareExamRequest: (String) -> Unit,
 ) {
@@ -73,10 +78,21 @@ internal fun ClinicalDetailSheet(
                 )
                 is ClinicalDetailUiState.Consultation -> ConsultationDetail(
                     row = state.row,
+                    preview = preview,
+                    onViewPrescription = onViewPrescription,
+                    onRetryPreview = onRetryPreview,
                     onSharePrescription = onSharePrescription,
                 )
                 is ClinicalDetailUiState.Vaccine -> VaccineDetail(state.row)
-                is ClinicalDetailUiState.Exam -> ExamDetail(state, onDownload, onShareExamRequest)
+                is ClinicalDetailUiState.Exam -> ExamDetail(
+                    state = state,
+                    preview = preview,
+                    onDownload = onDownload,
+                    onRetryDownload = onRetryDownload,
+                    onViewExamRequest = onViewExamRequest,
+                    onRetryPreview = onRetryPreview,
+                    onShareExamRequest = onShareExamRequest,
+                )
             }
             TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.cancel))
@@ -86,7 +102,13 @@ internal fun ClinicalDetailSheet(
 }
 
 @Composable
-private fun ConsultationDetail(row: ConsultationEntity, onSharePrescription: (String) -> Unit) {
+private fun ConsultationDetail(
+    row: ConsultationEntity,
+    preview: DocumentPreviewState,
+    onViewPrescription: (String) -> Unit,
+    onRetryPreview: () -> Unit,
+    onSharePrescription: (String) -> Unit,
+) {
     DetailHeader(stringResource(R.string.clinical_kind_consultation), row.consultationTypeName)
     DetailLine(R.string.field_date, row.date)
     DetailLine(R.string.field_title, row.title)
@@ -106,6 +128,12 @@ private fun ConsultationDetail(row: ConsultationEntity, onSharePrescription: (St
     DetailLine(R.string.field_findings, row.additionalFindings)
     DetailLine(R.string.field_indications, row.indications)
     CostAndSync(row.serviceCost, row.paid, row.syncStatus)
+    DocumentViewBlock(
+        preview = preview,
+        enabled = !preview.loading,
+        onView = { onViewPrescription(row.localId) },
+        onRetry = onRetryPreview,
+    )
     OutlinedButton(
         onClick = { onSharePrescription(row.localId) },
         modifier = Modifier.fillMaxWidth(),
@@ -128,7 +156,11 @@ private fun VaccineDetail(row: VaccineEntity) {
 @Composable
 private fun ExamDetail(
     state: ClinicalDetailUiState.Exam,
+    preview: DocumentPreviewState,
     onDownload: () -> Unit,
+    onRetryDownload: () -> Unit,
+    onViewExamRequest: (String) -> Unit,
+    onRetryPreview: () -> Unit,
     onShareExamRequest: (String) -> Unit,
 ) {
     val row: ExamEntity = state.row
@@ -136,8 +168,14 @@ private fun ExamDetail(
     DetailLine(R.string.field_date, row.date)
     DetailLine(R.string.clinical_exam_names, state.examNames.joinToString(", "))
     DetailLine(R.string.field_note, row.note)
-    AttachmentBlock(state.attachment, onDownload)
+    AttachmentBlock(state.attachment, onDownload, onRetryDownload)
     CostAndSync(row.serviceCost, row.paid, row.syncStatus)
+    DocumentViewBlock(
+        preview = preview,
+        enabled = !preview.loading,
+        onView = { onViewExamRequest(row.localId) },
+        onRetry = onRetryPreview,
+    )
     OutlinedButton(
         onClick = { onShareExamRequest(row.localId) },
         modifier = Modifier.fillMaxWidth(),
@@ -147,7 +185,47 @@ private fun ExamDetail(
 }
 
 @Composable
-private fun AttachmentBlock(attachment: AttachmentUiState, onDownload: () -> Unit) {
+private fun DocumentViewBlock(
+    preview: DocumentPreviewState,
+    enabled: Boolean,
+    onView: () -> Unit,
+    onRetry: () -> Unit,
+) {
+    if (preview.loading) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            CircularProgressIndicator(modifier = Modifier.size(18.dp))
+            Text(
+                stringResource(R.string.document_generating),
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        return
+    }
+    OutlinedButton(
+        onClick = onView,
+        enabled = enabled,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Text(stringResource(R.string.clinical_document_view_pdf))
+    }
+    preview.errorRes?.let { errorRes ->
+        Text(
+            stringResource(errorRes),
+            color = MaterialTheme.colorScheme.error,
+            style = MaterialTheme.typography.bodySmall,
+        )
+        TextButton(onClick = onRetry, modifier = Modifier.fillMaxWidth()) {
+            Text(stringResource(R.string.retry))
+        }
+    }
+}
+
+@Composable
+private fun AttachmentBlock(
+    attachment: AttachmentUiState,
+    onDownload: () -> Unit,
+    onRetryDownload: () -> Unit,
+) {
     val context = LocalContext.current
     var viewerMissing by remember { mutableStateOf(false) }
     SectionTitle(stringResource(R.string.clinical_exam_attachment))
@@ -195,8 +273,19 @@ private fun AttachmentBlock(attachment: AttachmentUiState, onDownload: () -> Uni
             stringResource(R.string.clinical_attachment_none),
             style = MaterialTheme.typography.bodySmall,
         )
-        attachment.canDownload -> OutlinedButton(onClick = onDownload, modifier = Modifier.fillMaxWidth()) {
-            Text(stringResource(R.string.clinical_attachment_download))
+        attachment.canDownload -> OutlinedButton(
+            onClick = if (attachment.error != null) onRetryDownload else onDownload,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(
+                stringResource(
+                    if (attachment.error != null) {
+                        R.string.clinical_attachment_retry
+                    } else {
+                        R.string.clinical_attachment_download
+                    },
+                ),
+            )
         }
         else -> Text(attachment.fileName, style = MaterialTheme.typography.bodySmall)
     }

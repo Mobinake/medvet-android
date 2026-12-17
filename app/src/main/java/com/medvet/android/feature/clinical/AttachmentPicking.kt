@@ -15,6 +15,8 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
 import java.util.UUID
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 internal const val ERROR_ATTACHMENT_TYPE = "El adjunto debe ser una imagen o un PDF."
 internal const val ERROR_ATTACHMENT_SIZE = "El adjunto supera los 5 MB permitidos."
@@ -24,7 +26,10 @@ internal const val ERROR_ATTACHMENT_READ = "No se pudo leer el archivo elegido."
  * Copia el archivo elegido (imagen o PDF) al almacenamiento privado de la app.
  * why: el contrato limita el adjunto a 5 MB y no se piden permisos de almacenamiento — #49
  */
-internal fun copyPickedAttachment(context: Context, uri: Uri): Result<Pair<String, String>> {
+internal suspend fun copyPickedAttachment(context: Context, uri: Uri): Result<Pair<String, String>> =
+    withContext(Dispatchers.IO) { copyPickedAttachmentNow(context, uri) }
+
+private fun copyPickedAttachmentNow(context: Context, uri: Uri): Result<Pair<String, String>> {
     val resolver = context.contentResolver
     val displayName = queryColumn(resolver, uri, OpenableColumns.DISPLAY_NAME)
     val mime = attachmentMimeType(resolver.getType(uri), displayName)

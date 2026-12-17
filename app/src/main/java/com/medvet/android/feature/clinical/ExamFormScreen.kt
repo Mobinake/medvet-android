@@ -9,12 +9,15 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -23,18 +26,25 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.medvet.android.R
+import com.medvet.android.core.attachments.attachmentMimeType
+import com.medvet.android.core.attachments.isImageAttachment
 import com.medvet.android.data.local.ExamCategoryEntity
 import com.medvet.android.data.local.ExamNameEntity
 import com.medvet.android.data.repository.EXAM_TYPE_ANNEX
@@ -43,11 +53,15 @@ import com.medvet.android.data.repository.EXAM_TYPE_REQUEST
 import com.medvet.android.data.repository.ClinicalCatalogRepository
 import com.medvet.android.data.repository.ClinicalRepository
 import com.medvet.android.data.repository.ExamDraft
+import com.medvet.android.data.repository.PaymentMath
 import com.medvet.android.ui.DateField
 import com.medvet.android.ui.DiscardChangesHandler
 import com.medvet.android.ui.FormTextField
 import com.medvet.android.ui.Selector
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.io.File
+import java.math.BigDecimal
+import java.math.RoundingMode
 import java.time.LocalDate
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -320,6 +334,19 @@ data class ExamCatalogState(
 /** El selector del sistema acepta fotos y PDF; el mime/extension se valida al copiar. */
 private val ATTACHMENT_MIME_FILTER = arrayOf("image/*", "application/pdf")
 
+/** Subtotal orientativo: solo la toma cobra y suma el precio de cada examen elegido. */
+internal fun selectedExamTotal(
+    names: List<ExamNameEntity>,
+    selectedIds: Set<String>,
+    examType: String,
+): BigDecimal {
+    if (examType != EXAM_TYPE_COLLECT) return BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP)
+    return names
+        .filter { it.localId in selectedIds }
+        .fold(BigDecimal.ZERO) { total, name -> total + PaymentMath.parseMoney(name.price) }
+        .setScale(2, RoundingMode.HALF_UP)
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ExamFormScreen(
@@ -330,14 +357,20 @@ fun ExamFormScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val catalog by viewModel.catalogState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var copyingAttachment by remember { mutableStateOf(false) }
     val fieldError = state.errorRes?.let { stringResource(it) } ?: state.error
     // why: el adjunto del examen puede ser una foto o un PDF, no solo imagen — #49
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        copyPickedAttachment(context, uri).fold(
-            onSuccess = { (path, name) -> viewModel.onAttachmentPicked(path, name) },
-            onFailure = { viewModel.onAttachmentError(it.message ?: "No se pudo adjuntar el archivo.") },
-        )
+        copyingAttachment = true
+        scope.launch {
+            copyPickedAttachment(context, uri).fold(
+                onSuccess = { (path, name) -> viewModel.onAttachmentPicked(path, name) },
+                onFailure = { viewModel.onAttachmentError(it.message ?: "No se pudo adjuntar el archivo.") },
+            )
+            copyingAttachment = false
+        }
     }
 
     DiscardChangesHandler(dirty = state.dirty, onDiscard = onDone)
@@ -388,12 +421,27 @@ fun ExamFormScreen(
                     onClick = { viewModel.toggleName(name.localId) },
                     label = {
                         val suffix = if (failed) " !" else ""
-                        Text(
-                            if (category == null) "${name.name}$suffix" else "${name.name} · $category$suffix",
-                        )
+                        Column {
+                            Text(
+                                if (category == null) "${name.name}$suffix" else "${name.name} · $category$suffix",
+                            )
+                            if (state.examType == EXAM_TYPE_COLLECT) {
+                                Text(
+                                    text = PaymentMath.formatGs(name.price),
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                            }
+                        }
                     },
                 )
             }
+        }
+        if (state.examType == EXAM_TYPE_COLLECT && state.selectedIds.isNotEmpty()) {
+            val subtotal = selectedExamTotal(catalog.names, state.selectedIds, state.examType)
+            Text(
+                text = stringResource(R.string.clinical_exam_subtotal, PaymentMath.formatGs(subtotal)),
+                style = MaterialTheme.typography.titleSmall,
+            )
         }
         // why: un nombre rechazado por el servidor no puede trabar el examen; desde aca se
         // reintenta o se corrige antes de volver a encolarlo — #111
@@ -428,7 +476,15 @@ fun ExamFormScreen(
             modifier = Modifier.fillMaxWidth(),
         )
         SectionTitle(stringResource(R.string.clinical_exam_attachment))
-        if (state.attachmentName == null) {
+        if (copyingAttachment) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+            ) {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp))
+                Text(stringResource(R.string.clinical_attachment_copying), style = MaterialTheme.typography.bodySmall)
+            }
+        } else if (state.attachmentName == null) {
             OutlinedButton(
                 onClick = { picker.launch(ATTACHMENT_MIME_FILTER) },
                 modifier = Modifier.fillMaxWidth(),
@@ -436,13 +492,29 @@ fun ExamFormScreen(
                 Text(stringResource(R.string.clinical_attachment_pick))
             }
         } else {
-            Row(
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Text(state.attachmentName.orEmpty(), style = MaterialTheme.typography.bodySmall)
-                TextButton(onClick = viewModel::clearAttachment) {
-                    Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
+                val previewPath = state.attachmentPath
+                val previewMime = attachmentMimeType(null, state.attachmentName)
+                if (previewPath != null && isImageAttachment(previewMime)) {
+                    AsyncImage(
+                        model = File(previewPath),
+                        contentDescription = state.attachmentName,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 220.dp),
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(state.attachmentName.orEmpty(), style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = viewModel::clearAttachment) {
+                        Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
+                    }
                 }
             }
         }
