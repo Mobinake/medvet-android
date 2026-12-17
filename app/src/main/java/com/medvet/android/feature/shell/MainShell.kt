@@ -19,6 +19,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -26,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.NavHost
@@ -51,6 +53,8 @@ import com.medvet.android.feature.clinical.ConsultationFormScreen
 import com.medvet.android.feature.clinical.ExamFormScreen
 import com.medvet.android.feature.clinical.VaccineFormScreen
 import com.medvet.android.feature.dashboard.DashboardScreen
+import com.medvet.android.feature.onboarding.OnboardingDialog
+import com.medvet.android.feature.onboarding.OnboardingViewModel
 import com.medvet.android.feature.payments.ChargeScreen
 import com.medvet.android.feature.payments.PaymentDetailScreen
 import com.medvet.android.feature.payments.UnpaidScreen
@@ -73,6 +77,7 @@ import kotlinx.coroutines.launch
 fun MainShell(
     user: UserAccount,
     sessionViewModel: SessionViewModel = hiltViewModel(),
+    onboardingViewModel: OnboardingViewModel = hiltViewModel(),
 ) {
     val navController = rememberNavController()
     val drawerState = rememberDrawerState(DrawerValue.Closed)
@@ -80,6 +85,9 @@ fun MainShell(
     val sections = remember(user) { visibleSections(user) }
     val currentEntry by navController.currentBackStackEntryAsState()
     val selected = currentEntry.currentSection()
+    val onboarding by onboardingViewModel.state.collectAsStateWithLifecycle()
+
+    LaunchedEffect(user.role) { onboardingViewModel.bind(user.role) }
 
     ModalNavigationDrawer(
         drawerState = drawerState,
@@ -473,6 +481,7 @@ fun MainShell(
                     SettingsScreen(
                         user = user,
                         onOpenInvoiceSeries = { navController.navigate(InvoiceSeriesRoute) },
+                        onRestartOnboarding = onboardingViewModel::restart,
                     )
                 }
                 composable<ProfileRoute> {
@@ -483,6 +492,10 @@ fun MainShell(
                 }
             }
         }
+    }
+
+    if (onboarding.visible) {
+        OnboardingDialog(user = user, onDismiss = onboardingViewModel::dismiss)
     }
 }
 
