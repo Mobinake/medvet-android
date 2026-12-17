@@ -109,6 +109,25 @@ class PaymentMathTest {
     }
 
     @Test
+    fun `los montos de pantalla se formatean en guaranies con punto de miles`() {
+        assertEquals("₲ 1.500.000", PaymentMath.formatGs(BigDecimal("1500000.00")))
+        assertEquals("₲ 0", PaymentMath.formatGs(BigDecimal("0")))
+        assertEquals("₲ 950", PaymentMath.formatGs(BigDecimal("950.00")))
+        assertEquals("₲ 50.000", PaymentMath.formatGs("50000.00"))
+    }
+
+    @Test
+    fun `los decimales reales se muestran con coma y los centavos en cero se omiten`() {
+        assertEquals("₲ 1.500.000,50", PaymentMath.formatGs(BigDecimal("1500000.50")))
+        assertEquals("₲ 1.234.567,89", PaymentMath.formatGs(BigDecimal("1234567.89")))
+    }
+
+    @Test
+    fun `el signo negativo va despues del simbolo`() {
+        assertEquals("₲ -5.000", PaymentMath.formatGs(BigDecimal("-5000.00")))
+    }
+
+    @Test
     fun `el ajuste escrito a mano acepta coma y dos decimales`() {
         assertEquals(BigDecimal("-15.50"), PaymentMath.parseAdjustment("-15,5"))
         assertEquals(BigDecimal("1000.00"), PaymentMath.parseAdjustment(" 1000 "))
