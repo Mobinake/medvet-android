@@ -15,13 +15,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExposedDropdownMenuAnchorType
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.MaterialTheme
@@ -38,6 +35,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.SavedStateHandle
@@ -51,16 +50,24 @@ import com.medvet.android.core.network.toApiFailure
 import com.medvet.android.core.sync.SyncWindow
 import com.medvet.android.data.local.AnimalEntity
 import com.medvet.android.data.local.AppointmentEntity
+import com.medvet.android.data.local.ClientEntity
 import com.medvet.android.data.repository.AnimalRepository
 import com.medvet.android.data.repository.AppointmentDraft
 import com.medvet.android.data.repository.AppointmentRepository
+import com.medvet.android.data.repository.ClientRepository
 import com.medvet.android.domain.model.AppointmentStatus
 import com.medvet.android.feature.clients.syncLabel
+import com.medvet.android.ui.DateField
+import com.medvet.android.ui.DiscardChangesHandler
+import com.medvet.android.ui.FormTextField
+import com.medvet.android.ui.RefreshableContent
+import com.medvet.android.ui.Selector
+import com.medvet.android.ui.TimeField
+import com.medvet.android.ui.addMinutesToTime
 import com.medvet.android.ui.appointmentStatusLabel
 import com.medvet.android.ui.appointmentTimeLabel
 import com.medvet.android.ui.messageRes
 import com.medvet.android.ui.messageText
-import com.medvet.android.ui.RefreshableContent
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -75,6 +82,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -580,6 +588,7 @@ data class AppointmentFormState(
     val saving: Boolean = false,
     val error: ApiFailure? = null,
     val invalidTime: Boolean = false,
+    val dirty: Boolean = false,
 )
 
 @HiltViewModel
@@ -587,6 +596,7 @@ class AppointmentFormViewModel @Inject constructor(
     private val repository: AppointmentRepository,
     animals: AnimalRepository,
     private val savedStateHandle: SavedStateHandle,
+    clients: ClientRepository? = null,
 ) : ViewModel() {
     private val routeLocalId: String? = savedStateHandle[KEY_ROUTE_LOCAL_ID]
     private val initialAnimal: String = savedStateHandle.get<String>("animalLocalId").orEmpty()
@@ -596,7 +606,7 @@ class AppointmentFormViewModel @Inject constructor(
         .ifBlank { LocalDate.now().toString() }
     private val restored = restoreDraft()
     private val _uiState = MutableStateFlow(
-        restored ?: AppointmentFormState(
+        restored?.copy(dirty = true) ?: AppointmentFormState(
             localId = routeLocalId,
             animalLocalId = initialAnimal,
             clientLocalId = initialClient,
@@ -606,6 +616,9 @@ class AppointmentFormViewModel @Inject constructor(
     val uiState: StateFlow<AppointmentFormState> = _uiState
 
     val animals: StateFlow<List<AnimalEntity>> = animals.observe("")
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val owners: StateFlow<List<ClientEntity>> = (clients?.observeAll() ?: flowOf(emptyList()))
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     init {
@@ -632,9 +645,17 @@ class AppointmentFormViewModel @Inject constructor(
     }
 
     fun update(transform: (AppointmentFormState) -> AppointmentFormState) {
-        val next = transform(_uiState.value)
-        _uiState.value = next
-        persist(next)
+        val current = _uiState.value
+        val next = transform(current)
+        val marked = if (next != current) next.copy(dirty = true) else current
+        _uiState.value = marked
+        persist(marked)
+    }
+
+    fun applyPreset(minutes: Int) {
+        val state = _uiState.value
+        val end = addMinutesToTime(state.startTime, minutes) ?: return
+        update { it.copy(endTime = end, invalidTime = false) }
     }
 
     fun dismissError() {
@@ -742,10 +763,19 @@ class AppointmentFormViewModel @Inject constructor(
 @Composable
 fun AppointmentFormScreen(
     onDone: () -> Unit,
+    onNewAnimal: (() -> Unit)? = null,
     viewModel: AppointmentFormViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val animals by viewModel.animals.collectAsStateWithLifecycle()
+    val owners by viewModel.owners.collectAsStateWithLifecycle()
+    val ownerNames = owners.associate { it.localId to it.name }
+    val animalOptions = animals.map { animal ->
+        val owner = ownerNames[animal.ownerLocalId]
+        animal.localId to if (owner.isNullOrBlank()) animal.name else "${animal.name} · $owner"
+    }
+
+    DiscardChangesHandler(dirty = state.dirty, onDiscard = onDone)
 
     Column(
         modifier = Modifier
@@ -764,52 +794,68 @@ fun AppointmentFormScreen(
         if (animals.isEmpty()) {
             Text(stringResource(R.string.agenda_empty))
         }
-        AnimalSelector(
-            animals = animals,
-            selectedLocalId = state.animalLocalId,
+        Selector(
+            label = "${stringResource(R.string.field_animal)} *",
+            options = animalOptions,
+            selectedKey = state.animalLocalId.takeIf { it.isNotBlank() },
             onSelect = { localId -> viewModel.update { it.copy(animalLocalId = localId) } },
+            searchThreshold = 0,
+            actionLabel = onNewAnimal?.let { "+ ${stringResource(R.string.animal_new)}" },
+            onAction = onNewAnimal,
         )
-        OutlinedTextField(
+        FormTextField(
             value = state.consultationTypeName,
             onValueChange = { value -> viewModel.update { it.copy(consultationTypeName = value) } },
-            label = { Text(stringResource(R.string.field_consultation_type)) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
+            label = "${stringResource(R.string.field_consultation_type)} *",
         )
-        OutlinedTextField(
+        DateField(
+            label = stringResource(R.string.field_date),
             value = state.date,
-            onValueChange = { value -> viewModel.update { it.copy(date = value) } },
-            label = { Text(stringResource(R.string.field_date)) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
+            onChange = { value -> viewModel.update { it.copy(date = value) } },
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(
+            TimeField(
+                label = stringResource(R.string.field_start_time),
                 value = state.startTime,
-                onValueChange = { value -> viewModel.update { it.copy(startTime = value) } },
-                label = { Text(stringResource(R.string.field_start_time)) },
-                singleLine = true,
+                onChange = { value -> viewModel.update { it.copy(startTime = value, invalidTime = false) } },
                 modifier = Modifier.weight(1f),
             )
-            OutlinedTextField(
+            TimeField(
+                label = stringResource(R.string.field_end_time),
                 value = state.endTime,
-                onValueChange = { value -> viewModel.update { it.copy(endTime = value) } },
-                label = { Text(stringResource(R.string.field_end_time)) },
-                singleLine = true,
+                onChange = { value -> viewModel.update { it.copy(endTime = value, invalidTime = false) } },
                 modifier = Modifier.weight(1f),
             )
         }
-        OutlinedTextField(
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(
+                15 to R.string.preset_15m,
+                30 to R.string.preset_30m,
+                60 to R.string.preset_60m,
+            ).forEach { (minutes, label) ->
+                TextButton(onClick = { viewModel.applyPreset(minutes) }) {
+                    Text(stringResource(label))
+                }
+            }
+        }
+        if (state.invalidTime) {
+            Text(
+                stringResource(R.string.appointment_invalid_time),
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        FormTextField(
             value = state.professionalId,
             onValueChange = { value -> viewModel.update { it.copy(professionalId = value) } },
-            label = { Text(stringResource(R.string.field_professional)) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
+            label = stringResource(R.string.field_professional),
+            keyboardType = KeyboardType.Number,
         )
         OutlinedTextField(
             value = state.notes,
             onValueChange = { value -> viewModel.update { it.copy(notes = value) } },
             label = { Text(stringResource(R.string.field_note)) },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
             modifier = Modifier.fillMaxWidth(),
         )
         Button(
@@ -818,89 +864,23 @@ fun AppointmentFormScreen(
                 state.consultationTypeName.isNotBlank(),
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Text(stringResource(R.string.save))
+            Text(stringResource(if (state.saving) R.string.form_saving else R.string.save))
         }
         TextButton(onClick = onDone, modifier = Modifier.fillMaxWidth()) {
             Text(stringResource(R.string.cancel))
         }
     }
     val failure = state.error
-    val titleRes = when {
-        state.invalidTime -> R.string.error_validation
-        failure != null -> failureTitle(failure)
-        else -> null
-    }
-    if (titleRes != null) {
+    if (failure != null) {
         AlertDialog(
             onDismissRequest = viewModel::dismissError,
-            title = { Text(stringResource(titleRes)) },
-            text = {
-                Text(
-                    if (state.invalidTime) {
-                        stringResource(R.string.appointment_invalid_time)
-                    } else {
-                        failure?.messageText().orEmpty()
-                    },
-                )
-            },
+            title = { Text(stringResource(failureTitle(failure))) },
+            text = { Text(failure.messageText()) },
             confirmButton = {
                 TextButton(onClick = viewModel::dismissError) {
                     Text(stringResource(R.string.cancel))
                 }
             },
         )
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun AnimalSelector(
-    animals: List<AnimalEntity>,
-    selectedLocalId: String,
-    onSelect: (String) -> Unit,
-) {
-    var query by rememberSaveable { mutableStateOf("") }
-    var expanded by rememberSaveable { mutableStateOf(false) }
-    val selectedName = animals.firstOrNull { it.localId == selectedLocalId }?.name.orEmpty()
-    val matches = animals.filter { query.isBlank() || it.name.contains(query, ignoreCase = true) }
-
-    ExposedDropdownMenuBox(
-        expanded = expanded,
-        onExpandedChange = { open -> expanded = open },
-    ) {
-        OutlinedTextField(
-            value = if (expanded) query else selectedName,
-            onValueChange = { value ->
-                query = value
-                expanded = true
-            },
-            label = { Text(stringResource(R.string.field_animal)) },
-            singleLine = true,
-            modifier = Modifier
-                .fillMaxWidth()
-                .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryEditable),
-        )
-        ExposedDropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false },
-        ) {
-            if (matches.isEmpty()) {
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.empty_list)) },
-                    onClick = { expanded = false },
-                    enabled = false,
-                )
-            }
-            matches.forEach { animal ->
-                DropdownMenuItem(
-                    text = { Text(animal.name) },
-                    onClick = {
-                        onSelect(animal.localId)
-                        query = ""
-                        expanded = false
-                    },
-                )
-            }
-        }
     }
 }
