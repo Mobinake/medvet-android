@@ -1,18 +1,28 @@
 package com.medvet.android.feature.shell
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.Button
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -23,6 +33,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -34,11 +45,14 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.toRoute
 import com.medvet.android.R
 import com.medvet.android.domain.model.Permissions
 import com.medvet.android.domain.model.UserAccount
 import com.medvet.android.domain.navigation.NavSection
-import com.medvet.android.domain.navigation.visibleSections
+import com.medvet.android.domain.navigation.bottomSections
+import com.medvet.android.domain.navigation.groupedSections
+import com.medvet.android.domain.navigation.initialSection
 import com.medvet.android.feature.agenda.AgendaScreen
 import com.medvet.android.feature.agenda.AppointmentDetailScreen
 import com.medvet.android.feature.agenda.AppointmentFormScreen
@@ -71,6 +85,7 @@ import com.medvet.android.feature.stock.StockMovementScreen
 import com.medvet.android.feature.stock.StockProductFormScreen
 import com.medvet.android.feature.users.UsersScreen
 import com.medvet.android.ui.SessionViewModel
+import com.medvet.android.ui.label
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -83,12 +98,33 @@ fun MainShell(
     val navController = rememberNavController()
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
-    val sections = remember(user) { visibleSections(user) }
+    val groups = remember(user) { groupedSections(user) }
+    val bottom = remember(user) { bottomSections(user) }
     val currentEntry by navController.currentBackStackEntryAsState()
     val selected = currentEntry.currentSection()
     val onboarding by onboardingViewModel.state.collectAsStateWithLifecycle()
 
     LaunchedEffect(user.role) { onboardingViewModel.bind(user.role) }
+
+    val goBack: () -> Unit = {
+        if (!navController.popBackStack()) {
+            navController.navigate(initialSection(user).route()) { launchSingleTop = true }
+        }
+    }
+    // why: HomeRoute es el startDestination del NavHost, así que apilar hasta ahí vacía el historial — #134
+    val goHome: () -> Unit = {
+        navController.navigate(initialSection(user).route()) {
+            popUpTo<HomeRoute> { inclusive = true }
+            launchSingleTop = true
+        }
+    }
+    val openSection: (NavSection) -> Unit = { section ->
+        navController.navigate(section.route()) {
+            popUpTo(navController.graph.startDestinationId) { saveState = true }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
 
     ModalNavigationDrawer(
         drawerState = drawerState,
@@ -96,25 +132,43 @@ fun MainShell(
             ModalDrawerSheet(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
             ) {
-                Text(
-                    text = user.fullName.ifBlank { user.username },
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.padding(24.dp),
-                )
-                sections.forEach { section ->
-                    NavigationDrawerItem(
-                        label = { Text(stringResource(section.labelRes)) },
-                        selected = section == selected,
-                        onClick = {
-                            scope.launch { drawerState.close() }
-                            navController.navigate(section.route()) {
-                                popUpTo(navController.graph.startDestinationId) { saveState = true }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
-                        modifier = Modifier.padding(horizontal = 12.dp),
+                Column(modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp)) {
+                    Text(
+                        text = user.fullName.ifBlank { user.username },
+                        style = MaterialTheme.typography.titleMedium,
                     )
+                    Text(
+                        text = stringResource(R.string.nav_drawer_role, user.role.label()),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                groups.forEach { group ->
+                    Text(
+                        text = stringResource(group.group.labelRes),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+                    )
+                    group.sections.forEach { section ->
+                        NavigationDrawerItem(
+                            label = { Text(stringResource(section.labelRes)) },
+                            icon = {
+                                Icon(
+                                    imageVector = section.icon(),
+                                    contentDescription = stringResource(section.labelRes),
+                                )
+                            },
+                            selected = section == selected,
+                            onClick = {
+                                scope.launch { drawerState.close() }
+                                openSection(section)
+                            },
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                        )
+                    }
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
                 }
             }
         },
@@ -122,13 +176,24 @@ fun MainShell(
         Scaffold(
             topBar = {
                 TopAppBar(
-                    title = { Text(stringResource(selected.labelRes)) },
+                    title = {
+                        Text(stringResource(currentEntry.contextTitleRes() ?: selected.labelRes))
+                    },
                     navigationIcon = {
-                        IconButton(onClick = { scope.launch { drawerState.open() } }) {
-                            Icon(
-                                Icons.Filled.Menu,
-                                contentDescription = stringResource(R.string.nav_menu),
-                            )
+                        if (currentEntry.isTopLevelDestination()) {
+                            IconButton(onClick = { scope.launch { drawerState.open() } }) {
+                                Icon(
+                                    Icons.Filled.Menu,
+                                    contentDescription = stringResource(R.string.nav_menu),
+                                )
+                            }
+                        } else {
+                            IconButton(onClick = goBack) {
+                                Icon(
+                                    Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = stringResource(R.string.nav_back),
+                                )
+                            }
                         }
                     },
                     actions = {
@@ -146,6 +211,23 @@ fun MainShell(
                         }
                     },
                 )
+            },
+            bottomBar = {
+                NavigationBar {
+                    bottom.forEach { section ->
+                        NavigationBarItem(
+                            selected = section == selected,
+                            onClick = { openSection(section) },
+                            icon = {
+                                Icon(
+                                    imageVector = section.icon(),
+                                    contentDescription = stringResource(section.labelRes),
+                                )
+                            },
+                            label = { Text(stringResource(section.labelRes)) },
+                        )
+                    }
+                }
             },
         ) { innerPadding ->
             NavHost(
@@ -173,7 +255,7 @@ fun MainShell(
                             onNew = { navController.navigate(ClientFormRoute()) },
                         )
                     } else {
-                        ForbiddenScreen()
+                        ForbiddenScreen(onBackHome = goHome)
                     }
                 }
                 composable<ClientDetailRoute> {
@@ -196,7 +278,7 @@ fun MainShell(
                             onDeleted = { navController.popBackStack() },
                         )
                     } else {
-                        ForbiddenScreen()
+                        ForbiddenScreen(onBackHome = goHome)
                     }
                 }
                 composable<ClientFormRoute> {
@@ -205,7 +287,7 @@ fun MainShell(
                     ) {
                         ClientFormScreen(onDone = { navController.popBackStack() })
                     } else {
-                        ForbiddenScreen()
+                        ForbiddenScreen(onBackHome = goHome)
                     }
                 }
                 composable<AnimalsRoute> {
@@ -217,7 +299,7 @@ fun MainShell(
                             onNew = { navController.navigate(AnimalFormRoute()) },
                         )
                     } else {
-                        ForbiddenScreen()
+                        ForbiddenScreen(onBackHome = goHome)
                     }
                 }
                 composable<AnimalDetailRoute> {
@@ -242,21 +324,21 @@ fun MainShell(
                             onOpenBoosters = { navController.navigate(BoostersRoute) },
                         )
                     } else {
-                        ForbiddenScreen()
+                        ForbiddenScreen(onBackHome = goHome)
                     }
                 }
                 composable<ConsultationFormRoute> {
                     if (user.hasPermission(Permissions.CONSULTATION_ADD)) {
                         ConsultationFormScreen(onDone = { navController.popBackStack() })
                     } else {
-                        ForbiddenScreen()
+                        ForbiddenScreen(onBackHome = goHome)
                     }
                 }
                 composable<VaccineFormRoute> {
                     if (user.hasPermission(Permissions.VACCINE_ADD)) {
                         VaccineFormScreen(onDone = { navController.popBackStack() })
                     } else {
-                        ForbiddenScreen()
+                        ForbiddenScreen(onBackHome = goHome)
                     }
                 }
                 composable<ExamFormRoute> {
@@ -266,14 +348,14 @@ fun MainShell(
                             onDone = { navController.popBackStack() },
                         )
                     } else {
-                        ForbiddenScreen()
+                        ForbiddenScreen(onBackHome = goHome)
                     }
                 }
                 composable<BoostersRoute> {
                     if (user.hasPermission(Permissions.VACCINE_VIEW)) {
                         BoostersScreen()
                     } else {
-                        ForbiddenScreen()
+                        ForbiddenScreen(onBackHome = goHome)
                     }
                 }
                 composable<AnimalFormRoute> {
@@ -285,7 +367,7 @@ fun MainShell(
                             onClose = { navController.popBackStack() },
                         )
                     } else {
-                        ForbiddenScreen()
+                        ForbiddenScreen(onBackHome = goHome)
                     }
                 }
                 composable<AgendaRoute> {
@@ -299,7 +381,7 @@ fun MainShell(
                             onNew = { date -> navController.navigate(AppointmentFormRoute(date = date)) },
                         )
                     } else {
-                        ForbiddenScreen()
+                        ForbiddenScreen(onBackHome = goHome)
                     }
                 }
                 composable<AppointmentDetailRoute> {
@@ -322,7 +404,7 @@ fun MainShell(
                             },
                         )
                     } else {
-                        ForbiddenScreen()
+                        ForbiddenScreen(onBackHome = goHome)
                     }
                 }
                 composable<AppointmentFormRoute> {
@@ -331,7 +413,7 @@ fun MainShell(
                     ) {
                         AppointmentFormScreen(onDone = { navController.popBackStack() })
                     } else {
-                        ForbiddenScreen()
+                        ForbiddenScreen(onBackHome = goHome)
                     }
                 }
                 composable<SearchRoute> {
@@ -348,14 +430,14 @@ fun MainShell(
                             },
                         )
                     } else {
-                        ForbiddenScreen()
+                        ForbiddenScreen(onBackHome = goHome)
                     }
                 }
                 composable<RemindersRoute> {
                     if (NavSection.REMINDERS.isVisibleFor(user)) {
                         RemindersScreen()
                     } else {
-                        ForbiddenScreen()
+                        ForbiddenScreen(onBackHome = goHome)
                     }
                 }
                 composable<PaymentsRoute> {
@@ -377,7 +459,7 @@ fun MainShell(
                             },
                         )
                     } else {
-                        ForbiddenScreen()
+                        ForbiddenScreen(onBackHome = goHome)
                     }
                 }
                 composable<ChargeRoute> {
@@ -392,14 +474,14 @@ fun MainShell(
                             },
                         )
                     } else {
-                        ForbiddenScreen()
+                        ForbiddenScreen(onBackHome = goHome)
                     }
                 }
                 composable<PaymentDetailRoute> {
                     if (user.hasPermission(Permissions.PAYMENT_VIEW)) {
                         PaymentDetailScreen(canChange = user.hasPermission(Permissions.PAYMENT_CHANGE))
                     } else {
-                        ForbiddenScreen()
+                        ForbiddenScreen(onBackHome = goHome)
                     }
                 }
                 composable<InvoiceSeriesRoute> {
@@ -410,7 +492,7 @@ fun MainShell(
                             canDelete = user.hasPermission(Permissions.INVOICE_SERIE_DELETE),
                         )
                     } else {
-                        ForbiddenScreen()
+                        ForbiddenScreen(onBackHome = goHome)
                     }
                 }
                 composable<StockRoute> {
@@ -424,7 +506,7 @@ fun MainShell(
                             onOpenAlerts = { navController.navigate(StockAlertsRoute) },
                         )
                     } else {
-                        ForbiddenScreen()
+                        ForbiddenScreen(onBackHome = goHome)
                     }
                 }
                 composable<StockDetailRoute> {
@@ -441,7 +523,7 @@ fun MainShell(
                             onDeactivated = { navController.popBackStack() },
                         )
                     } else {
-                        ForbiddenScreen()
+                        ForbiddenScreen(onBackHome = goHome)
                     }
                 }
                 composable<StockProductFormRoute> {
@@ -450,14 +532,14 @@ fun MainShell(
                     ) {
                         StockProductFormScreen(onDone = { navController.popBackStack() })
                     } else {
-                        ForbiddenScreen()
+                        ForbiddenScreen(onBackHome = goHome)
                     }
                 }
                 composable<StockMovementRoute> {
                     if (user.hasPermission(Permissions.INVENTORY_MOVEMENT_ADD)) {
                         StockMovementScreen(onDone = { navController.popBackStack() })
                     } else {
-                        ForbiddenScreen()
+                        ForbiddenScreen(onBackHome = goHome)
                     }
                 }
                 composable<StockAlertsRoute> {
@@ -468,14 +550,14 @@ fun MainShell(
                             },
                         )
                     } else {
-                        ForbiddenScreen()
+                        ForbiddenScreen(onBackHome = goHome)
                     }
                 }
                 composable<UsersRoute> {
                     if (user.hasPermission(Permissions.USER_VIEW)) {
                         UsersScreen(user = user)
                     } else {
-                        ForbiddenScreen()
+                        ForbiddenScreen(onBackHome = goHome)
                     }
                 }
                 composable<SettingsRoute> {
@@ -508,14 +590,98 @@ fun MainShell(
 }
 
 @Composable
-private fun ForbiddenScreen() {
-    androidx.compose.foundation.layout.Box(
-        modifier = Modifier.padding(24.dp),
+private fun ForbiddenScreen(onBackHome: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(24.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
             text = stringResource(R.string.error_forbidden),
             color = MaterialTheme.colorScheme.error,
         )
+        Spacer(modifier = Modifier.height(16.dp))
+        Button(onClick = onBackHome) {
+            Text(stringResource(R.string.forbidden_back_home))
+        }
+    }
+}
+
+private fun NavBackStackEntry?.isTopLevelDestination(): Boolean {
+    val entry = this ?: return true
+    return when {
+        entry.destination.hasRoute<HomeRoute>() -> true
+        entry.destination.hasRoute<ClientsRoute>() -> true
+        entry.destination.hasRoute<AnimalsRoute>() -> true
+        entry.destination.hasRoute<AgendaRoute>() -> true
+        entry.destination.hasRoute<SearchRoute>() -> true
+        entry.destination.hasRoute<RemindersRoute>() -> true
+        entry.destination.hasRoute<PaymentsRoute>() -> true
+        entry.destination.hasRoute<StockRoute>() -> true
+        entry.destination.hasRoute<UsersRoute>() -> true
+        entry.destination.hasRoute<SettingsRoute>() -> true
+        entry.destination.hasRoute<HelpRoute>() -> true
+        entry.destination.hasRoute<ProfileRoute>() -> true
+        else -> false
+    }
+}
+
+private fun NavBackStackEntry?.contextTitleRes(): Int? {
+    val entry = this ?: return null
+    val destination = entry.destination
+    return when {
+        destination.hasRoute<HomeRoute>() -> R.string.nav_home
+        destination.hasRoute<ClientsRoute>() -> R.string.nav_clients
+        destination.hasRoute<ClientDetailRoute>() -> R.string.client_detail_title
+        destination.hasRoute<ClientFormRoute>() ->
+            if (entry.toRoute<ClientFormRoute>().localId == null) {
+                R.string.client_new
+            } else {
+                R.string.client_edit
+            }
+        destination.hasRoute<AnimalsRoute>() -> R.string.nav_animals
+        destination.hasRoute<AnimalDetailRoute>() -> R.string.animal_detail_title
+        destination.hasRoute<AnimalFormRoute>() ->
+            if (entry.toRoute<AnimalFormRoute>().localId == null) {
+                R.string.animal_new
+            } else {
+                R.string.animal_edit
+            }
+        destination.hasRoute<ConsultationFormRoute>() -> R.string.clinical_new_consultation
+        destination.hasRoute<VaccineFormRoute>() -> R.string.clinical_new_vaccine
+        destination.hasRoute<ExamFormRoute>() -> R.string.clinical_new_exam
+        destination.hasRoute<BoostersRoute>() -> R.string.clinical_boosters_title
+        destination.hasRoute<AgendaRoute>() -> R.string.nav_agenda
+        destination.hasRoute<AppointmentDetailRoute>() -> R.string.appointment_detail
+        destination.hasRoute<AppointmentFormRoute>() ->
+            if (entry.toRoute<AppointmentFormRoute>().localId == null) {
+                R.string.appointment_new
+            } else {
+                R.string.appointment_edit
+            }
+        destination.hasRoute<SearchRoute>() -> R.string.nav_search
+        destination.hasRoute<RemindersRoute>() -> R.string.nav_reminders
+        destination.hasRoute<PaymentsRoute>() -> R.string.nav_payments
+        destination.hasRoute<ChargeRoute>() -> R.string.payment_charge_title
+        destination.hasRoute<PaymentDetailRoute>() -> R.string.payment_detail_title
+        destination.hasRoute<InvoiceSeriesRoute>() -> R.string.invoicing_series_title
+        destination.hasRoute<StockRoute>() -> R.string.nav_stock
+        destination.hasRoute<StockDetailRoute>() -> R.string.stock_detail_title
+        destination.hasRoute<StockProductFormRoute>() ->
+            if (entry.toRoute<StockProductFormRoute>().productId == null) {
+                R.string.stock_product_title_new
+            } else {
+                R.string.stock_product_title_edit
+            }
+        destination.hasRoute<StockMovementRoute>() -> R.string.stock_movement_title
+        destination.hasRoute<StockAlertsRoute>() -> R.string.stock_alerts_title
+        destination.hasRoute<UsersRoute>() -> R.string.nav_users
+        destination.hasRoute<SettingsRoute>() -> R.string.nav_settings
+        destination.hasRoute<HelpRoute>() -> R.string.nav_help
+        destination.hasRoute<ProfileRoute>() -> R.string.nav_profile
+        else -> null
     }
 }
 
