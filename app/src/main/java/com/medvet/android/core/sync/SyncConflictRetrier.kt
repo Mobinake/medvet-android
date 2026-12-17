@@ -29,8 +29,10 @@ class DefaultSyncConflictRetrier @Inject constructor(
     override suspend fun resetConflicts() {
         pendingOpDao.all()
             .filter { it.terminal }
-            .forEach { op -> resetEntity(op) }
-        pendingOpDao.clearTerminal()
+            .forEach { op ->
+                resetEntity(op)
+                pendingOpDao.clearTerminal(op.id)
+            }
     }
 
     private suspend fun resetEntity(op: PendingSyncOpEntity) {
@@ -48,7 +50,7 @@ class DefaultSyncConflictRetrier @Inject constructor(
             SyncEngine.ENTITY_APPOINTMENT -> {
                 val appointment = appointmentDao.get(op.entityLocalId) ?: return
                 if (appointment.syncStatus != SyncStatus.FAILED_CONFLICT) return
-                appointmentDao.markStatus(appointment.localId, SyncStatus.PENDING_UPDATE)
+                appointmentDao.markStatus(appointment.localId, pendingStatus(appointment.serverId))
             }
             SyncEngine.ENTITY_CONSULTATION -> {
                 val consultation = consultationDao.get(op.entityLocalId) ?: return
