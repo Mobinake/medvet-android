@@ -1,0 +1,27 @@
+changelog:
+  categories:
+    - title: Nuevas funcionalidades
+      labels:
+        - enhancement
+        - feat
+    - title: Correcciones
+      labels:
+        - bug
+    - title: Android
+      labels:
+        - android
+    - title: Backend
+      labels:
+        - server
+    - title: CI y Releases
+      labels:
+        - ci
+        - release
+    - title: Documentación y mantenimiento
+      labels:
+        - documentation
+        - chore
+        - dependencies
+    - title: Otros cambios
+      labels:
+        - "*"

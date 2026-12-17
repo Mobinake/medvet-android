@@ -63,7 +63,7 @@ android {
         minSdk = 26
         targetSdk = 37
         versionCode = 1
-        versionName = "0.1.0"
+        versionName = "1.0.0"
 
         // why: HiltTestApplication reemplaza a MedVetApp en los tests instrumentados — #18
         testInstrumentationRunner = "com.medvet.android.HiltTestRunner"

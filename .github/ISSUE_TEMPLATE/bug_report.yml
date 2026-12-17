@@ -1,0 +1,55 @@
+name: Reporte de bug
+description: Reporta un fallo o comportamiento inesperado en el proyecto
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: component
+    attributes:
+      label: Componente
+      description: ¿En qué parte del proyecto ocurre el problema?
+      options:
+        - Android
+        - Server
+        - CI & Release
+        - Docs
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Versión / Commit
+      description: Tag, versión de la app o hash de commit donde se observó el fallo.
+      placeholder: "ej. v1.0.0 / 4d07558"
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Pasos para reproducir
+      description: Describe los pasos exactos para reproducir el error.
+      placeholder: |
+        1. Ir a...
+        2. Ejecutar / presionar...
+        3. Observar el error...
+    validations:
+      required: true
+
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Comportamiento esperado vs actual
+      description: Indica qué esperabas que ocurriera y qué ocurrió realmente.
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs / Evidencia
+      description: Pega trazas, salidas de consola, códigos HTTP o capturas relevantes (sin incluir secretos ni credenciales).
+      render: text
+    validations:
+      required: false

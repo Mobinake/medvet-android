@@ -10,7 +10,7 @@ El versionado se controla en `app/build.gradle.kts`, dentro de `defaultConfig`:
 
 ```kotlin
 versionCode = 1
-versionName = "0.1.0"
+versionName = "1.0.0"
 ```
 
 - **`versionCode`**: entero monotónicamente creciente. Android/Play Store lo usa para saber si un
@@ -166,3 +166,79 @@ En release: `isMinifyEnabled = true`, `isShrinkResources = true`, reglas de R8 e
 `cleartextTrafficPermitted="false"`, trust anchors `system` y `domain-config` explícita para el
 host de producción. El campo editable de URL del servidor y el logging HTTP
 (`HttpLoggingInterceptor`) quedan deshabilitados en release (guardados por `BuildConfig.DEBUG`).
+
+---
+
+## 5. GitHub Releases automatizados
+
+El repositorio cuenta con el workflow [`.github/workflows/release.yml`](../.github/workflows/release.yml)
+para construir, verificar, firmar y publicar releases oficiales en GitHub Releases.
+
+### Secretos requeridos en GitHub Actions
+
+Configurá estos 4 secretos en **Settings → Secrets and variables → Actions** (nunca commitear
+valores literales ni archivos de firma en el repositorio):
+
+| Secreto | Descripción |
+| :--- | :--- |
+| `ANDROID_KEYSTORE_BASE64` | Contenido del archivo `.jks` de release codificado en Base64 (`base64 -w0 medvet-release.jks`). |
+| `ANDROID_KEYSTORE_PASSWORD` | Contraseña del keystore (`storePassword`). |
+| `ANDROID_KEY_ALIAS` | Alias de la clave de firma dentro del keystore (`keyAlias`). |
+| `ANDROID_KEY_PASSWORD` | Contraseña de la clave privada (`keyPassword`). |
+
+El workflow decodifica el keystore en `$RUNNER_TEMP`, genera `keystore.properties` de forma
+efímera durante el job y elimina ambos en un paso `if: always()`.
+
+### Regla de consistencia de versión
+
+Antes de crear un tag `vX.Y.Z` (por ejemplo `v1.0.0`), el job `validate` exige que las siguientes
+fuentes coincidan exactamente con `X.Y.Z`:
+
+1. `app/build.gradle.kts` → `versionName = "X.Y.Z"` (además de incrementar `versionCode` cuando
+   corresponda publicar un build nuevo).
+2. `server/app/core/config.py` → `app_version: str = "X.Y.Z"`.
+3. `CHANGELOG.md` → sección `## [X.Y.Z]` documentando los cambios de la versión.
+
+Si `app/build.gradle.kts` y `server/app/core/config.py` no coinciden con el tag, el pipeline falla
+antes de compilar.
+
+### Disparar un release oficial (tras mergear `dev -> main`)
+
+1. Asegurate de que el PR `dev -> main` con la versión actualizada en `app/build.gradle.kts`,
+   `server/app/core/config.py` y `CHANGELOG.md` ya esté mergeado y con checks en verde.
+2. Creá y empujá el tag SemVer anotado desde `main`:
+
+   ```bash
+   git checkout main && git pull --ff-only origin main && git tag -a v1.0.0 -m "Release v1.0.0" && git push origin v1.0.0
+   ```
+
+3. El push del tag `v*.*.*` dispara `release.yml`, ejecuta los checks del servidor y de Android,
+   firma el APK/AAB, verifica firma y hardening (`apksigner` y `aapt2`) y publica el GitHub Release.
+   Si el tag incluye sufijo de pre-lanzamiento (por ejemplo `v1.1.0-rc.1`), el release se marca
+   automáticamente como **prerelease**.
+
+### Ejecución manual con `workflow_dispatch`
+
+También podés lanzar el workflow manualmente desde la pestaña **Actions → Release → Run workflow**:
+
+- **`tag`**: tag SemVer objetivo (ej. `v1.0.0` o `v1.0.0-rc.1`). Debe coincidir con `versionName`
+  y `app_version` de la rama seleccionada.
+- **`draft`**: activado (`true`) por defecto para generar un borrador revisable antes de hacerlo
+  público. Si el tag tiene sufijo `-...`, además se marca como **prerelease**.
+
+### Artefactos publicados y verificación de integridad
+
+Cada release adjunta los siguientes archivos en GitHub Releases:
+
+- `medvet-vX.Y.Z.apk` — APK de release firmado y minificado con R8.
+- `medvet-vX.Y.Z.aab` — Android App Bundle firmado para distribución en Play Store.
+- `medvet-vX.Y.Z-mapping.txt` — Archivo de mapeo R8 para desofuscar stack traces.
+- `SHA256SUMS.txt` — Sumas de verificación SHA-256 de todos los artefactos del release.
+
+Para comprobar la integridad de los archivos descargados localmente:
+
+```bash
+sha256sum -c SHA256SUMS.txt
+```
+
+Todos los archivos listados deben reportar `OK`.
