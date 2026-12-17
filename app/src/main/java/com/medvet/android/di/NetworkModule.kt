@@ -3,7 +3,9 @@ package com.medvet.android.di
 import com.medvet.android.BuildConfig
 import com.medvet.android.core.network.ApiEndpoint
 import com.medvet.android.core.network.AuthInterceptor
+import com.medvet.android.core.network.AndroidConnectivityObserver
 import com.medvet.android.core.network.BaseUrlInterceptor
+import com.medvet.android.core.network.ConnectivityObserver
 import com.medvet.android.core.network.LogoHttpClient
 import com.medvet.android.core.network.TokenAuthenticator
 import com.medvet.android.data.remote.InventoryApi
@@ -102,6 +104,10 @@ object NetworkModule {
     @Singleton
     fun provideInventoryApi(retrofit: Retrofit): InventoryApi =
         retrofit.create(InventoryApi::class.java)
+
+    @Provides
+    @Singleton
+    fun provideConnectivityObserver(impl: AndroidConnectivityObserver): ConnectivityObserver = impl
 
     private fun retrofit(client: OkHttpClient, json: Json, endpoint: ApiEndpoint): Retrofit =
         Retrofit.Builder()

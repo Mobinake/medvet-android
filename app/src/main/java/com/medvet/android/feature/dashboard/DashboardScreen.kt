@@ -60,6 +60,7 @@ fun DashboardScreen(
     onNewClient: () -> Unit = {},
     onOpenAppointment: (String) -> Unit = {},
     onOpenHelp: () -> Unit = {},
+    onOpenSyncStatus: () -> Unit = {},
     viewModel: DashboardViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -152,13 +153,35 @@ fun DashboardScreen(
                         )
                     }
                 }
-                if (state.pending > 0) {
+                if (state.pending > 0 || state.conflicts > 0) {
                     item {
-                        Text(
-                            text = "${stringResource(R.string.sync_pending)}: ${state.pending}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.tertiary,
-                        )
+                        val summaryLabel = stringResource(R.string.sync_sheet_title)
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .semantics { contentDescription = summaryLabel }
+                                .clickable(onClickLabel = summaryLabel) { onOpenSyncStatus() },
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                if (state.pending > 0) {
+                                    Text(
+                                        text = "${stringResource(R.string.sync_pending)}: ${state.pending}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.tertiary,
+                                    )
+                                }
+                                if (state.conflicts > 0) {
+                                    Text(
+                                        text = "${stringResource(R.string.sync_conflict)}: ${state.conflicts}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.error,
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
                 item {

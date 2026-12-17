@@ -981,10 +981,12 @@ class FakePendingOpDao : PendingOpDao {
     val rows = mutableListOf<PendingSyncOpEntity>()
     private val count = MutableStateFlow(0)
     private val failed = MutableStateFlow<List<PendingSyncOpEntity>>(emptyList())
+    private val allOps = MutableStateFlow<List<PendingSyncOpEntity>>(emptyList())
 
     private fun publish() {
         count.value = rows.size
         failed.value = rows.filter { it.lastError != null }
+        allOps.value = rows.toList()
     }
 
     override suspend fun insert(op: PendingSyncOpEntity) {
@@ -993,6 +995,8 @@ class FakePendingOpDao : PendingOpDao {
     }
 
     override suspend fun all(): List<PendingSyncOpEntity> = rows.toList()
+
+    override fun observeAll(): Flow<List<PendingSyncOpEntity>> = allOps
 
     override suspend fun forEntity(localId: String): List<PendingSyncOpEntity> =
         rows.filter { it.entityLocalId == localId }

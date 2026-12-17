@@ -88,13 +88,19 @@ class SyncEngine @Inject constructor(
     private val examDao: ExamDao,
     private val attachmentStore: AttachmentStore,
     private val window: SyncWindow,
+    private val activity: SyncActivity = SyncActivity(),
 ) : SyncRunner {
     private val syncMutex = Mutex()
 
     override suspend fun sync() {
         syncMutex.withLock {
-            push()
-            pull()
+            activity.set(true)
+            try {
+                push()
+                pull()
+            } finally {
+                activity.set(false)
+            }
         }
     }
 

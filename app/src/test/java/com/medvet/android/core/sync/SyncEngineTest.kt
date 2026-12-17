@@ -643,6 +643,8 @@ private class FakePendingOpDao : PendingOpDao {
 
     override suspend fun all(): List<PendingSyncOpEntity> = rows.toList()
 
+    override fun observeAll(): Flow<List<PendingSyncOpEntity>> = flowOf(rows.toList())
+
     override suspend fun forEntity(localId: String): List<PendingSyncOpEntity> =
         rows.filter { it.entityLocalId == localId }
 
