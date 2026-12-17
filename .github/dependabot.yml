@@ -6,6 +6,10 @@ updates:
       interval: "weekly"
       day: "monday"
     target-branch: "dev"
+    groups:
+      github-actions:
+        patterns:
+          - "*"
     labels:
       - "dependencies"
       - "ci"
@@ -16,6 +20,10 @@ updates:
       interval: "weekly"
       day: "monday"
     target-branch: "dev"
+    groups:
+      python-server:
+        patterns:
+          - "*"
     labels:
       - "dependencies"
       - "server"
@@ -26,6 +34,10 @@ updates:
       interval: "weekly"
       day: "monday"
     target-branch: "dev"
+    groups:
+      android-gradle:
+        patterns:
+          - "*"
     labels:
       - "dependencies"
       - "android"
