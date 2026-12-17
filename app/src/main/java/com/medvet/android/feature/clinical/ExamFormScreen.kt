@@ -362,7 +362,7 @@ fun ExamFormScreen(
     val fieldError = state.errorRes?.let { stringResource(it) } ?: state.error
     // why: el adjunto del examen puede ser una foto o un PDF, no solo imagen — #49
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
+        if (uri == null || viewModel.uiState.value.saving) return@rememberLauncherForActivityResult
         copyingAttachment = true
         scope.launch {
             copyPickedAttachment(context, uri).fold(
@@ -487,6 +487,7 @@ fun ExamFormScreen(
         } else if (state.attachmentName == null) {
             OutlinedButton(
                 onClick = { picker.launch(ATTACHMENT_MIME_FILTER) },
+                enabled = !state.saving,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(stringResource(R.string.clinical_attachment_pick))
@@ -575,7 +576,7 @@ fun ExamFormScreen(
 
         Button(
             onClick = { viewModel.save(onDone) },
-            enabled = !state.saving,
+            enabled = !state.saving && !copyingAttachment,
             modifier = Modifier.fillMaxWidth(),
         ) {
             Text(stringResource(if (state.saving) R.string.form_saving else R.string.save))
