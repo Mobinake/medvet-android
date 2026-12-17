@@ -29,6 +29,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -40,6 +42,7 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 const val SELECTOR_SEARCH_THRESHOLD = 8
 
@@ -131,7 +134,11 @@ fun DateField(
     supportingText: String? = null,
 ) {
     var open by rememberSaveable { mutableStateOf(false) }
-    Box(modifier = modifier.fillMaxWidth()) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .semantics(mergeDescendants = true) { contentDescription = "$label: $value" },
+    ) {
         OutlinedTextField(
             value = value,
             onValueChange = {},
@@ -144,7 +151,7 @@ fun DateField(
         Box(
             modifier = Modifier
                 .matchParentSize()
-                .clickable { open = true },
+                .clickable(onClickLabel = stringResource(R.string.picker_open)) { open = true },
         )
     }
     if (open) {
@@ -187,7 +194,11 @@ fun TimeField(
     supportingText: String? = null,
 ) {
     var open by rememberSaveable { mutableStateOf(false) }
-    Box(modifier = modifier.fillMaxWidth()) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .semantics(mergeDescendants = true) { contentDescription = "$label: $value" },
+    ) {
         OutlinedTextField(
             value = value,
             onValueChange = {},
@@ -200,7 +211,7 @@ fun TimeField(
         Box(
             modifier = Modifier
                 .matchParentSize()
-                .clickable { open = true },
+                .clickable(onClickLabel = stringResource(R.string.picker_open)) { open = true },
         )
     }
     if (open) {
@@ -222,7 +233,7 @@ fun TimeField(
                 TextButton(
                     onClick = {
                         onChange(
-                            "%02d:%02d".format(pickerState.hour, pickerState.minute),
+                            "%02d:%02d".format(Locale.ROOT, pickerState.hour, pickerState.minute),
                         )
                         open = false
                     },

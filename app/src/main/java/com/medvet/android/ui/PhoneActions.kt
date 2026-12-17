@@ -16,8 +16,8 @@ fun telUri(raw: String): String? {
 }
 
 fun whatsAppUri(raw: String): String? {
-    val digits = phoneDigits(raw)
-    if (digits.isEmpty()) return null
+    val digits = phoneDigits(raw).removePrefix("00")
+    if (digits.isEmpty() || digits.startsWith("0")) return null
     return "https://wa.me/$digits"
 }
 

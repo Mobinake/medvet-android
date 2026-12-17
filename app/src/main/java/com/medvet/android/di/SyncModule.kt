@@ -2,9 +2,11 @@ package com.medvet.android.di
 
 import com.medvet.android.core.sync.AttachmentStore
 import com.medvet.android.core.sync.DataStoreSyncStateStore
+import com.medvet.android.core.sync.DefaultSyncConflictRetrier
 import com.medvet.android.core.sync.FileAttachmentStore
 import com.medvet.android.core.sync.LocalSessionWiper
 import com.medvet.android.core.sync.SessionDataWiper
+import com.medvet.android.core.sync.SyncConflictRetrier
 import com.medvet.android.core.sync.SyncEngine
 import com.medvet.android.core.sync.SyncRunner
 import com.medvet.android.core.sync.SyncScheduler
@@ -44,4 +46,8 @@ abstract class SyncModule {
     @Binds
     @Singleton
     abstract fun bindSessionDataWiper(impl: LocalSessionWiper): SessionDataWiper
+
+    @Binds
+    @Singleton
+    abstract fun bindSyncConflictRetrier(impl: DefaultSyncConflictRetrier): SyncConflictRetrier
 }

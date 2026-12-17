@@ -631,11 +631,17 @@ internal fun availableTransitions(status: String): List<AppointmentTransitionAct
         AppointmentTransitionAction(AppointmentStatus.NO_SHOW, R.string.appointment_action_no_show),
     )
     AppointmentStatus.IN_CONSULTATION -> listOf(
-        AppointmentTransitionAction(AppointmentStatus.ATTENDED, R.string.appointment_finish_attention),
         AppointmentTransitionAction(AppointmentStatus.CANCELLED, R.string.appointment_cancel),
     )
     else -> emptyList()
 }
+
+internal fun attendActionLabelRes(status: String): Int =
+    if (status == AppointmentStatus.IN_CONSULTATION) {
+        R.string.appointment_finish_attention
+    } else {
+        R.string.clinical_attend_appointment
+    }
 
 @Composable
 fun AppointmentDetailScreen(
@@ -703,7 +709,7 @@ fun AppointmentDetailScreen(
                     onClick = { onAttend(appointment.animalLocalId, appointment.localId) },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text(stringResource(R.string.clinical_attend_appointment))
+                    Text(stringResource(attendActionLabelRes(appointment.status)))
                 }
             }
             if (canEdit && !closed) {

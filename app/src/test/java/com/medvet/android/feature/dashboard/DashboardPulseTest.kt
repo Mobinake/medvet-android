@@ -13,6 +13,7 @@ import com.medvet.android.domain.model.UserAccount
 import com.medvet.android.domain.model.UserRole
 import com.medvet.android.testing.FakeAnimalDao
 import com.medvet.android.testing.FakeAppointmentDao
+import com.medvet.android.testing.FakeConnectivityObserver
 import com.medvet.android.testing.FakeMedVetApi
 import com.medvet.android.testing.FakePendingOpDao
 import com.medvet.android.testing.FakeSyncTrigger
@@ -59,8 +60,10 @@ class DashboardPulseTest {
         Dispatchers.resetMain()
     }
 
-    private fun viewModel(handle: SavedStateHandle = SavedStateHandle()) =
-        DashboardViewModel(repository, animals, handle, clock)
+    private fun viewModel(
+        handle: SavedStateHandle = SavedStateHandle(),
+        connectivity: FakeConnectivityObserver = FakeConnectivityObserver(),
+    ) = DashboardViewModel(repository, animals, handle, clock, connectivity)
 
     private fun admin() = UserAccount(
         id = 1,
@@ -180,7 +183,7 @@ class DashboardPulseTest {
     }
 
     @Test
-    fun `operacion fallida de sync marca estado offline`() = runTest(dispatcher) {
+    fun `offline depende de conectividad y no de operaciones fallidas`() = runTest(dispatcher) {
         pending.insert(
             PendingSyncOpEntity(
                 id = "op-1",
@@ -192,10 +195,14 @@ class DashboardPulseTest {
                 lastError = "network",
             ),
         )
-        val viewModel = viewModel()
+        val connectivity = FakeConnectivityObserver(online = true)
+        val viewModel = viewModel(connectivity = connectivity)
         viewModel.applyUser(admin())
         advanceUntilIdle()
+        assertFalse(viewModel.uiState.value.offline)
 
+        connectivity.online.value = false
+        advanceUntilIdle()
         assertTrue(viewModel.uiState.value.offline)
     }
 

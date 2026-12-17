@@ -757,4 +757,6 @@
     <string name="animal_detail_neutered_date">Castrado / esterilizado: %1$s</string>
     <string name="animal_detail_note">Nota: %1$s</string>
     <string name="animal_detail_unknown">Sin especificar</string>
+    <string name="picker_open">Abrir selector</string>
+    <string name="stock_scan_camera_error">No se pudo iniciar la cámara. Podés ingresar el código manualmente.</string>
 </resources>

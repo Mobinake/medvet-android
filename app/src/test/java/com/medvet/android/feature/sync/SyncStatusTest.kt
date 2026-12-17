@@ -3,8 +3,10 @@ package com.medvet.android.feature.sync
 import com.medvet.android.R
 import com.medvet.android.core.network.ConnectivityObserver
 import com.medvet.android.core.sync.SyncActivity
+import com.medvet.android.core.sync.SyncConflictRetrier
 import com.medvet.android.core.sync.SyncEngine
 import com.medvet.android.data.local.PendingSyncOpEntity
+import com.medvet.android.testing.FakeConnectivityObserver
 import com.medvet.android.testing.FakePendingOpDao
 import com.medvet.android.testing.FakeSyncTrigger
 import kotlinx.coroutines.Dispatchers
@@ -136,7 +138,8 @@ class SyncStatusTest {
         val trigger = FakeSyncTrigger()
         val connectivity = FakeConnectivityObserver(online = true)
         val activity = SyncActivity()
-        val viewModel = SyncStatusViewModel(dao, trigger, connectivity, activity)
+        val retrier = FakeConflictRetrier(dao)
+        val viewModel = SyncStatusViewModel(dao, retrier, trigger, connectivity, activity)
         advanceUntilIdle()
         assertFalse(viewModel.uiState.value.indicatorVisible)
 
@@ -160,6 +163,7 @@ class SyncStatusTest {
         viewModel.retryNow()
         advanceUntilIdle()
         assertEquals(1, trigger.requests)
+        assertEquals(1, retrier.calls)
         assertEquals(0, viewModel.uiState.value.conflictCount)
         assertEquals(1, viewModel.uiState.value.pendingUpdate)
 
@@ -172,8 +176,12 @@ class SyncStatusTest {
         assertTrue(offlineState.syncing)
     }
 
-    private class FakeConnectivityObserver(online: Boolean) : ConnectivityObserver {
-        val online = MutableStateFlow(online)
-        override val isOnline: StateFlow<Boolean> = this.online
+    private class FakeConflictRetrier(private val dao: FakePendingOpDao) : SyncConflictRetrier {
+        var calls = 0
+
+        override suspend fun resetConflicts() {
+            calls += 1
+            dao.clearTerminal()
+        }
     }
 }
