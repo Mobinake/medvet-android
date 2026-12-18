@@ -20,6 +20,13 @@ def test_defaults_y_patch(
         "pagination": 10,
         "document_footer": "",
         "logo_url": None,
+        "smtp_host": None,
+        "smtp_port": None,
+        "smtp_encryption": "none",
+        "smtp_user": None,
+        "smtp_password_configured": False,
+        "smtp_from_email": None,
+        "smtp_reply_to_email": None,
     }
 
     patch = client.patch(

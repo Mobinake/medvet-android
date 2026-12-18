@@ -10,6 +10,7 @@ from app.models.appointment import (
 from app.models.catalog import Breed, Color, Specie
 from app.models.client import Client, ClientContact
 from app.models.clinic_config import ClinicConfig
+from app.models.email_log import EMAIL_KINDS, EMAIL_STATUSES, EmailLog
 from app.models.idempotency import IdempotencyKey
 from app.models.inventory import (
     INICIAL_LOT,
@@ -51,7 +52,10 @@ __all__ = [
     "BOOSTER_FREQUENCIES",
     "Consultation",
     "ConsultationType",
+    "EMAIL_KINDS",
+    "EMAIL_STATUSES",
     "EXAM_TYPES",
+    "EmailLog",
     "Exam",
     "ExamCategory",
     "ExamName",

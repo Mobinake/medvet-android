@@ -71,3 +71,17 @@ class LotTraceabilityError(DomainError):
 
     status_code = status.HTTP_422_UNPROCESSABLE_ENTITY
     code = "LOT_REQUIRED"
+
+
+class SmtpNotConfiguredError(DomainError):
+    """Falta host o remitente SMTP en la configuración de la clínica."""
+
+    status_code = status.HTTP_409_CONFLICT
+    code = "SMTP_NOT_CONFIGURED"
+
+
+class SmtpSendFailedError(DomainError):
+    """El servidor SMTP rechazó la conexión, las credenciales o el envío."""
+
+    status_code = status.HTTP_502_BAD_GATEWAY
+    code = "SMTP_SEND_FAILED"

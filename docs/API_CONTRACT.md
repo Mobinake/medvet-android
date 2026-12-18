@@ -2,7 +2,7 @@
 
 Especificación de la API HTTP JSON expuesta por `server/` (FastAPI + PostgreSQL) y consumida por la app Android (Retrofit + `kotlinx.serialization`).
 
-> **Fuente de verdad**: este documento se verifica contra el código de `server/app/api/v1/*.py`, `server/app/schemas/*.py`, `server/app/main.py` y `server/app/core/permissions.py` sobre `dev` con Fases 1–5 completas (incluye #103, #105–#108 y #111–#114; 98 operaciones: `/health` + 97 bajo `/api/v1`). Si el código y este documento difieren, manda el código: abrí un issue en vez de asumir.
+> **Fuente de verdad**: este documento se verifica contra el código de `server/app/api/v1/*.py`, `server/app/schemas/*.py`, `server/app/main.py` y `server/app/core/permissions.py` sobre `dev` con Fases 1–5 completas (incluye #103, #105–#108, #111–#114 y #144; 101 operaciones: `/health` + 100 bajo `/api/v1`). Si el código y este documento difieren, manda el código: abrí un issue en vez de asumir.
 
 ---
 
@@ -19,7 +19,7 @@ Especificación de la API HTTP JSON expuesta por `server/` (FastAPI + PostgreSQL
 - **Moneda**: `NUMERIC(10, 2)` en precios de catálogo y `service_cost`; los importes salen como **string** con dos decimales (`"150000.00"`), también cuando el campo es nullable (`service_cost` puede ser `null`).
 - **Autenticación**: `Authorization: Bearer <access_token>` (JWT HS256). Un token revocado (`token_version`) o un usuario inactivo devuelve `401`.
 - **Idempotencia**:
-  - Cabecera `Idempotency-Key` **opcional** en las mutaciones de `clients`, `animals`, `appointments` (POST/PATCH, `transition`, `attend`), en los POST clínicos de consultas, vacunas y exámenes, y en las mutaciones de Fase 4: `POST /api/v1/payments`, `PATCH /api/v1/payments/{id}`, `POST /api/v1/inventory/products` y `POST /api/v1/inventory/movements`.
+  - Cabecera `Idempotency-Key` **opcional** en las mutaciones de `clients`, `animals`, `appointments` (POST/PATCH, `transition`, `attend`), en los POST clínicos de consultas, vacunas y exámenes, en las mutaciones de Fase 4 (`POST /api/v1/payments`, `PATCH /api/v1/payments/{id}`, `POST /api/v1/inventory/products` y `POST /api/v1/inventory/movements`) y en `POST /api/v1/emails/send`.
   - **Obligatoria** en `POST /api/v1/sync/push`; el resto de endpoints la ignora.
   - Clave vacía, solo espacios o de más de 64 caracteres → `422`. La misma clave con **otro cuerpo** en la misma ruta y usuario → `409`. Repetir clave + mismo cuerpo devuelve la respuesta original sin reaplicar.
 - **Delta sync**: `POST /api/v1/sync/pull` con `since` (y opcionalmente `limit`/`cursor`) para consultas, vacunas y exámenes. Los listados de clientes, animales y citas aceptan `updated_since=<ISO-8601>`.
@@ -44,6 +44,7 @@ Especificación de la API HTTP JSON expuesta por `server/` (FastAPI + PostgreSQL
 | `409` | Conflicto de estado/unicidad (solapamiento, cita cerrada, cédula/microchip duplicado, `Idempotency-Key` reutilizada) | No reintentar automáticamente; marcar `FAILED_CONFLICT` para resolución humana. |
 | `413` | Adjunto mayor a 5 MB | Avisar y pedir otro archivo. |
 | `429` | Límite de intentos excedido (lockout de login) | Respetar `Retry-After` antes de reintentar. |
+| `502` | El servidor SMTP rechazó la conexión, las credenciales o el envío (`POST /config/clinic/test-smtp`) | Revisar la configuración SMTP en el servidor; no reintentar en bucle. |
 | `503` | Servicio o PostgreSQL temporalmente no disponible | En `WorkManager`, devolver `Result.retry()` con backoff exponencial. |
 
 Códigos de dominio (`code` en el JSON de error):
@@ -62,12 +63,14 @@ Códigos de dominio (`code` en el JSON de error):
 | `INVALID_STOCK_MOVEMENT` | `422` | Signo/tipo de movimiento o lote inválido (incluye `stock_quantity` en PATCH de producto) |
 | `INSUFFICIENT_STOCK` | `409` | Consumo FIFO insuficiente |
 | `LOT_REQUIRED` | `422` | Entrada de producto trazado sin `lot_number` |
+| `SMTP_NOT_CONFIGURED` | `409` | `POST /config/clinic/test-smtp` o `POST /emails/send` sin `smtp_host`/`smtp_from_email` |
+| `SMTP_SEND_FAILED` | `502` | `POST /config/clinic/test-smtp` con entrega fallida (detalle sanitizado, sin credenciales) |
 
 ---
 
 ## 2. Inventario de endpoints implementados
 
-**98 operaciones**: `GET /health` + **97 rutas bajo `/api/v1`**. Todos existen literalmente en los routers de `server/app/api/v1/` (verificado con `app.openapi()` sobre `create_app()`: `98` operaciones totales, `97` con prefijo `/api/v1` y `GET /health` fuera de él; el inventario de §6 detalla el registro).
+**101 operaciones**: `GET /health` + **100 rutas bajo `/api/v1`**. Todos existen literalmente en los routers de `server/app/api/v1/` (verificado con `app.openapi()` sobre `create_app()`: `101` operaciones totales, `100` con prefijo `/api/v1` y `GET /health` fuera de él; el inventario de §6 detalla el registro).
 
 `Permiso` = codename evaluado por `require_permission`/`require_any_permission`. **`Bearer`** significa solo JWT válido, sin permiso específico.
 
@@ -106,8 +109,12 @@ Un editor con rol `administracion` no puede gestionar cuentas `admin` (`403`) ni
 
 | Método | Ruta | Permiso | Request | Response |
 | :--- | :--- | :--- | :--- | :--- |
-| `GET` | `/api/v1/config/clinic` | Bearer | — | `{currency_symbol, pagination, document_footer, logo_url}` |
-| `PATCH` | `/api/v1/config/clinic` | `configuration.change_page` | Cualquier subconjunto del anterior (`currency_symbol` 1–8, `pagination` 1–100, `document_footer` ≤2000, `logo_url` ≤500) | `ClinicConfigOut` |
+| `GET` | `/api/v1/config/clinic` | Bearer | — | `{currency_symbol, pagination, document_footer, logo_url, smtp_host, smtp_port, smtp_encryption, smtp_user, smtp_password_configured, smtp_from_email, smtp_reply_to_email}` |
+| `PATCH` | `/api/v1/config/clinic` | `configuration.change_page` | Cualquier subconjunto del anterior (`currency_symbol` 1–8, `pagination` 1–100, `document_footer` ≤2000, `logo_url` ≤500, `smtp_host` ≤255, `smtp_port` 1–65535, `smtp_encryption ∈ {none,starttls,tls}`, `smtp_user` ≤255, `smtp_password` ≤255, `smtp_from_email`/`smtp_reply_to_email` ≤320) | `ClinicConfigOut`; nunca devuelve `smtp_password` |
+| `POST` | `/api/v1/config/clinic/test-smtp` | `configuration.change_page` (solo `admin`/`administracion`) | `{to_email?}` (cuerpo opcional; sin destinatario usa `smtp_from_email`) | `200 {status: "sent"}`; `409 SMTP_NOT_CONFIGURED`; `502 SMTP_SEND_FAILED` (error sanitizado, sin credenciales) |
+
+- La contraseña SMTP se guarda cifrada con Fernet (clave derivada de `SECRET_KEY`) en `clinic_config.smtp_password_encrypted`; `GET`/`PATCH` solo exponen `smtp_password_configured: bool`. En `PATCH`, `smtp_password` no vacía reemplaza la contraseña y `""` la borra; `null` en `smtp_host`, `smtp_port`, `smtp_user`, `smtp_from_email`, `smtp_reply_to_email` y `logo_url` limpia el campo.
+- `GET` y `PATCH` de `/config/clinic` siguen abiertos a cualquier usuario autenticado (lectura) y a `configuration.change_page` (escritura). `test-smtp` registra un `EmailLog` con `kind: "test"` (enviado o fallido).
 
 ### 2.5 Catálogos
 
@@ -443,6 +450,20 @@ Reglas de movimientos (paridad `inventory/models.py::StockBatch.apply_movement`)
 - `stock_quantity` se reescribe como suma de lotes cuando el producto está trazado; con `CheckConstraint stock_quantity >= 0` como backstop.
 - `POST /movements` es atómico y bloquea el producto con `SELECT FOR UPDATE` antes de calcular el FIFO.
 
+### 2.15 Correo electrónico (SMTP)
+
+| Método | Ruta | Permiso | Notas |
+| :--- | :--- | :--- | :--- |
+| `POST` | `/api/v1/emails/send` | `configuration.add_document` | `multipart/form-data`: `to_email`, `subject`, `body` (opcional, ≤20000), `kind ∈ {document,notice}` (default `notice`), `file` opcional. `Idempotency-Key` opcional. `201 EmailLogOut`; `409 SMTP_NOT_CONFIGURED`; `422` validación/extensión/archivo vacío; `413` adjunto > 5 MB. |
+| `GET` | `/api/v1/emails` | `configuration.view_document` | Filtros `status ∈ {sent,failed}` y `kind ∈ {document,notice,test}`; `limit` (50, 1–200), `offset` → `EmailLogListOut {items, total, limit, offset}`, orden `id` descendente. |
+
+- Ambas rutas viven en la app `configuration`: solo `admin` y `administracion`; `veterinario` y `recepcion` reciben `403`.
+- **Adjunto** (`file`): mismas extensiones que los adjuntos de exámenes (`pdf`, `jpg`, `jpeg`, `png`, `webp`), tope 5 MB, nombre saneado con la misma función; se adjunta con `email.message.EmailMessage.add_attachment`.
+- **Envío**: `smtp_encryption = none` → `smtplib.SMTP` (puerto por defecto 25); `starttls` → `SMTP` + `STARTTLS` (587); `tls` → `smtplib.SMTP_SSL` (465). Login solo si hay `smtp_user` y contraseña configurada.
+- Una falla SMTP **no** rompe `POST /emails/send`: el `EmailLog` queda `status: "failed"`, `error` sanitizado (contraseña reemplazada por `***`, máximo 1000 caracteres) y `sent_at: null`, y el endpoint devuelve `201` con el log. En cambio `POST /config/clinic/test-smtp` traduce la falla a `502 SMTP_SEND_FAILED` con detalle genérico.
+- `EmailLogOut {id, created_by_id, to_email, subject, body, kind, status, error, attachment_name, sent_at, created_at}`; `sent_at`/`created_at` en ISO-8601 UTC con sufijo `Z`. La contraseña SMTP nunca aparece en respuestas, errores ni en `GET /api/v1/emails`.
+- Persistencia: `clinic_config` gana `smtp_host`, `smtp_port`, `smtp_encryption` (default `none`), `smtp_user`, `smtp_password_encrypted`, `smtp_from_email`, `smtp_reply_to_email`; tabla `email_logs` (`kind ∈ {document,notice,test}`, `status ∈ {sent,failed}`, FK `created_by_id → users.id ON DELETE SET NULL`).
+
 ---
 
 ## 3. Matriz RBAC
@@ -482,7 +503,8 @@ Espejo de `medvet/custom_user` (`GRUPOS` + `PERMISOS_EXCLUIDOS`), servida en `GE
     "services": "ready",
     "payments": "ready",
     "invoicing": "ready",
-    "inventory": "ready"
+    "inventory": "ready",
+    "emails": "ready"
   }
 }
 ```
@@ -494,6 +516,7 @@ Espejo de `medvet/custom_user` (`GRUPOS` + `PERMISOS_EXCLUIDOS`), servida en `GE
 | Fase 3 (servicios clínicos, timeline, adjuntos, sync) | Implementado y con tests | `services: "ready"` |
 | Fase 4 — pagos y facturación (`payments`, `invoicing`) | Implementado y con tests | `ready` |
 | Fase 4 — inventario (`inventory`) | Implementado y con tests | `ready` |
+| Correo SMTP (`emails`) | Implementado y con tests | `emails: "ready"` |
 
 ---
 
@@ -509,13 +532,14 @@ Para que nadie programe contra endpoints que no existen:
 - **Búsqueda global**: no busca por teléfono/celular ni dentro de consultas, vacunas o exámenes; solo clientes, animales y citas.
 - **Adjuntos**: solo `POST` (subir/reemplazar) y `GET` (descargar); no hay borrado ni listado de adjuntos.
 - **Borrado de citas con consulta**: no borra la consulta; marca la cita `cancelled` y la conserva.
+- **Correo**: solo `POST /api/v1/emails/send` y `GET /api/v1/emails`; no hay `GET /emails/{id}`, reenvío, plantillas ni borrado de `email_logs`. El cifrado SMTP implícito se llama `tls` (no se acepta `ssl`).
 - `GET /api/v1/catalogs/breeds/{id}` y equivalentes de detalle no existen: los catálogos se sirven completos y se filtran en cliente.
 
 ---
 
 ## 6. Registro de verificación
 
-- Rutas enumeradas con `app.openapi()` sobre `create_app()` (FastAPI): **97 rutas `/api/v1` + `/health` = 98 operaciones**; las mismas rutas coinciden con los decoradores `@router.<verbo>` + `APIRouter(prefix=...)` de `server/app/api/v1/*.py` e `include_router` de `router.py`.
+- Rutas enumeradas con `app.openapi()` sobre `create_app()` (FastAPI): **100 rutas `/api/v1` + `/health` = 101 operaciones**; las mismas rutas coinciden con los decoradores `@router.<verbo>` + `APIRouter(prefix=...)` de `server/app/api/v1/*.py` e `include_router` de `router.py`.
 - Permisos tomados de `require_permission`/`require_any_permission` de cada endpoint y de `core/permissions.py`.
-- Esquemas tomados de `server/app/schemas/{services,appointments,animals,clients,catalog,config,auth,users,search,reminders,payments,invoicing,inventory,health}.py`.
-- Migraciones Alembic (`server/alembic/versions/`, head `0012_reminder_delivered_at`): `0001_initial_schema.py`, `0002_auth_rbac_users_config.py`, `0003_catalogs_clients_animals.py`, `0004_appointment_slots.py`, `0005_users_token_version.py`, `0006_idempotency_scope.py`, `0007_clinical_services.py`, `0008_consultation_appointment_unique.py`, `0009_payments_invoicing.py`, `0010_inventory.py` (índice único parcial de `products.barcode` y `CHECK stock_quantity >= 0`), `0011_invoice_number_scope.py` (unicidad de `invoices.number` por `serie_id` con `uq_invoices_serie_number`, permitiendo reiniciar el correlativo al renovar timbrado con el mismo prefijo de serie) y `0012_reminder_delivered_at.py` (`reminder_logs.delivered_at` para el claim durable del CLI `send_reminders`).
+- Esquemas tomados de `server/app/schemas/{services,appointments,animals,clients,catalog,config,email,auth,users,search,reminders,payments,invoicing,inventory,health}.py`.
+- Migraciones Alembic (`server/alembic/versions/`, head `0014_email_smtp`): `0001_initial_schema.py`, `0002_auth_rbac_users_config.py`, `0003_catalogs_clients_animals.py`, `0004_appointment_slots.py`, `0005_users_token_version.py`, `0006_idempotency_scope.py`, `0007_clinical_services.py`, `0008_consultation_appointment_unique.py`, `0009_payments_invoicing.py`, `0010_inventory.py` (índice único parcial de `products.barcode` y `CHECK stock_quantity >= 0`), `0011_invoice_number_scope.py` (unicidad de `invoices.number` por `serie_id` con `uq_invoices_serie_number`, permitiendo reiniciar el correlativo al renovar timbrado con el mismo prefijo de serie), `0012_reminder_delivered_at.py` (`reminder_logs.delivered_at` para el claim durable del CLI `send_reminders`), `0013_migration_hardening.py` (convergencia de esquema: default de `request_hash` y unicidad de email) y `0014_email_smtp.py` (columnas SMTP en `clinic_config` y tabla `email_logs`).
