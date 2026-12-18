@@ -71,6 +71,7 @@ import com.medvet.android.data.remote.dto.PaymentRowDto
 import com.medvet.android.data.remote.dto.PaymentServiceDto
 import com.medvet.android.data.remote.dto.PaymentUpdateDto
 import com.medvet.android.data.remote.dto.UnpaidServiceDto
+import com.medvet.android.data.local.PaymentAdjustmentEntity
 import com.medvet.android.data.local.PaymentDao
 import com.medvet.android.data.local.PaymentInstallmentEntity
 import com.medvet.android.data.local.PaymentMethodEntity
@@ -795,11 +796,15 @@ class FakeMedVetApi : MedVetApi {
             clientName = "Ana Vera",
             installment = 1,
             total = "100000.00",
+            paidAmount = "100000.00",
+            pendingAmount = "0.00",
             installmentValue = "100000.00",
             installmentValues = listOf("100000.00"),
             fullyPaid = true,
             invoice = InvoiceDto(id = 1, number = "001-0000001", totalAmount = "100000.00"),
-            payments = listOf(PaymentRowDto(1, 1, "Efectivo", "2026-12-11")),
+            payments = listOf(
+                PaymentRowDto(1, 1, "Efectivo", "2026-12-11", amount = "100000.00"),
+            ),
             services = listOf(
                 PaymentServiceDto(10, "consultation", "2026-12-10", 5, "Firulais", "100000.00"),
             ),
@@ -1371,12 +1376,14 @@ class FakePaymentDao : PaymentDao {
     val unpaid = mutableListOf<UnpaidServiceEntity>()
     val payments = mutableMapOf<Int, PaymentRegisterEntity>()
     val installments = mutableMapOf<Int, MutableList<PaymentInstallmentEntity>>()
+    val adjustments = mutableMapOf<Int, MutableList<PaymentAdjustmentEntity>>()
     val services = mutableMapOf<Int, MutableList<PaymentServiceEntity>>()
 
     private val methodsFlow = MutableStateFlow<List<PaymentMethodEntity>>(emptyList())
     private val unpaidFlow = MutableStateFlow<List<UnpaidServiceEntity>>(emptyList())
     private val paymentsFlow = MutableStateFlow<Map<Int, PaymentRegisterEntity>>(emptyMap())
     private val installmentsFlow = MutableStateFlow<Map<Int, List<PaymentInstallmentEntity>>>(emptyMap())
+    private val adjustmentsFlow = MutableStateFlow<Map<Int, List<PaymentAdjustmentEntity>>>(emptyMap())
     private val servicesFlow = MutableStateFlow<Map<Int, List<PaymentServiceEntity>>>(emptyMap())
 
     private fun publishMethods() {
@@ -1393,6 +1400,10 @@ class FakePaymentDao : PaymentDao {
 
     private fun publishInstallments() {
         installmentsFlow.value = installments.mapValues { it.value.toList() }
+    }
+
+    private fun publishAdjustments() {
+        adjustmentsFlow.value = adjustments.mapValues { it.value.toList() }
     }
 
     private fun publishServices() {
@@ -1461,6 +1472,9 @@ class FakePaymentDao : PaymentDao {
     override fun observeInstallments(paymentId: Int): Flow<List<PaymentInstallmentEntity>> =
         installmentsFlow.map { it[paymentId].orEmpty() }
 
+    override fun observeAdjustments(paymentId: Int): Flow<List<PaymentAdjustmentEntity>> =
+        adjustmentsFlow.map { it[paymentId].orEmpty() }
+
     override fun observePaymentServices(paymentId: Int): Flow<List<PaymentServiceEntity>> =
         servicesFlow.map { it[paymentId].orEmpty() }
 
@@ -1474,6 +1488,18 @@ class FakePaymentDao : PaymentDao {
             installments.getOrPut(item.paymentId) { mutableListOf() }.add(item)
         }
         publishInstallments()
+    }
+
+    override suspend fun clearAdjustments(paymentId: Int) {
+        adjustments.remove(paymentId)
+        publishAdjustments()
+    }
+
+    override suspend fun insertAdjustments(items: List<PaymentAdjustmentEntity>) {
+        items.forEach { item ->
+            adjustments.getOrPut(item.paymentId) { mutableListOf() }.add(item)
+        }
+        publishAdjustments()
     }
 
     override suspend fun clearPaymentServices(paymentId: Int) {

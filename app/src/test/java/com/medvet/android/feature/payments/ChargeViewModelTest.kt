@@ -9,6 +9,9 @@ import com.medvet.android.testing.FakePaymentDao
 import com.medvet.android.testing.httpError
 import com.medvet.android.testing.savedStateHandleFor
 import java.io.IOException
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -35,6 +38,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 @OptIn(ExperimentalCoroutinesApi::class)
 class ChargeViewModelTest {
+    private val clock: Clock = Clock.fixed(Instant.parse("2026-12-18T12:00:00Z"), ZoneOffset.UTC)
     private val dispatcher = StandardTestDispatcher()
     private val api = FakeMedVetApi()
     private val dao = FakePaymentDao()
@@ -323,7 +327,7 @@ class ChargeViewModelTest {
             set("draft_charge_method_id", 2)
         }
 
-        val viewModel = ChargeViewModel(repository, handle)
+        val viewModel = ChargeViewModel(repository, handle, clock)
         advanceUntilIdle()
 
         val state = viewModel.state.value
@@ -343,7 +347,7 @@ class ChargeViewModelTest {
             clientId = 3,
             clientName = "Ana Vera",
         ))
-        val viewModel = ChargeViewModel(repository, handle)
+        val viewModel = ChargeViewModel(repository, handle, clock)
         advanceUntilIdle()
 
         viewModel.setInstallment(3)
@@ -364,6 +368,131 @@ class ChargeViewModelTest {
         assertFalse(handle.contains("draft_charge_note"))
     }
 
+    @Test
+    fun `abono parcial envia monto libre y referencia con una sola cuota`() = runTest {
+        val viewModel = viewModel()
+        advanceUntilIdle()
+        viewModel.setFreeAmountMode(true)
+        viewModel.onFreeAmountChange("40000")
+        viewModel.onReferenceChange(" TRF-123 ")
+
+        viewModel.confirm()
+        advanceUntilIdle()
+
+        val (_, body) = api.paymentCreates.single()
+        assertEquals(1, body.installment)
+        val row = body.payments.single()
+        assertEquals("40000.00", row.amount)
+        assertEquals("TRF-123", row.reference)
+        assertTrue(body.adjustments.isEmpty())
+        assertTrue(viewModel.state.value.receipt != null)
+    }
+
+    @Test
+    fun `un abono mayor al total o invalido se rechaza sin llamar a la api`() = runTest {
+        val viewModel = viewModel()
+        advanceUntilIdle()
+        viewModel.setFreeAmountMode(true)
+
+        viewModel.onFreeAmountChange("100000.01")
+        assertEquals(R.string.payment_partial_exceeds, viewModel.state.value.freeAmountErrorRes)
+        viewModel.confirm()
+        advanceUntilIdle()
+        assertEquals(R.string.payment_partial_exceeds, viewModel.state.value.errorRes)
+
+        viewModel.onFreeAmountChange("abc")
+        assertEquals(R.string.payment_partial_invalid, viewModel.state.value.freeAmountErrorRes)
+        viewModel.confirm()
+        advanceUntilIdle()
+        assertEquals(R.string.payment_partial_invalid, viewModel.state.value.errorRes)
+        assertTrue(api.paymentCreates.isEmpty())
+    }
+
+    @Test
+    fun `multiples ajustes granulares suman al total final y se envian al server`() = runTest {
+        val viewModel = viewModel()
+        advanceUntilIdle()
+        viewModel.addAdjustment()
+        val first = viewModel.state.value.adjustments.single().key
+        viewModel.onAdjustmentDescriptionChange(first, "Promo lanzamiento")
+        viewModel.onAdjustmentAmountChange(first, "-15000")
+        viewModel.addAdjustment()
+        val second = viewModel.state.value.adjustments.last().key
+        viewModel.onAdjustmentDescriptionChange(second, "Recargo tarjeta")
+        viewModel.onAdjustmentAmountChange(second, "5000")
+
+        assertEquals("90000.00", viewModel.state.value.totalFinal)
+        assertNull(viewModel.state.value.adjustmentErrorRes)
+
+        viewModel.setInstallment(2)
+        viewModel.confirm()
+        advanceUntilIdle()
+
+        val (_, body) = api.paymentCreates.single()
+        assertEquals(2, body.installment)
+        assertEquals(
+            listOf(
+                "Promo lanzamiento" to "-15000.00",
+                "Recargo tarjeta" to "5000.00",
+            ),
+            body.adjustments.map { it.description to it.amount },
+        )
+        assertNull(body.payments.single().amount)
+    }
+
+    @Test
+    fun `un ajuste sin descripcion o con monto cero se rechaza`() = runTest {
+        val viewModel = viewModel()
+        advanceUntilIdle()
+        viewModel.addAdjustment()
+        val key = viewModel.state.value.adjustments.single().key
+
+        viewModel.onAdjustmentAmountChange(key, "-1000")
+        assertEquals(
+            R.string.payment_adjustment_description_required,
+            viewModel.state.value.adjustmentErrorRes,
+        )
+
+        viewModel.onAdjustmentDescriptionChange(key, "Descuento")
+        viewModel.onAdjustmentAmountChange(key, "0")
+        assertEquals(R.string.payment_adjustment_zero, viewModel.state.value.adjustmentErrorRes)
+
+        viewModel.confirm()
+        advanceUntilIdle()
+        assertEquals(R.string.payment_adjustment_zero, viewModel.state.value.errorRes)
+        assertTrue(api.paymentCreates.isEmpty())
+    }
+
+    @Test
+    fun `el borrador guarda abono, referencia y ajustes al recrear el viewmodel`() = runTest {
+        val handle = savedStateHandleFor(ChargeRoute(
+            serviceIds = "10,11",
+            total = "100000.00",
+            clientId = 3,
+            clientName = "Ana Vera",
+        ))
+        val viewModel = ChargeViewModel(repository, handle, clock)
+        advanceUntilIdle()
+        viewModel.setFreeAmountMode(true)
+        viewModel.onFreeAmountChange("40000")
+        viewModel.onReferenceChange("TRF-123")
+        viewModel.addAdjustment()
+        val key = viewModel.state.value.adjustments.single().key
+        viewModel.onAdjustmentDescriptionChange(key, "Promo")
+        viewModel.onAdjustmentAmountChange(key, "-5000")
+
+        val restored = ChargeViewModel(repository, handle, clock)
+        advanceUntilIdle()
+
+        val state = restored.state.value
+        assertTrue(state.useFreeAmount)
+        assertEquals("40000", state.freeAmount)
+        assertEquals("TRF-123", state.reference)
+        assertEquals("Promo", state.adjustments.single().description)
+        assertEquals("-5000", state.adjustments.single().amount)
+        assertEquals("95000.00", state.totalFinal)
+    }
+
     private fun viewModel(
         serviceIds: String = "10,11",
         total: String = "100000.00",
@@ -379,5 +508,6 @@ class ChargeViewModelTest {
                 clientName = clientName,
             ),
         ),
+        clock,
     )
 }
