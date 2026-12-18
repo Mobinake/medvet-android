@@ -71,3 +71,10 @@ class LotTraceabilityError(DomainError):
 
     status_code = status.HTTP_422_UNPROCESSABLE_ENTITY
     code = "LOT_REQUIRED"
+
+
+class InvalidCsvReportError(DomainError):
+    """Reporte CSV contable inexistente."""
+
+    status_code = status.HTTP_400_BAD_REQUEST
+    code = "INVALID_CSV_REPORT"
