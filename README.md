@@ -107,7 +107,7 @@ En builds `debug` la URL del servidor también se puede cambiar desde **Ajustes*
 
 ## Releases
 
-La versión actual de lanzamiento es **`1.0.0`** (alineada entre `app/build.gradle.kts`, `server/app/core/config.py` y [`CHANGELOG.md`](CHANGELOG.md)).
+La versión actual de lanzamiento es **`1.1.0`** (alineada entre `app/build.gradle.kts`, `server/app/core/config.py` y [`CHANGELOG.md`](CHANGELOG.md)).
 
 - Consultá [`docs/RELEASE.md`](docs/RELEASE.md) para el proceso de versionado, firma con keystore, verificación de hardening y publicación automatizada en **GitHub Releases**.
 - Consultá [`CHANGELOG.md`](CHANGELOG.md) para el detalle de capacidades incluidas en cada versión.
