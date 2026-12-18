@@ -4,8 +4,10 @@ import android.content.Context
 import androidx.hilt.work.HiltWorker
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
+import com.medvet.android.core.documents.documentsExpiringSoon
 import com.medvet.android.data.local.AppointmentDao
 import com.medvet.android.data.local.VaccineDao
+import com.medvet.android.data.repository.DocumentsRepository
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import java.time.LocalDate
@@ -24,6 +26,7 @@ class ReminderWorker @AssistedInject constructor(
     @Assisted params: WorkerParameters,
     private val appointments: AppointmentDao,
     private val vaccines: VaccineDao,
+    private val documents: DocumentsRepository,
     private val preferences: NotificationPreferences,
     private val notifier: LocalNotifier,
 ) : CoroutineWorker(appContext, params) {
@@ -54,6 +57,17 @@ class ReminderWorker @AssistedInject constructor(
             notifier.notifyBoosters(plan.boosters.size)
         ) {
             preferences.setLastBoostersNotice(today.toString())
+        }
+        // why: los documentos son online-only y no tienen tabla Room; sin red el aviso se omite sin
+        // romper el resto del worker — #146
+        val expiringDocuments = runCatching { documents.listDocuments().getOrNull().orEmpty() }
+            .getOrDefault(emptyList())
+            .let { documentsExpiringSoon(it, today) }
+        if (expiringDocuments.isNotEmpty() && preferences.documentsEnabled() &&
+            shouldNotify(preferences.lastDocumentsNotice(), today) &&
+            notifier.notifyDocuments(expiringDocuments.size)
+        ) {
+            preferences.setLastDocumentsNotice(today.toString())
         }
         return Result.success()
     }

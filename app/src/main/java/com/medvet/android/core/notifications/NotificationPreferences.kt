@@ -29,6 +29,10 @@ interface NotificationPreferences {
 
     suspend fun setLastSyncNotice(date: String)
 
+    suspend fun lastDocumentsNotice(): String? = null
+
+    suspend fun setLastDocumentsNotice(date: String) = Unit
+
     suspend fun permissionRequested(): Boolean
 
     suspend fun setPermissionRequested(value: Boolean)
@@ -45,6 +49,10 @@ interface NotificationPreferences {
 
     suspend fun setSyncEnabled(enabled: Boolean) = Unit
 
+    suspend fun documentsEnabled(): Boolean = true
+
+    suspend fun setDocumentsEnabled(enabled: Boolean) = Unit
+
     suspend fun clear()
 }
 
@@ -56,9 +64,11 @@ class DataStoreNotificationPreferences @Inject constructor(
         val APPOINTMENTS_KEY = stringPreferencesKey("last_appointments_notice")
         val BOOSTERS_KEY = stringPreferencesKey("last_boosters_notice")
         val SYNC_KEY = stringPreferencesKey("last_sync_notice")
+        val DOCUMENTS_KEY = stringPreferencesKey("last_documents_notice")
         val PERMISSION_REQUESTED_KEY = booleanPreferencesKey("permission_requested")
         val APPOINTMENTS_ENABLED_KEY = booleanPreferencesKey("appointments_enabled")
         val BOOSTERS_ENABLED_KEY = booleanPreferencesKey("boosters_enabled")
+        val DOCUMENTS_ENABLED_KEY = booleanPreferencesKey("documents_enabled")
         val SYNC_ENABLED_KEY = booleanPreferencesKey("sync_enabled")
     }
 
@@ -81,6 +91,13 @@ class DataStoreNotificationPreferences @Inject constructor(
 
     override suspend fun setLastSyncNotice(date: String) {
         context.notificationsDataStore.edit { it[SYNC_KEY] = date }
+    }
+
+    override suspend fun lastDocumentsNotice(): String? =
+        context.notificationsDataStore.data.first()[DOCUMENTS_KEY]
+
+    override suspend fun setLastDocumentsNotice(date: String) {
+        context.notificationsDataStore.edit { it[DOCUMENTS_KEY] = date }
     }
 
     override suspend fun permissionRequested(): Boolean =
@@ -111,14 +128,23 @@ class DataStoreNotificationPreferences @Inject constructor(
         context.notificationsDataStore.edit { it[SYNC_ENABLED_KEY] = enabled }
     }
 
+    override suspend fun documentsEnabled(): Boolean =
+        context.notificationsDataStore.data.first()[DOCUMENTS_ENABLED_KEY] ?: true
+
+    override suspend fun setDocumentsEnabled(enabled: Boolean) {
+        context.notificationsDataStore.edit { it[DOCUMENTS_ENABLED_KEY] = enabled }
+    }
+
     override suspend fun clear() {
         context.notificationsDataStore.edit { preferences ->
             preferences.remove(APPOINTMENTS_KEY)
             preferences.remove(BOOSTERS_KEY)
             preferences.remove(SYNC_KEY)
+            preferences.remove(DOCUMENTS_KEY)
             preferences.remove(PERMISSION_REQUESTED_KEY)
             preferences.remove(APPOINTMENTS_ENABLED_KEY)
             preferences.remove(BOOSTERS_ENABLED_KEY)
+            preferences.remove(DOCUMENTS_ENABLED_KEY)
             preferences.remove(SYNC_ENABLED_KEY)
         }
     }

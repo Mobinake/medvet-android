@@ -22,6 +22,7 @@ data class SettingsToolsState(
     val permissionRequested: Boolean = false,
     val appointmentsEnabled: Boolean = true,
     val boostersEnabled: Boolean = true,
+    val documentsEnabled: Boolean = true,
     val syncEnabled: Boolean = true,
 )
 
@@ -54,6 +55,7 @@ class SettingsToolsViewModel @Inject constructor(
             val requested = preferences.permissionRequested()
             val appointments = preferences.appointmentsEnabled()
             val boosters = preferences.boostersEnabled()
+            val documents = preferences.documentsEnabled()
             val sync = preferences.syncEnabled()
             _uiState.update {
                 it.copy(
@@ -61,6 +63,7 @@ class SettingsToolsViewModel @Inject constructor(
                     permissionRequested = requested,
                     appointmentsEnabled = appointments,
                     boostersEnabled = boosters,
+                    documentsEnabled = documents,
                     syncEnabled = sync,
                 )
             }
@@ -80,6 +83,11 @@ class SettingsToolsViewModel @Inject constructor(
     fun setSyncEnabled(enabled: Boolean) {
         _uiState.update { it.copy(syncEnabled = enabled) }
         viewModelScope.launch { preferences.setSyncEnabled(enabled) }
+    }
+
+    fun setDocumentsEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(documentsEnabled = enabled) }
+        viewModelScope.launch { preferences.setDocumentsEnabled(enabled) }
     }
 
     /** Resultado del dialogo de permiso; se recuerda para no volver a pedirlo sin accion del usuario. */

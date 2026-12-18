@@ -787,6 +787,8 @@ fun AnimalDetailScreen(
     canAddExam: Boolean,
     canViewBoosters: Boolean,
     canScheduleAppointment: Boolean,
+    canViewDocuments: Boolean,
+    onOpenDocuments: (Int, String) -> Unit,
     onEdit: (String) -> Unit,
     onScheduleAppointment: (String?, String) -> Unit,
     onClose: () -> Unit,
@@ -828,6 +830,16 @@ fun AnimalDetailScreen(
                 onWhatsApp = { whatsAppUri(ownerPhone)?.let { uri -> openExternalUri(context, uri) } },
                 onScheduleAppointment = { onScheduleAppointment(owner?.localId, current.localId) },
             )
+            if (canViewDocuments) {
+                current.serverId?.let { serverId ->
+                    Button(
+                        onClick = { onOpenDocuments(serverId, current.name) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(stringResource(R.string.nav_documents))
+                    }
+                }
+            }
             TabRow(selectedTabIndex = tab) {
                 Tab(
                     selected = tab == 0,

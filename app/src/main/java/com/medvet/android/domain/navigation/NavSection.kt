@@ -58,6 +58,17 @@ enum class NavSection(
         setOf(Permissions.PAYMENT_VIEW),
         bottomBarPriority = 4,
     ),
+    // why: el repositorio documental es online-only y lo habilita cualquiera de los permisos de
+    // lectura de documentos (animal/cliente) o de configuración documental — #146
+    DOCUMENTS(
+        R.string.nav_documents,
+        NavGroup.MANAGEMENT,
+        setOf(
+            Permissions.ANIMAL_VIEW,
+            Permissions.CLIENT_VIEW,
+            Permissions.CONFIG_VIEW_DOCUMENT,
+        ),
+    ),
     // why: el catalogo de stock es de lectura offline (Room) pero las escrituras son online-only;
     // la seccion se gatea con el permiso de lectura de productos — #16
     STOCK(
