@@ -92,3 +92,31 @@ class DocumentTooLargeError(DomainError):
 
     status_code = status.HTTP_413_CONTENT_TOO_LARGE
     code = "DOCUMENT_TOO_LARGE"
+
+
+class SmtpNotConfiguredError(DomainError):
+    """Falta host o remitente SMTP en la configuración de la clínica."""
+
+    status_code = status.HTTP_409_CONFLICT
+    code = "SMTP_NOT_CONFIGURED"
+
+
+class SmtpSendFailedError(DomainError):
+    """El servidor SMTP rechazó la conexión, las credenciales o el envío."""
+
+    status_code = status.HTTP_502_BAD_GATEWAY
+    code = "SMTP_SEND_FAILED"
+
+
+class InvalidCsvReportError(DomainError):
+    """Reporte CSV contable inexistente."""
+
+    status_code = status.HTTP_400_BAD_REQUEST
+    code = "INVALID_CSV_REPORT"
+
+
+class SignupClosedError(DomainError):
+    """El registro inicial ya se cerró porque existe al menos un usuario."""
+
+    status_code = status.HTTP_403_FORBIDDEN
+    code = "SIGNUP_CLOSED"

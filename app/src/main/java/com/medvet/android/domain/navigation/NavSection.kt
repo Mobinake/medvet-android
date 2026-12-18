@@ -69,6 +69,13 @@ enum class NavSection(
             Permissions.CONFIG_VIEW_DOCUMENT,
         ),
     ),
+    // why: las finanzas anuales exigen `invoicing.view_invoice`, permiso que en la matriz RBAC
+    // solo tienen admin y administracion — #145
+    FINANCE(
+        R.string.nav_finance,
+        NavGroup.MANAGEMENT,
+        setOf(Permissions.INVOICING_VIEW),
+    ),
     // why: el catalogo de stock es de lectura offline (Room) pero las escrituras son online-only;
     // la seccion se gatea con el permiso de lectura de productos — #16
     STOCK(

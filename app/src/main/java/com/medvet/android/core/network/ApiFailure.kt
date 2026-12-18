@@ -20,6 +20,8 @@ sealed class ApiFailure(message: String? = null, cause: Throwable? = null) : Exc
 
     class Forbidden(val detail: String? = null) : ApiFailure(detail ?: "Permiso insuficiente")
 
+    class SignupClosed(val detail: String? = null) : ApiFailure(detail ?: "El registro público está cerrado")
+
     class Conflict(
         val detail: String? = null,
         val code: String? = null,
@@ -34,7 +36,11 @@ sealed class ApiFailure(message: String? = null, cause: Throwable? = null) : Exc
 
     class BadRequest(val detail: String? = null) : ApiFailure(detail ?: "Solicitud inválida")
 
-    class Server(val statusCode: Int, val detail: String? = null) : ApiFailure(detail ?: "Error $statusCode")
+    class Server(
+        val statusCode: Int,
+        val detail: String? = null,
+        val code: String? = null,
+    ) : ApiFailure(detail ?: "Error $statusCode")
 
     class Network(cause: Throwable) : ApiFailure("Sin conexión con el servidor", cause)
 }
@@ -56,12 +62,12 @@ private fun fromHttp(error: HttpException): ApiFailure {
     return when (error.code()) {
         400 -> ApiFailure.BadRequest(detail)
         401 -> ApiFailure.Unauthorized()
-        403 -> ApiFailure.Forbidden(detail)
+        403 -> if (code == "SIGNUP_CLOSED") ApiFailure.SignupClosed(detail) else ApiFailure.Forbidden(detail)
         404 -> ApiFailure.NotFound(detail)
         409 -> ApiFailure.Conflict(detail, code)
         422 -> ApiFailure.Validation(detail, code)
         429 -> ApiFailure.LockedOut(error.response()?.headers()?.get("Retry-After")?.toIntOrNull())
-        else -> ApiFailure.Server(error.code(), detail)
+        else -> ApiFailure.Server(error.code(), detail, code)
     }
 }
 

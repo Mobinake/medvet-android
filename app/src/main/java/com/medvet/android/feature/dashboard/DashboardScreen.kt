@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.medvet.android.R
+import com.medvet.android.domain.model.OnboardingTodo
 import com.medvet.android.domain.model.UserAccount
 import com.medvet.android.ui.RefreshableContent
 import com.medvet.android.ui.appointmentStatusLabel
@@ -61,6 +62,7 @@ fun DashboardScreen(
     onOpenAppointment: (String) -> Unit = {},
     onOpenHelp: () -> Unit = {},
     onOpenSyncStatus: () -> Unit = {},
+    onOpenTodo: (String) -> Unit = {},
     viewModel: DashboardViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -151,6 +153,11 @@ fun DashboardScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.tertiary,
                         )
+                    }
+                }
+                if (state.todos.isNotEmpty()) {
+                    item {
+                        OnboardingChecklistCard(todos = state.todos, onOpenTodo = onOpenTodo)
                     }
                 }
                 if (state.pending > 0 || state.conflicts > 0) {
@@ -422,6 +429,52 @@ private fun QuickActions(
             if (actions.newClient) {
                 OutlinedButton(onClick = onNewClient) {
                     Text(stringResource(R.string.client_new))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OnboardingChecklistCard(
+    todos: List<OnboardingTodo>,
+    onOpenTodo: (String) -> Unit,
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.dashboard_todos_title),
+                style = MaterialTheme.typography.titleMedium,
+            )
+            Text(
+                text = stringResource(R.string.dashboard_todos_subtitle),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            todos.forEach { todo ->
+                val openLabel = stringResource(R.string.dashboard_todos_open, todo.label)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClickLabel = openLabel) { onOpenTodo(todo.key) },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "• ${todo.label}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (todo.optional) {
+                        Text(
+                            text = stringResource(R.string.dashboard_todos_optional),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
                 }
             }
         }

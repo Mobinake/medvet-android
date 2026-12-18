@@ -20,11 +20,12 @@ from app.core.errors import (
 from app.models.animal import Animal
 from app.models.client import Client
 from app.models.invoicing import Invoice, InvoiceLine, next_invoice_number
-from app.models.payment import Payment, PaymentMethod, PaymentRegister
+from app.models.payment import Payment, PaymentAdjustment, PaymentMethod, PaymentRegister
 from app.models.service import Service
 from app.models.user import User
 from app.schemas.invoicing import InvoiceOut
 from app.schemas.payments import (
+    PaymentAdjustmentOut,
     PaymentIn,
     PaymentMethodIn,
     PaymentMethodOut,
@@ -62,9 +63,9 @@ def _invalid(detail: str) -> HTTPException:
 def _get_register(db: Session, payment_id: int, *, lock: bool = False) -> PaymentRegister:
     stmt = select(PaymentRegister).where(PaymentRegister.id == payment_id)
     if lock:
-        # why: el conteo de cuotas y los inserts deben serializarse; sin lock dos
-        # PATCH concurrentes leen el mismo conteo y superan el limite — #13
-        stmt = stmt.with_for_update()
+        # why: la suma cubierta y los inserts deben serializarse; sin lock dos
+        # PATCH concurrentes leen el mismo saldo pendiente y lo superan — #13 #148
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
     register = db.scalar(stmt)
     if register is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cobro inexistente.")
@@ -102,6 +103,7 @@ def _register_out(db: Session, register: PaymentRegister) -> PaymentRegisterOut:
         cliente_id = invoice.client_id
         cliente_nombre = invoice.client_name
 
+    cuotas = register.installment_values
     return PaymentRegisterOut(
         id=register.id,
         client_id=cliente_id,
@@ -112,9 +114,19 @@ def _register_out(db: Session, register: PaymentRegister) -> PaymentRegisterOut:
             if register.discount_or_increase is None
             else _text(register.discount_or_increase)
         ),
+        adjustments=[
+            PaymentAdjustmentOut(
+                id=ajuste.id,
+                description=ajuste.description,
+                amount=_text(ajuste.amount),
+            )
+            for ajuste in register.adjustments
+        ],
         total=_text(register.total),
+        paid_amount=_text(register.covered_amount),
+        pending_amount=_text(register.pending_amount),
         installment_value=_text(register.installment_value),
-        installment_values=[_text(value) for value in register.installment_values],
+        installment_values=[_text(value) for value in cuotas],
         note=register.note,
         fully_paid=register.fully_paid,
         invoice=InvoiceOut.model_validate(invoice) if invoice is not None else None,
@@ -125,8 +137,14 @@ def _register_out(db: Session, register: PaymentRegister) -> PaymentRegisterOut:
                 payment_method_id=pago.payment_method_id,
                 payment_method_name=pago.payment_method.name,
                 date=pago.date,
+                amount=_text(
+                    pago.amount
+                    if pago.amount is not None
+                    else (cuotas[indice] if indice < len(cuotas) else Decimal("0.00"))
+                ),
+                reference=pago.reference or "",
             )
-            for pago in register.payments
+            for indice, pago in enumerate(register.payments)
         ],
         services=[
             PaymentServiceOut(
@@ -153,15 +171,84 @@ def _animales(db: Session, animal_ids: list[int]) -> dict[int, tuple[str, int]]:
     return {fila.id: (fila.name, fila.owner_id) for fila in filas}
 
 
-def _registrar_pago(db: Session, register: PaymentRegister, fila: PaymentRowIn) -> Payment:
+def _registrar_pago(
+    db: Session,
+    register: PaymentRegister,
+    fila: PaymentRowIn,
+    *,
+    amount: Decimal | None = None,
+) -> Payment:
     _get_method(db, fila.payment_method_id)
     pago = Payment(
         payment_register_id=register.id,
         payment_method_id=fila.payment_method_id,
         date=fila.date,
+        amount=amount,
+        reference=fila.reference,
     )
     db.add(pago)
     return pago
+
+
+def _covered_by_existing(payments: list[Payment], cuotas: list[Decimal]) -> Decimal:
+    """Importe cubierto por pagos ya persistidos, con fallback legado."""
+    total = Decimal("0.00")
+    for indice, pago in enumerate(payments):
+        if pago.amount is not None:
+            total += Decimal(str(pago.amount))
+        elif indice < len(cuotas):
+            total += cuotas[indice]
+    return total
+
+
+def _materializar_legados(
+    payments: list[Payment], installment: int, total: Decimal
+) -> None:
+    """Fija `amount` en filas legadas antes de sumarles un pago nuevo.
+
+    Sin esto, un cobro parcial 1x..6x anterior a #148 quedaría con filas mixtas
+    (unas con monto y otras sin él) y `unpaid_qs` no podría sumar el saldo real.
+    """
+    cuotas = billing.installment_values(total, installment)
+    for indice, pago in enumerate(payments):
+        if pago.amount is None:
+            pago.amount = cuotas[indice] if indice < len(cuotas) else Decimal("0.00")
+
+
+def _plan_payments(
+    installment: int,
+    total: Decimal,
+    existing: list[Payment],
+    filas: list[PaymentRowIn],
+) -> list[tuple[PaymentRowIn, Decimal]]:
+    """Calcula en servidor el importe de cada pago y valida contra el saldo.
+
+    Sin `amount` explícito se conserva la cuota fija 1x..6x. Con `amount` el
+    pago es un abono libre: debe ser positivo y la suma cubierta no puede
+    superar el total del cobro — #148.
+    """
+    cuotas = billing.installment_values(total, installment)
+    cubierto = _covered_by_existing(existing, cuotas)
+    plan: list[tuple[PaymentRowIn, Decimal]] = []
+    for offset, fila in enumerate(filas):
+        indice = len(existing) + offset
+        if fila.amount is not None:
+            monto = billing.money(fila.amount)
+            if monto <= 0:
+                raise PaymentValidationError("El monto del pago debe ser mayor a cero.")
+        else:
+            if indice >= installment:
+                raise PaymentValidationError(
+                    "Las cuotas registradas no pueden superar las cuotas del cobro."
+                )
+            monto = cuotas[indice]
+        cubierto += monto
+        if cubierto > total:
+            raise PaymentValidationError(
+                "La suma de los pagos no puede superar el saldo pendiente del cobro."
+            )
+        plan.append((fila, monto))
+    return plan
 
 
 def lock_services(db: Session, service_ids: list[int]) -> None:
@@ -214,16 +301,26 @@ def build_payment(db: Session, payload: PaymentIn) -> PaymentRegister:
 
     costos = billing.service_costs(db, servicios)
     total = sum(costos.values(), Decimal("0.00"))
-    descuento = billing.money(payload.discount_or_increase or 0)
-    if abs(descuento) > total:
+    descuento = (
+        billing.money(payload.discount_or_increase)
+        if payload.discount_or_increase is not None
+        else Decimal("0.00")
+    )
+    ajustes: list[tuple[str, Decimal]] = []
+    for ajuste in payload.adjustments:
+        monto = billing.money(ajuste.amount)
+        if not ajuste.description:
+            raise PaymentValidationError("La descripción del ajuste no puede estar vacía.")
+        if monto == 0:
+            raise PaymentValidationError("El importe del ajuste no puede ser cero.")
+        ajustes.append((ajuste.description, monto))
+    total_ajustes = descuento + sum((monto for _desc, monto in ajustes), Decimal("0.00"))
+    if not ajustes and abs(descuento) > total:
         raise PaymentValidationError("El descuento/recargo no puede superar el total del cobro.")
-    total_final = total + descuento
+    total_final = total + total_ajustes
     if total_final < 0:
         raise PaymentValidationError("El total del cobro no puede ser negativo.")
-    if len(payload.payments) > payload.installment:
-        raise PaymentValidationError(
-            "Las cuotas registradas no pueden superar las cuotas del cobro."
-        )
+    plan_pagos = _plan_payments(payload.installment, total_final, [], payload.payments)
     metodos = {
         fila.payment_method_id: _get_method(db, fila.payment_method_id)
         for fila in payload.payments
@@ -238,13 +335,26 @@ def build_payment(db: Session, payload: PaymentIn) -> PaymentRegister:
 
     register = PaymentRegister(
         installment=payload.installment,
-        discount_or_increase=None if payload.discount_or_increase is None else descuento,
+        discount_or_increase=(
+            total_ajustes
+            if ajustes or payload.discount_or_increase is not None
+            else None
+        ),
         total=total_final,
         installment_value=billing.installment_value(total_final, payload.installment),
         note=payload.note,
     )
     db.add(register)
     db.flush()
+
+    for descripcion, monto in ajustes:
+        db.add(
+            PaymentAdjustment(
+                payment_register_id=register.id,
+                description=descripcion,
+                amount=monto,
+            )
+        )
 
     invoice: Invoice | None = None
     if not sin_timbrado:
@@ -276,6 +386,16 @@ def build_payment(db: Session, payload: PaymentIn) -> PaymentRegister:
                     total_price=costo,
                 )
             )
+        for descripcion, monto in ajustes:
+            db.add(
+                InvoiceLine(
+                    invoice_id=invoice.id,
+                    description=descripcion,
+                    quantity=Decimal("1.00"),
+                    unit_price=monto,
+                    total_price=monto,
+                )
+            )
         if descuento != 0:
             db.add(
                 InvoiceLine(
@@ -292,8 +412,8 @@ def build_payment(db: Session, payload: PaymentIn) -> PaymentRegister:
         servicio.payment_id = register.id
         servicio.invoice_id = invoice.id if invoice is not None else None
 
-    for fila in payload.payments:
-        _registrar_pago(db, register, fila)
+    for fila, monto in plan_pagos:
+        _registrar_pago(db, register, fila, amount=monto)
 
     db.flush()
     return register
@@ -531,17 +651,33 @@ def update_payment(
         if cached is not None:
             return JSONResponse(status_code=cached.status_code, content=cached.body)
 
+    plan_pagos: list[tuple[PaymentRowIn, Decimal]] = []
+    if payload.payments is not None:
+        # why: el lock de la cabecera serializa los PATCH, pero la relación
+        # cacheada puede venir de antes de la otra transacción; se relee con
+        # populate_existing para validar contra el saldo real — #148
+        existentes = list(
+            db.scalars(
+                select(Payment)
+                .where(Payment.payment_register_id == register.id)
+                .order_by(Payment.id)
+                .execution_options(populate_existing=True)
+            ).all()
+        )
+        total_register = Decimal(str(register.total))
+        _materializar_legados(existentes, register.installment, total_register)
+        plan_pagos = _plan_payments(
+            register.installment,
+            total_register,
+            existentes,
+            payload.payments,
+        )
+
     if payload.note is not None:
         register.note = payload.note
 
-    if payload.payments is not None:
-        existentes = len(register.payments)
-        if existentes + len(payload.payments) > register.installment:
-            raise PaymentValidationError(
-                "Las cuotas registradas no pueden superar las cuotas del cobro."
-            )
-        for fila in payload.payments:
-            _registrar_pago(db, register, fila)
+    for fila, monto in plan_pagos:
+        _registrar_pago(db, register, fila, amount=monto)
 
     try:
         # why: el flush asigna los ids de las cuotas y el refresh recarga la

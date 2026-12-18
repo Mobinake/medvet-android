@@ -2,17 +2,23 @@ package com.medvet.android.feature.payments
 
 import androidx.lifecycle.SavedStateHandle
 import com.medvet.android.R
+import com.medvet.android.data.remote.dto.PaymentAdjustmentDto
 import com.medvet.android.data.remote.dto.PaymentMethodDto
 import com.medvet.android.data.remote.dto.PaymentRegisterDto
 import com.medvet.android.data.remote.dto.PaymentRowDto
+import com.medvet.android.data.repository.ClinicConfigRepository
+import com.medvet.android.data.repository.EmailRepository
 import com.medvet.android.data.repository.PaymentRepository
 import com.medvet.android.feature.shell.PaymentDetailRoute
+import com.medvet.android.testing.FakeClientDao
 import com.medvet.android.testing.FakeMedVetApi
 import com.medvet.android.testing.FakePaymentDao
 import com.medvet.android.testing.httpError
 import com.medvet.android.testing.savedStateHandleFor
 import java.io.IOException
-import java.time.LocalDate
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -40,9 +46,11 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 @OptIn(ExperimentalCoroutinesApi::class)
 class PaymentDetailViewModelTest {
+    private val clock: Clock = Clock.fixed(Instant.parse("2026-12-18T12:00:00Z"), ZoneOffset.UTC)
     private val dispatcher = StandardTestDispatcher()
     private val api = FakeMedVetApi()
     private val dao = FakePaymentDao()
+    private val clients = FakeClientDao()
     private lateinit var repository: PaymentRepository
 
     @Before
@@ -86,9 +94,94 @@ class PaymentDetailViewModelTest {
         assertEquals(100, id)
         val row = body.payments?.single()
         assertEquals(1, row?.paymentMethodId)
-        assertEquals(LocalDate.now().toString(), row?.date)
+        assertEquals("2026-12-18", row?.date)
+        assertNull(row?.amount)
+        assertEquals("", row?.reference)
         assertNull(body.note)
         assertNull(viewModel.state.value.errorRes)
+    }
+
+    @Test
+    fun `carga ajustes, importe y referencia del detalle`() = runTest {
+        api.paymentResult = register(fullyPaid = false, payments = 1, installment = 1).copy(
+            total = "95000.00",
+            paidAmount = "40000.00",
+            pendingAmount = "55000.00",
+            payments = listOf(
+                PaymentRowDto(
+                    id = 1,
+                    paymentMethodId = 1,
+                    paymentMethodName = "Efectivo",
+                    date = "2026-12-11",
+                    amount = "40000.00",
+                    reference = "RC-1",
+                ),
+            ),
+            adjustments = listOf(
+                PaymentAdjustmentDto(1, "Promo lanzamiento", "-5000.00"),
+            ),
+        )
+        val viewModel = viewModel()
+        advanceUntilIdle()
+
+        val state = viewModel.state.value
+        assertFalse("un abono parcial no completa el cobro", state.fullyPaid)
+        assertEquals(0, state.remaining)
+        assertEquals("40000.00", state.installments.single().amount)
+        assertEquals("RC-1", state.installments.single().reference)
+        assertEquals("Promo lanzamiento", state.adjustments.single().description)
+        assertEquals("-5000.00", state.adjustments.single().amount)
+        assertEquals("55000.00", state.payment?.pendingAmount)
+    }
+
+    @Test
+    fun `registrar abono parcial envia monto y referencia aunque no queden cuotas`() = runTest {
+        api.paymentResult = register(fullyPaid = false, payments = 1, installment = 1).copy(
+            total = "95000.00",
+            paidAmount = "40000.00",
+            pendingAmount = "55000.00",
+            payments = listOf(
+                PaymentRowDto(1, 1, "Efectivo", "2026-12-11", amount = "40000.00"),
+            ),
+        )
+        val viewModel = viewModel()
+        advanceUntilIdle()
+        viewModel.onRegisterAmountChange("55000")
+        viewModel.onReferenceChange(" TRF-9 ")
+
+        viewModel.registerInstallment()
+        advanceUntilIdle()
+
+        val (id, body) = api.paymentUpdates.single()
+        assertEquals(100, id)
+        val row = body.payments?.single()
+        assertEquals("55000.00", row?.amount)
+        assertEquals("TRF-9", row?.reference)
+        assertEquals("2026-12-18", row?.date)
+        assertEquals("", viewModel.state.value.registerAmount)
+        assertEquals("", viewModel.state.value.reference)
+    }
+
+    @Test
+    fun `un abono mayor al saldo pendiente o invalido se rechaza`() = runTest {
+        api.paymentResult = register(fullyPaid = false, payments = 1, installment = 1).copy(
+            total = "95000.00",
+            paidAmount = "40000.00",
+            pendingAmount = "55000.00",
+        )
+        val viewModel = viewModel()
+        advanceUntilIdle()
+
+        viewModel.onRegisterAmountChange("60000")
+        viewModel.registerInstallment()
+        advanceUntilIdle()
+        assertEquals(R.string.payment_partial_exceeds, viewModel.state.value.errorRes)
+
+        viewModel.onRegisterAmountChange("abc")
+        viewModel.registerInstallment()
+        advanceUntilIdle()
+        assertEquals(R.string.payment_partial_invalid, viewModel.state.value.errorRes)
+        assertTrue(api.paymentUpdates.isEmpty())
     }
 
     @Test
@@ -136,8 +229,14 @@ class PaymentDetailViewModelTest {
 
     private fun viewModel(
         handle: SavedStateHandle = savedStateHandleFor(PaymentDetailRoute(paymentId = 100)),
-    ): PaymentDetailViewModel =
-        PaymentDetailViewModel(repository, handle)
+    ): PaymentDetailViewModel = PaymentDetailViewModel(
+        repository = repository,
+        savedStateHandle = handle,
+        emails = EmailRepository(api),
+        clients = clients,
+        clinicConfig = ClinicConfigRepository(api),
+        clock = clock,
+    )
 
     @Test
     fun `restaura la nota y el metodo del borrador al recrear el viewmodel`() = runTest {
@@ -148,6 +247,8 @@ class PaymentDetailViewModelTest {
         val handle = savedStateHandleFor(PaymentDetailRoute(paymentId = 100)).apply {
             set("draft_payment_detail_note", "borrador local")
             set("draft_payment_detail_method_id", 2)
+            set("draft_payment_detail_amount", "25000")
+            set("draft_payment_detail_reference", "TRF-7")
         }
 
         val viewModel = viewModel(handle)
@@ -156,6 +257,8 @@ class PaymentDetailViewModelTest {
         val state = viewModel.state.value
         assertEquals("borrador local", state.note)
         assertEquals(2, state.selectedMethodId ?: 0)
+        assertEquals("25000", state.registerAmount)
+        assertEquals("TRF-7", state.reference)
         assertEquals("nota original", state.payment?.note)
     }
 

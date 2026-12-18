@@ -82,6 +82,12 @@ data class PaymentDetailRoute(val paymentId: Int)
 data object InvoiceSeriesRoute
 
 @Serializable
+data object EmailHistoryRoute
+
+@Serializable
+data object FinanceRoute
+
+@Serializable
 data object StockRoute
 
 @Serializable

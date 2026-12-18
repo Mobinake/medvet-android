@@ -4,6 +4,7 @@ import com.medvet.android.core.exports.CLIENTS_CSV_FALLBACK
 import com.medvet.android.core.exports.MAX_EXPORT_BYTES
 import com.medvet.android.core.exports.PRODUCTS_CSV_FALLBACK
 import com.medvet.android.core.exports.csvExportFileName
+import com.medvet.android.core.exports.financeCsvFallback
 import com.medvet.android.core.network.toApiFailure
 import com.medvet.android.data.remote.ExportApi
 import java.io.File
@@ -31,6 +32,10 @@ class CsvExportRepository(
     suspend fun exportClients(): Result<File> = download(CLIENTS_CSV_FALLBACK) { api.clientsCsv() }
 
     suspend fun exportProducts(): Result<File> = download(PRODUCTS_CSV_FALLBACK) { api.productsCsv() }
+
+    /** Reportes contables de finanzas anuales: `income`, `payment-methods` o `debtors` — #145. */
+    suspend fun exportFinance(report: String, year: Int): Result<File> =
+        download(financeCsvFallback(report, year)) { api.financeCsv(report, year) }
 
     private suspend fun download(
         fallbackName: String,

@@ -6,6 +6,7 @@ import com.medvet.android.core.datastore.AgendaPreferencesStorage
 import com.medvet.android.core.datastore.ServerUrlStorage
 import com.medvet.android.core.session.AuthGateway
 import com.medvet.android.core.session.SessionState
+import com.medvet.android.core.session.SignupData
 import com.medvet.android.core.session.StoredSession
 import com.medvet.android.core.sync.SyncStateStore
 import com.medvet.android.core.sync.SyncTrigger
@@ -41,6 +42,13 @@ import com.medvet.android.data.remote.dto.BreedDto
 import com.medvet.android.data.remote.dto.ChangePasswordRequestDto
 import com.medvet.android.data.remote.dto.ClinicConfigDto
 import com.medvet.android.data.remote.dto.ClinicConfigUpdateDto
+import com.medvet.android.data.remote.dto.EmailLogDto
+import com.medvet.android.data.remote.dto.EmailLogPageDto
+import com.medvet.android.data.remote.dto.SmtpConfigUpdateDto
+import com.medvet.android.data.remote.dto.SmtpTestDto
+import com.medvet.android.data.remote.dto.SmtpTestResultDto
+import okhttp3.RequestBody
+import okio.Buffer
 import com.medvet.android.data.remote.dto.DashboardSummaryDto
 import com.medvet.android.data.remote.dto.ClientDeleteCheckDto
 import com.medvet.android.data.remote.dto.ClientDto
@@ -51,8 +59,11 @@ import com.medvet.android.data.remote.dto.LoginRequestDto
 import com.medvet.android.data.remote.dto.MeDto
 import com.medvet.android.data.remote.dto.PulseDto
 import com.medvet.android.data.remote.dto.RefreshRequestDto
+import com.medvet.android.data.remote.dto.SignupRequestDto
+import com.medvet.android.data.remote.dto.SignupStatusDto
 import com.medvet.android.data.remote.dto.SearchResultDto
 import com.medvet.android.data.remote.dto.SpecieDto
+import com.medvet.android.data.remote.dto.TodoListDto
 import com.medvet.android.data.remote.dto.TokenResponseDto
 import com.medvet.android.data.remote.dto.UserCreateDto
 import com.medvet.android.data.remote.dto.UserDto
@@ -70,7 +81,12 @@ import com.medvet.android.data.remote.dto.PaymentRegisterDto
 import com.medvet.android.data.remote.dto.PaymentRowDto
 import com.medvet.android.data.remote.dto.PaymentServiceDto
 import com.medvet.android.data.remote.dto.PaymentUpdateDto
+import com.medvet.android.data.remote.dto.FinanceActivityDto
+import com.medvet.android.data.remote.dto.FinanceMonthDto
+import com.medvet.android.data.remote.dto.FinancePeriodDto
+import com.medvet.android.data.remote.dto.FinanceSummaryDto
 import com.medvet.android.data.remote.dto.UnpaidServiceDto
+import com.medvet.android.data.local.PaymentAdjustmentEntity
 import com.medvet.android.data.local.PaymentDao
 import com.medvet.android.data.local.PaymentInstallmentEntity
 import com.medvet.android.data.local.PaymentMethodEntity
@@ -118,6 +134,23 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import retrofit2.HttpException
+
+data class EmailSendCall(
+    val idempotencyKey: String,
+    val toEmail: String,
+    val subject: String,
+    val body: String,
+    val kind: String,
+    val hasAttachment: Boolean,
+    val attachmentHeader: String?,
+)
+
+data class EmailQuery(
+    val status: String?,
+    val kind: String?,
+    val limit: Int,
+    val offset: Int,
+)
 
 fun httpError(
     code: Int,
@@ -260,6 +293,14 @@ class FakeMedVetApi : MedVetApi {
     var loginError: Throwable? = null
     var loginCalls = 0
 
+    var signupStatusOpen: Boolean = false
+    var signupStatusError: Throwable? = null
+    var signupStatusCalls = 0
+    var signupError: Throwable? = null
+    var signupCalls = 0
+    val signupBodies = mutableListOf<SignupRequestDto>()
+    var signupResponse: TokenResponseDto? = null
+
     var logoutCalls = 0
     val logoutTokens = mutableListOf<String>()
 
@@ -270,6 +311,21 @@ class FakeMedVetApi : MedVetApi {
     var clinicConfigError: Throwable? = null
     var clinicUpdateError: Throwable? = null
     var lastClinicUpdate: ClinicConfigUpdateDto? = null
+    var smtpUpdateError: Throwable? = null
+    var lastSmtpUpdate: SmtpConfigUpdateDto? = null
+    var testSmtpError: Throwable? = null
+    var testSmtpResult: SmtpTestResultDto = SmtpTestResultDto()
+    val testSmtpCalls = mutableListOf<SmtpTestDto?>()
+    var emailSendError: Throwable? = null
+    var emailSendResult: EmailLogDto = defaultEmailLog()
+    val emailSendCalls = mutableListOf<EmailSendCall>()
+    var emailLogsPage: EmailLogPageDto = EmailLogPageDto()
+    var emailLogsError: Throwable? = null
+    val emailQueries = mutableListOf<EmailQuery>()
+
+    var todosResult: TodoListDto = TodoListDto()
+    var todosError: Throwable? = null
+    var todosCalls = 0
 
     var usersPage: UserPageDto = UserPageDto(emptyList(), 0, 50, 0)
     var usersError: Throwable? = null
@@ -314,6 +370,23 @@ class FakeMedVetApi : MedVetApi {
         return TokenResponseDto("access", "refresh", user = defaultUser(body.username))
     }
 
+    override suspend fun signupStatus(): SignupStatusDto {
+        signupStatusCalls += 1
+        signupStatusError?.let { throw it }
+        return SignupStatusDto(signupOpen = signupStatusOpen)
+    }
+
+    override suspend fun signup(body: SignupRequestDto): TokenResponseDto {
+        signupCalls += 1
+        signupBodies += body
+        signupError?.let { throw it }
+        return signupResponse ?: TokenResponseDto(
+            accessToken = "access-signup",
+            refreshToken = "refresh-signup",
+            user = defaultUser(body.username),
+        )
+    }
+
     override suspend fun logout(body: RefreshRequestDto) {
         logoutCalls += 1
         logoutTokens += body.refreshToken
@@ -332,8 +405,98 @@ class FakeMedVetApi : MedVetApi {
     override suspend fun updateClinicConfig(body: ClinicConfigUpdateDto): ClinicConfigDto {
         lastClinicUpdate = body
         clinicUpdateError?.let { throw it }
-        return clinicConfig.copy(pagination = body.pagination ?: clinicConfig.pagination)
+        return clinicConfig.copy(
+            currencySymbol = body.currencySymbol ?: clinicConfig.currencySymbol,
+            pagination = body.pagination ?: clinicConfig.pagination,
+            documentFooter = body.documentFooter ?: clinicConfig.documentFooter,
+            commercialName = body.commercialName,
+            legalName = body.legalName,
+            taxId = body.taxId,
+            address = body.address,
+            phone = body.phone,
+            whatsapp = body.whatsapp,
+            contactEmail = body.contactEmail,
+            bankName = body.bankName,
+            bankAccountName = body.bankAccountName,
+            bankAccountNumber = body.bankAccountNumber,
+            bankIban = body.bankIban,
+            bankAlias = body.bankAlias,
+        )
     }
+
+    override suspend fun todos(): TodoListDto {
+        todosCalls += 1
+        todosError?.let { throw it }
+        return todosResult
+    }
+
+    override suspend fun updateSmtpConfig(body: SmtpConfigUpdateDto): ClinicConfigDto {
+        lastSmtpUpdate = body
+        smtpUpdateError?.let { throw it }
+        val configured = when {
+            body.smtpPassword.isNullOrEmpty() && body.smtpPassword == "" -> false
+            body.smtpPassword != null -> true
+            else -> clinicConfig.smtpPasswordConfigured
+        }
+        return clinicConfig.copy(
+            smtpHost = body.smtpHost,
+            smtpPort = body.smtpPort,
+            smtpEncryption = body.smtpEncryption,
+            smtpUser = body.smtpUser,
+            smtpPasswordConfigured = configured,
+            smtpFromEmail = body.smtpFromEmail,
+            smtpReplyToEmail = body.smtpReplyToEmail,
+        )
+    }
+
+    override suspend fun testSmtp(body: SmtpTestDto): SmtpTestResultDto {
+        testSmtpCalls += body
+        testSmtpError?.let { throw it }
+        return testSmtpResult
+    }
+
+    override suspend fun sendEmail(
+        idempotencyKey: String,
+        toEmail: RequestBody,
+        subject: RequestBody,
+        body: RequestBody,
+        kind: RequestBody,
+        file: MultipartBody.Part?,
+    ): EmailLogDto {
+        val to = toEmail.readText()
+        val subjectText = subject.readText()
+        val bodyText = body.readText()
+        val kindText = kind.readText()
+        emailSendCalls += EmailSendCall(
+            idempotencyKey = idempotencyKey,
+            toEmail = to,
+            subject = subjectText,
+            body = bodyText,
+            kind = kindText,
+            hasAttachment = file != null,
+            attachmentHeader = file?.headers?.get("Content-Disposition"),
+        )
+        emailSendError?.let { throw it }
+        return emailSendResult.copy(
+            toEmail = to,
+            subject = subjectText,
+            body = bodyText,
+            kind = kindText,
+        )
+    }
+
+    override suspend fun emails(
+        status: String?,
+        kind: String?,
+        limit: Int,
+        offset: Int,
+    ): EmailLogPageDto {
+        emailQueries += EmailQuery(status, kind, limit, offset)
+        emailLogsError?.let { throw it }
+        return emailLogsPage
+    }
+
+    private fun RequestBody.readText(): String = Buffer().also { writeTo(it) }.readUtf8()
 
     override suspend fun users(
         query: String?,
@@ -515,6 +678,19 @@ class FakeMedVetApi : MedVetApi {
     val updatedInvoiceSeries = mutableListOf<Pair<Int, InvoiceSeriePatchDto>>()
     val deletedInvoiceSeries = mutableListOf<Int>()
 
+    var financeActivity: FinanceActivityDto = FinanceActivityDto(
+        year = 2026,
+        months = (1..12).map { FinanceMonthDto(month = it) },
+    )
+    var financeActivityError: Throwable? = null
+    val financeActivityYears = mutableListOf<Int>()
+
+    var financeSummary: FinanceSummaryDto = FinanceSummaryDto(
+        period = FinancePeriodDto(year = 2026, month = 1),
+    )
+    var financeSummaryError: Throwable? = null
+    val financeSummaryQueries = mutableListOf<Pair<Int?, Int?>>()
+
     override suspend fun unpaidServices(
         dateFrom: String?,
         dateTo: String?,
@@ -588,6 +764,18 @@ class FakeMedVetApi : MedVetApi {
     override suspend fun deleteInvoiceSerie(id: Int) {
         deletedInvoiceSeries += id
         deleteInvoiceSerieError?.let { throw it }
+    }
+
+    override suspend fun financeSummary(year: Int?, month: Int?): FinanceSummaryDto {
+        financeSummaryQueries += year to month
+        financeSummaryError?.let { throw it }
+        return financeSummary
+    }
+
+    override suspend fun financeActivity(year: Int): FinanceActivityDto {
+        financeActivityYears += year
+        financeActivityError?.let { throw it }
+        return financeActivity.copy(year = year)
     }
 
     override suspend fun whatsappReminders(
@@ -795,11 +983,15 @@ class FakeMedVetApi : MedVetApi {
             clientName = "Ana Vera",
             installment = 1,
             total = "100000.00",
+            paidAmount = "100000.00",
+            pendingAmount = "0.00",
             installmentValue = "100000.00",
             installmentValues = listOf("100000.00"),
             fullyPaid = true,
             invoice = InvoiceDto(id = 1, number = "001-0000001", totalAmount = "100000.00"),
-            payments = listOf(PaymentRowDto(1, 1, "Efectivo", "2026-12-11")),
+            payments = listOf(
+                PaymentRowDto(1, 1, "Efectivo", "2026-12-11", amount = "100000.00"),
+            ),
             services = listOf(
                 PaymentServiceDto(10, "consultation", "2026-12-10", 5, "Firulais", "100000.00"),
             ),
@@ -817,6 +1009,23 @@ class FakeMedVetApi : MedVetApi {
             validUntil = "2026-12-31",
             active = true,
         )
+
+        fun defaultEmailLog(
+            id: Int = 1,
+            status: String = "sent",
+            error: String? = null,
+        ) = EmailLogDto(
+            id = id,
+            createdById = 1,
+            toEmail = "cliente@medvet.local",
+            subject = "Documento",
+            body = "",
+            kind = "document",
+            status = status,
+            error = error,
+            sentAt = if (status == "sent") "2026-12-18T10:00:00Z" else null,
+            createdAt = "2026-12-18T10:00:00Z",
+        )
     }
 }
 
@@ -826,12 +1035,26 @@ class FakeAuthGateway : AuthGateway {
     var changePasswordCalls = 0
     var logoutCalls = 0
     var overriddenUrl: String? = null
+    var signupOpenResult: Result<Boolean> = Result.success(false)
+    var signupResult: Result<Unit> = Result.success(Unit)
+    var signupOpenCalls = 0
+    val signupAttempts = mutableListOf<SignupData>()
 
     override val state: MutableStateFlow<SessionState> = MutableStateFlow(SessionState.LoggedOut)
 
     override suspend fun bootstrap() = Unit
 
     override suspend fun login(username: String, password: String): Result<Unit> = Result.success(Unit)
+
+    override suspend fun signupOpen(): Result<Boolean> {
+        signupOpenCalls += 1
+        return signupOpenResult
+    }
+
+    override suspend fun signup(data: SignupData): Result<Unit> {
+        signupAttempts += data
+        return signupResult
+    }
 
     override suspend fun logout() {
         logoutCalls += 1
@@ -1371,12 +1594,14 @@ class FakePaymentDao : PaymentDao {
     val unpaid = mutableListOf<UnpaidServiceEntity>()
     val payments = mutableMapOf<Int, PaymentRegisterEntity>()
     val installments = mutableMapOf<Int, MutableList<PaymentInstallmentEntity>>()
+    val adjustments = mutableMapOf<Int, MutableList<PaymentAdjustmentEntity>>()
     val services = mutableMapOf<Int, MutableList<PaymentServiceEntity>>()
 
     private val methodsFlow = MutableStateFlow<List<PaymentMethodEntity>>(emptyList())
     private val unpaidFlow = MutableStateFlow<List<UnpaidServiceEntity>>(emptyList())
     private val paymentsFlow = MutableStateFlow<Map<Int, PaymentRegisterEntity>>(emptyMap())
     private val installmentsFlow = MutableStateFlow<Map<Int, List<PaymentInstallmentEntity>>>(emptyMap())
+    private val adjustmentsFlow = MutableStateFlow<Map<Int, List<PaymentAdjustmentEntity>>>(emptyMap())
     private val servicesFlow = MutableStateFlow<Map<Int, List<PaymentServiceEntity>>>(emptyMap())
 
     private fun publishMethods() {
@@ -1393,6 +1618,10 @@ class FakePaymentDao : PaymentDao {
 
     private fun publishInstallments() {
         installmentsFlow.value = installments.mapValues { it.value.toList() }
+    }
+
+    private fun publishAdjustments() {
+        adjustmentsFlow.value = adjustments.mapValues { it.value.toList() }
     }
 
     private fun publishServices() {
@@ -1461,6 +1690,9 @@ class FakePaymentDao : PaymentDao {
     override fun observeInstallments(paymentId: Int): Flow<List<PaymentInstallmentEntity>> =
         installmentsFlow.map { it[paymentId].orEmpty() }
 
+    override fun observeAdjustments(paymentId: Int): Flow<List<PaymentAdjustmentEntity>> =
+        adjustmentsFlow.map { it[paymentId].orEmpty() }
+
     override fun observePaymentServices(paymentId: Int): Flow<List<PaymentServiceEntity>> =
         servicesFlow.map { it[paymentId].orEmpty() }
 
@@ -1474,6 +1706,18 @@ class FakePaymentDao : PaymentDao {
             installments.getOrPut(item.paymentId) { mutableListOf() }.add(item)
         }
         publishInstallments()
+    }
+
+    override suspend fun clearAdjustments(paymentId: Int) {
+        adjustments.remove(paymentId)
+        publishAdjustments()
+    }
+
+    override suspend fun insertAdjustments(items: List<PaymentAdjustmentEntity>) {
+        items.forEach { item ->
+            adjustments.getOrPut(item.paymentId) { mutableListOf() }.add(item)
+        }
+        publishAdjustments()
     }
 
     override suspend fun clearPaymentServices(paymentId: Int) {

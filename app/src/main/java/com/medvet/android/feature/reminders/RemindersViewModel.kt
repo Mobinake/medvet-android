@@ -4,8 +4,13 @@ import androidx.annotation.StringRes
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.medvet.android.R
 import com.medvet.android.core.sync.SyncTrigger
+import com.medvet.android.data.local.ClientDao
 import com.medvet.android.data.remote.MedVetApi
+import com.medvet.android.data.repository.ClinicConfigRepository
+import com.medvet.android.data.repository.EmailRepository
+import com.medvet.android.domain.model.EmailLog
 import com.medvet.android.ui.messageRes
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -24,6 +29,10 @@ data class RemindersUiState(
     val invalidDays: Boolean = false,
     val openedOwnerIds: Set<Int> = emptySet(),
     @StringRes val errorRes: Int? = null,
+    val emailReadyOwnerIds: Set<Int> = emptySet(),
+    val emailSendingOwnerId: Int? = null,
+    val emailSentOwnerId: Int? = null,
+    @StringRes val emailErrorRes: Int? = null,
 )
 
 @HiltViewModel
@@ -31,6 +40,9 @@ class RemindersViewModel @Inject constructor(
     private val api: MedVetApi,
     private val savedStateHandle: SavedStateHandle,
     private val sync: SyncTrigger,
+    private val emails: EmailRepository,
+    private val clients: ClientDao,
+    private val clinicConfig: ClinicConfigRepository,
 ) : ViewModel() {
     private val _state = MutableStateFlow(
         // why: los filtros deben sobrevivir la muerte del proceso — #49
@@ -88,16 +100,72 @@ class RemindersViewModel @Inject constructor(
         viewModelScope.launch {
             runCatching { api.whatsappReminders(booster, unpaid) }.fold(
                 onSuccess = { dto ->
+                    val bundle = RemindersBundle.from(dto)
                     _state.update {
                         it.copy(
-                            bundle = RemindersBundle.from(dto),
+                            bundle = bundle,
                             loading = false,
                             loaded = true,
                         )
                     }
+                    refreshEmailRecipients(bundle.reminders)
                 },
                 onFailure = { error ->
                     _state.update { it.copy(loading = false, errorRes = error.messageRes()) }
+                },
+            )
+        }
+    }
+
+    private suspend fun refreshEmailRecipients(reminders: List<WhatsAppReminder>) {
+        val smtpConfigured = clinicConfig.load().getOrNull()?.smtpConfigured == true
+        if (!smtpConfigured) {
+            _state.update { it.copy(emailReadyOwnerIds = emptySet()) }
+            return
+        }
+        val ready = reminders.mapNotNull { reminder ->
+            val email = clients.findByServerId(reminder.ownerId)?.email?.trim()
+            if (email.isNullOrBlank()) null else reminder.ownerId
+        }.toSet()
+        _state.update { it.copy(emailReadyOwnerIds = ready) }
+    }
+
+    /** Envia el recordatorio por correo al cliente local vinculado al ownerId del recordatorio. */
+    fun sendReminderEmail(reminder: WhatsAppReminder, subject: String, body: String) {
+        if (_state.value.emailSendingOwnerId != null) return
+        if (reminder.ownerId !in _state.value.emailReadyOwnerIds) {
+            _state.update { it.copy(emailErrorRes = R.string.email_no_recipient) }
+            return
+        }
+        _state.update {
+            it.copy(
+                emailSendingOwnerId = reminder.ownerId,
+                emailSentOwnerId = null,
+                emailErrorRes = null,
+            )
+        }
+        viewModelScope.launch {
+            val toEmail = clients.findByServerId(reminder.ownerId)?.email?.trim()
+            if (toEmail.isNullOrBlank()) {
+                _state.update {
+                    it.copy(emailSendingOwnerId = null, emailErrorRes = R.string.email_no_recipient)
+                }
+                return@launch
+            }
+            emails.send(toEmail, subject, body, EmailLog.KIND_NOTICE).fold(
+                onSuccess = { log ->
+                    _state.update {
+                        if (log.isSent) {
+                            it.copy(emailSendingOwnerId = null, emailSentOwnerId = reminder.ownerId)
+                        } else {
+                            it.copy(emailSendingOwnerId = null, emailErrorRes = R.string.email_send_failed)
+                        }
+                    }
+                },
+                onFailure = { error ->
+                    _state.update {
+                        it.copy(emailSendingOwnerId = null, emailErrorRes = error.messageRes())
+                    }
                 },
             )
         }

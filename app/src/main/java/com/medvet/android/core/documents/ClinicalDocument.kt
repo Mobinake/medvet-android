@@ -5,6 +5,7 @@ import com.medvet.android.data.local.ClientEntity
 import com.medvet.android.data.local.ConsultationEntity
 import com.medvet.android.data.local.ExamEntity
 import com.medvet.android.data.local.TimelineRow
+import com.medvet.android.domain.model.ClinicProfile
 import java.text.Normalizer
 import java.time.LocalDate
 import java.util.Locale
@@ -28,6 +29,7 @@ data class DocumentHeader(
     val title: String,
     val issuedOn: String,
     val logoUrl: String? = null,
+    val clinicDetails: List<String> = emptyList(),
 )
 
 data class ClinicalDocument(
@@ -64,11 +66,47 @@ data class DocumentLabels(
     val noteField: String = "Nota",
     val emptyIndications: String = "Sin indicaciones registradas.",
     val emptyHistory: String = "Sin servicios registrados.",
+    val legalNameField: String = "Razón social",
+    val taxIdField: String = "RUC",
+    val addressField: String = "Dirección",
+    val whatsappField: String = "WhatsApp",
 )
 
 const val HISTORY_FILE_PREFIX = "historia-clinica"
 const val PRESCRIPTION_FILE_PREFIX = "receta"
 const val EXAM_REQUEST_FILE_PREFIX = "solicitud-examenes"
+
+/** Nombre visible de la clinica: comercial si existe, si no la razon social. */
+fun clinicDisplayName(profile: ClinicProfile): String =
+    profile.commercialName.trim().ifBlank { profile.legalName.trim() }
+
+/**
+ * Lineas del encabezado con los datos fiscales y de contacto de la clinica.
+ * why: el encabezado del PDF debe mostrar el perfil institucional configurado — #147
+ */
+fun clinicHeaderDetails(
+    profile: ClinicProfile,
+    displayName: String = clinicDisplayName(profile),
+    labels: DocumentLabels = DocumentLabels(),
+): List<String> = buildList {
+    val legalName = profile.legalName.trim()
+    if (legalName.isNotBlank() && legalName != displayName) {
+        add("${labels.legalNameField}: $legalName")
+    }
+    val fiscal = buildList {
+        profile.taxId.trim().takeIf { it.isNotBlank() }?.let { add("${labels.taxIdField}: $it") }
+        profile.address.trim().takeIf { it.isNotBlank() }?.let { add("${labels.addressField}: $it") }
+    }
+    if (fiscal.isNotEmpty()) add(fiscal.joinToString(" · "))
+    val contact = buildList {
+        profile.phone.trim().takeIf { it.isNotBlank() }?.let { add("${labels.phoneField}: $it") }
+        profile.whatsApp.trim().takeIf { it.isNotBlank() }?.let { add("${labels.whatsappField}: $it") }
+        profile.contactEmail.trim().takeIf { it.isNotBlank() }?.let {
+            add("${labels.emailField}: $it")
+        }
+    }
+    if (contact.isNotEmpty()) add(contact.joinToString(" · "))
+}
 
 private const val KIND_CONSULTATION = "consultation"
 private const val KIND_VACCINE = "vaccine"
@@ -85,6 +123,7 @@ fun historyDocument(
     logoUrl: String? = null,
     issuedOn: LocalDate = LocalDate.now(),
     labels: DocumentLabels = DocumentLabels(),
+    clinicDetails: List<String> = emptyList(),
 ): ClinicalDocument {
     val sections = mutableListOf<DocumentSection>()
     sections += animalSection(animal, species, breed, labels)
@@ -108,7 +147,13 @@ fun historyDocument(
     }
 
     return ClinicalDocument(
-        header = DocumentHeader(clinicName, labels.historyTitle, issuedOn.toString(), logoUrl),
+        header = DocumentHeader(
+            clinicName,
+            labels.historyTitle,
+            issuedOn.toString(),
+            logoUrl,
+            clinicDetails,
+        ),
         sections = sections,
         footer = footer,
         fileName = documentFileName(HISTORY_FILE_PREFIX, animal.name, animal.localId, issuedOn),
@@ -127,6 +172,7 @@ fun prescriptionDocument(
     logoUrl: String? = null,
     issuedOn: LocalDate = LocalDate.now(),
     labels: DocumentLabels = DocumentLabels(),
+    clinicDetails: List<String> = emptyList(),
 ): ClinicalDocument {
     val sections = mutableListOf<DocumentSection>()
     sections += animalSection(animal, species, breed, labels)
@@ -150,7 +196,13 @@ fun prescriptionDocument(
     )
 
     return ClinicalDocument(
-        header = DocumentHeader(clinicName, labels.prescriptionTitle, issuedOn.toString(), logoUrl),
+        header = DocumentHeader(
+            clinicName,
+            labels.prescriptionTitle,
+            issuedOn.toString(),
+            logoUrl,
+            clinicDetails,
+        ),
         sections = sections,
         footer = footer,
         fileName = documentFileName(PRESCRIPTION_FILE_PREFIX, animal.name, animal.localId, issuedOn),
@@ -171,6 +223,7 @@ fun examRequestDocument(
     logoUrl: String? = null,
     issuedOn: LocalDate = LocalDate.now(),
     labels: DocumentLabels = DocumentLabels(),
+    clinicDetails: List<String> = emptyList(),
 ): ClinicalDocument {
     val sections = mutableListOf<DocumentSection>()
     sections += animalSection(animal, species, breed, labels)
@@ -186,7 +239,13 @@ fun examRequestDocument(
     )
 
     return ClinicalDocument(
-        header = DocumentHeader(clinicName, labels.examRequestTitle, issuedOn.toString(), logoUrl),
+        header = DocumentHeader(
+            clinicName,
+            labels.examRequestTitle,
+            issuedOn.toString(),
+            logoUrl,
+            clinicDetails,
+        ),
         sections = sections,
         footer = footer,
         fileName = documentFileName(EXAM_REQUEST_FILE_PREFIX, animal.name, animal.localId, issuedOn),

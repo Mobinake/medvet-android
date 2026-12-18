@@ -9,7 +9,9 @@ import com.medvet.android.data.local.AppointmentEntity
 import com.medvet.android.data.local.PendingSyncOpEntity
 import com.medvet.android.data.repository.AnimalRepository
 import com.medvet.android.data.repository.AppointmentRepository
+import com.medvet.android.data.repository.OnboardingTodoRepository
 import com.medvet.android.domain.model.AppointmentStatus
+import com.medvet.android.domain.model.OnboardingTodo
 import com.medvet.android.domain.model.Permissions
 import com.medvet.android.domain.model.UserAccount
 import com.medvet.android.domain.model.UserRole
@@ -66,6 +68,18 @@ data class DashboardNextItem(
     val status: String,
 )
 
+enum class DashboardTodoTarget { SETTINGS, INVOICE_SERIES, USERS }
+
+fun dashboardTodoTarget(key: String): DashboardTodoTarget? = when (key) {
+    "clinic_profile", "catalogs" -> DashboardTodoTarget.SETTINGS
+    "invoice_series" -> DashboardTodoTarget.INVOICE_SERIES
+    "professionals" -> DashboardTodoTarget.USERS
+    else -> null
+}
+
+private fun canViewOnboardingTodos(user: UserAccount): Boolean =
+    user.role == UserRole.ADMIN || user.role == UserRole.ADMINISTRACION
+
 data class DashboardUiState(
     val date: LocalDate = LocalDate.now(),
     val today: LocalDate = LocalDate.now(),
@@ -79,6 +93,7 @@ data class DashboardUiState(
     val canView: Boolean = false,
     val canAdd: Boolean = false,
     val canChange: Boolean = false,
+    val todos: List<OnboardingTodo> = emptyList(),
 ) {
     companion object {
         const val TOTAL_KEY = "total"
@@ -90,6 +105,7 @@ private data class Viewer(
     val canAdd: Boolean = false,
     val canChange: Boolean = false,
     val professionalId: Int? = null,
+    val canViewTodos: Boolean = false,
 )
 
 private data class DayQuery(val date: LocalDate, val nowMillis: Long, val viewer: Viewer)
@@ -112,10 +128,12 @@ class DashboardViewModel @Inject constructor(
     // real de ejecucion (el test fallaba entre las 00:00 y las 08:00) — #94
     private val clock: Clock,
     private val connectivity: ConnectivityObserver,
+    private val todoRepository: OnboardingTodoRepository,
 ) : ViewModel() {
     private val dateEpochDay = savedStateHandle.getStateFlow(KEY_DATE, LocalDate.now(clock).toEpochDay())
     private val nowMillis = MutableStateFlow(clock.millis())
     private val viewer = MutableStateFlow(Viewer())
+    private val pendingTodos = MutableStateFlow<List<OnboardingTodo>>(emptyList())
     private val _refreshing = MutableStateFlow(false)
     val refreshing: StateFlow<Boolean> = _refreshing
 
@@ -145,15 +163,29 @@ class DashboardViewModel @Inject constructor(
                     offline = !online,
                 )
             }
+        }.combine(pendingTodos) { state, todos ->
+            state.copy(todos = todos)
         }.stateIn(viewModelScope, SharingStarted.Eagerly, DashboardUiState())
 
     fun applyUser(user: UserAccount) {
+        val canViewTodos = canViewOnboardingTodos(user)
         viewer.value = Viewer(
             canView = user.hasPermission(Permissions.APPOINTMENT_VIEW),
             canAdd = user.hasPermission(Permissions.APPOINTMENT_ADD),
             canChange = user.hasPermission(Permissions.APPOINTMENT_CHANGE),
             professionalId = user.id.takeIf { user.role == UserRole.VETERINARIO },
+            canViewTodos = canViewTodos,
         )
+        if (canViewTodos) loadTodos() else pendingTodos.value = emptyList()
+    }
+
+    fun loadTodos() {
+        if (!viewer.value.canViewTodos) return
+        viewModelScope.launch {
+            todoRepository.load().onSuccess { items ->
+                pendingTodos.value = items.filterNot { it.completed }
+            }
+        }
     }
 
     fun refresh() {
@@ -178,6 +210,11 @@ class DashboardViewModel @Inject constructor(
             _refreshing.value = true
             try {
                 repository.refresh()
+                if (viewer.value.canViewTodos) {
+                    todoRepository.load().onSuccess { items ->
+                        pendingTodos.value = items.filterNot { it.completed }
+                    }
+                }
             } finally {
                 _refreshing.value = false
             }

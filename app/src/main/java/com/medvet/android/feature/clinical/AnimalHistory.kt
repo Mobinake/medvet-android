@@ -179,7 +179,13 @@ fun AnimalHistorySection(
     val detail by viewModel.detail.collectAsStateWithLifecycle()
     val shareState by shareViewModel.state.collectAsStateWithLifecycle()
     val preview by shareViewModel.preview.collectAsStateWithLifecycle()
+    val emailReady by shareViewModel.emailReady.collectAsStateWithLifecycle()
+    val emailState by shareViewModel.email.collectAsStateWithLifecycle()
     val context = LocalContext.current
+
+    LaunchedEffect(animalLocalId) {
+        shareViewModel.refreshEmailAvailability(animalLocalId)
+    }
 
     // why: el PDF se genera en background y, apenas está listo, se abre el chooser del sistema — #17
     LaunchedEffect(shareState.file) {
@@ -226,6 +232,14 @@ fun AnimalHistorySection(
             ) {
                 Text(stringResource(R.string.document_history_share))
             }
+            if (emailReady) {
+                OutlinedButton(
+                    onClick = { shareViewModel.emailHistory(animalLocalId) },
+                    enabled = !emailState.loading,
+                ) {
+                    Text(stringResource(R.string.email_send_action))
+                }
+            }
         }
         if (shareState.loading) {
             Text(
@@ -234,6 +248,22 @@ fun AnimalHistorySection(
             )
         }
         shareState.errorRes?.let { errorRes ->
+            Text(stringResource(errorRes), color = MaterialTheme.colorScheme.error)
+        }
+        if (emailState.loading) {
+            Text(
+                stringResource(R.string.email_sending),
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        if (emailState.sent) {
+            Text(
+                stringResource(R.string.email_sent),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+        emailState.errorRes?.let { errorRes ->
             Text(stringResource(errorRes), color = MaterialTheme.colorScheme.error)
         }
         if (canViewBoosters) {
@@ -289,6 +319,7 @@ fun AnimalHistorySection(
         ClinicalDetailSheet(
             state = detail,
             preview = preview,
+            canEmail = emailReady,
             onDismiss = {
                 viewModel.closeDetail()
                 shareViewModel.resetPreview()
@@ -307,6 +338,14 @@ fun AnimalHistorySection(
             onShareExamRequest = { localId ->
                 viewModel.closeDetail()
                 shareViewModel.shareExamRequest(localId)
+            },
+            onEmailPrescription = { localId ->
+                viewModel.closeDetail()
+                shareViewModel.emailPrescription(localId)
+            },
+            onEmailExamRequest = { localId ->
+                viewModel.closeDetail()
+                shareViewModel.emailExamRequest(localId)
             },
         )
     }

@@ -3,6 +3,7 @@ package com.medvet.android.core.session
 import com.medvet.android.core.network.ApiEndpoint
 import com.medvet.android.core.network.ApiFailure
 import com.medvet.android.core.network.SessionTokens
+import com.medvet.android.data.remote.dto.TokenResponseDto
 import com.medvet.android.testing.FakeMedVetApi
 import com.medvet.android.testing.FakeSessionDataWiper
 import com.medvet.android.testing.FakeSyncTrigger
@@ -131,6 +132,18 @@ class SessionRepositoryTest {
     }
 
     @Test
+    fun `signupStatus con signup abierto devuelve true`() = runTest(dispatcher) {
+        plainApi.signupStatusOpen = true
+        val repository = repository()
+
+        val result = repository.signupOpen()
+        advanceUntilIdle()
+
+        assertEquals(true, result.getOrNull())
+        assertEquals(1, plainApi.signupStatusCalls)
+    }
+
+    @Test
     fun `login con 401 devuelve invalid credentials`() = runTest(dispatcher) {
         val repository = repository()
         plainApi.loginError = httpError(401, "{\"detail\":\"Credenciales inválidas\"}", "https://medvet.local/api/v1/auth/login")
@@ -141,6 +154,74 @@ class SessionRepositoryTest {
         assertTrue(result.isFailure)
         assertTrue(result.exceptionOrNull() is ApiFailure.InvalidCredentials)
         assertEquals(1, plainApi.loginCalls)
+    }
+
+    @Test
+    fun `signupStatus propaga el fallo de red`() = runTest(dispatcher) {
+        val repository = repository()
+        plainApi.signupStatusError = java.io.IOException("offline")
+
+        val result = repository.signupOpen()
+        advanceUntilIdle()
+
+        assertTrue(result.isFailure)
+        assertTrue(result.exceptionOrNull() is ApiFailure.Network)
+    }
+
+    @Test
+    fun `signup guarda la sesion devuelta y dispara el sync`() = runTest(dispatcher) {
+        val repository = repository()
+        api.me = FakeMedVetApi.defaultMe().copy(id = 7, username = "admin-nuevo")
+        plainApi.signupResponse = TokenResponseDto(
+            accessToken = "access-nuevo",
+            refreshToken = "refresh-nuevo",
+            user = FakeMedVetApi.defaultUser("admin-nuevo"),
+        )
+
+        val result = repository.signup(
+            SignupData(
+                username = "  admin-nuevo  ",
+                password = "  clave-de-prueba  ",
+                email = "  Admin@Clinica.test ",
+                fullName = "  Admin  ",
+                clinicName = "  Clínica Nueva  ",
+            ),
+        )
+        advanceUntilIdle()
+
+        assertTrue(result.isSuccess)
+        val body = plainApi.signupBodies.single()
+        assertEquals("admin-nuevo", body.username)
+        assertEquals("clave-de-prueba", body.password)
+        assertEquals("admin@clinica.test", body.email)
+        assertEquals("Admin", body.fullName)
+        assertEquals("Clínica Nueva", body.clinicName)
+        assertEquals("access-nuevo", tokens.accessToken)
+        assertEquals("refresh-nuevo", tokens.refreshToken)
+        val state = repository.state.value as SessionState.LoggedIn
+        assertEquals("admin-nuevo", state.user.username)
+        assertEquals("access-nuevo", store.stored?.accessToken)
+        assertEquals(1, sync.requests)
+        assertEquals(1, sync.periodicRequests)
+    }
+
+    @Test
+    fun `signup con 403 SIGNUP_CLOSED no deja sesion ni tokens`() = runTest(dispatcher) {
+        val repository = repository()
+        plainApi.signupError = httpError(
+            403,
+            """{"detail":"El registro público está cerrado: ya existe un usuario.","code":"SIGNUP_CLOSED"}""",
+            "https://medvet.local/api/v1/auth/signup",
+        )
+
+        val result = repository.signup(SignupData("admin", "clave-de-prueba", null, "", "Clínica"))
+        advanceUntilIdle()
+
+        assertTrue(result.isFailure)
+        assertTrue(result.exceptionOrNull() is ApiFailure.SignupClosed)
+        assertNull(tokens.accessToken)
+        assertNull(store.stored)
+        assertTrue(repository.state.value is SessionState.Loading)
     }
 
     @Test

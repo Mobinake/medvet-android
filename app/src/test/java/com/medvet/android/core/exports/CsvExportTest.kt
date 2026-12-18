@@ -200,6 +200,24 @@ class CsvExportTest {
         )
     }
 
+    @Test
+    fun `el csv de finanzas usa el reporte y el año del contrato`() = runTest(dispatcher) {
+        val api = FakeExportApi(
+            finance = Response.success(
+                "mes,facturado\n1,100.00\n".toByteArray().toResponseBody("text/csv".toMediaType()),
+                Headers.headersOf("Content-Disposition", "attachment; filename=\"finance-income-2025.csv\""),
+            ),
+        )
+
+        val file = CsvExportRepository(api, root, dispatcher)
+            .exportFinance("income", 2025)
+            .getOrThrow()
+
+        assertEquals("finance-income-2025.csv", file.name)
+        assertEquals(listOf("income" to 2025), api.financeCalls)
+        assertTrue(file.readText().contains("mes,facturado"))
+    }
+
     private class FakeExportApi(
         var clients: Response<ResponseBody> = Response.success(
             "".toByteArray().toResponseBody("text/csv".toMediaType()),
@@ -207,9 +225,13 @@ class CsvExportTest {
         var products: Response<ResponseBody> = Response.success(
             "".toByteArray().toResponseBody("text/csv".toMediaType()),
         ),
+        var finance: Response<ResponseBody> = Response.success(
+            "".toByteArray().toResponseBody("text/csv".toMediaType()),
+        ),
     ) : ExportApi {
         var clientCalls = 0
         var productCalls = 0
+        val financeCalls = mutableListOf<Pair<String, Int>>()
 
         override suspend fun clientsCsv(): Response<ResponseBody> {
             clientCalls += 1
@@ -219,6 +241,11 @@ class CsvExportTest {
         override suspend fun productsCsv(): Response<ResponseBody> {
             productCalls += 1
             return products
+        }
+
+        override suspend fun financeCsv(report: String, year: Int): Response<ResponseBody> {
+            financeCalls += report to year
+            return finance
         }
     }
 }

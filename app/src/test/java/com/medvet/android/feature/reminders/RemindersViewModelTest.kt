@@ -8,6 +8,9 @@ import com.medvet.android.domain.model.UserAccount
 import com.medvet.android.domain.model.UserRole
 import com.medvet.android.domain.navigation.NavSection
 import com.medvet.android.domain.navigation.visibleSections
+import com.medvet.android.data.repository.ClinicConfigRepository
+import com.medvet.android.data.repository.EmailRepository
+import com.medvet.android.testing.FakeClientDao
 import com.medvet.android.testing.FakeMedVetApi
 import com.medvet.android.testing.FakeSyncTrigger
 import java.io.IOException
@@ -40,10 +43,22 @@ class RemindersViewModelTest {
         Dispatchers.resetMain()
     }
 
+    private fun viewModel(
+        handle: SavedStateHandle,
+        clients: FakeClientDao = FakeClientDao(),
+    ) = RemindersViewModel(
+        api = api,
+        savedStateHandle = handle,
+        sync = FakeSyncTrigger(),
+        emails = EmailRepository(api),
+        clients = clients,
+        clinicConfig = ClinicConfigRepository(api),
+    )
+
     @Test
     fun `carga inicial usa los filtros por defecto del backend`() = runTest {
         api.remindersResult = dto()
-        val viewModel = RemindersViewModel(api, SavedStateHandle(), FakeSyncTrigger())
+        val viewModel = viewModel(SavedStateHandle())
         advanceUntilIdle()
 
         assertEquals(listOf(0 to 30), api.reminderFilters)
@@ -54,7 +69,7 @@ class RemindersViewModelTest {
     @Test
     fun `los filtros invalidos no llegan al backend`() = runTest {
         api.remindersResult = dto()
-        val viewModel = RemindersViewModel(api, SavedStateHandle(), FakeSyncTrigger())
+        val viewModel = viewModel(SavedStateHandle())
         advanceUntilIdle()
         api.reminderFilters.clear()
 
@@ -68,7 +83,7 @@ class RemindersViewModelTest {
 
     @Test
     fun `los dias fuera de rango se rechazan`() = runTest {
-        val viewModel = RemindersViewModel(api, SavedStateHandle(), FakeSyncTrigger())
+        val viewModel = viewModel(SavedStateHandle())
         advanceUntilIdle()
 
         viewModel.onUnpaidDaysChange("99999")
@@ -81,7 +96,7 @@ class RemindersViewModelTest {
     @Test
     fun `sin telefono el recordatorio no arma enlace`() = runTest {
         api.remindersResult = dto(link = "", phone = "")
-        val viewModel = RemindersViewModel(api, SavedStateHandle(), FakeSyncTrigger())
+        val viewModel = viewModel(SavedStateHandle())
         advanceUntilIdle()
 
         val reminder = viewModel.state.value.bundle.reminders.first()
@@ -92,7 +107,7 @@ class RemindersViewModelTest {
     @Test
     fun `un fallo de red deja el mensaje visible`() = runTest {
         api.remindersError = IOException("sin red")
-        val viewModel = RemindersViewModel(api, SavedStateHandle(), FakeSyncTrigger())
+        val viewModel = viewModel(SavedStateHandle())
         advanceUntilIdle()
 
         assertEquals(com.medvet.android.R.string.error_network, viewModel.state.value.errorRes)
@@ -109,7 +124,7 @@ class RemindersViewModelTest {
             ),
         )
 
-        val viewModel = RemindersViewModel(api, handle, FakeSyncTrigger())
+        val viewModel = viewModel(handle)
         advanceUntilIdle()
 
         assertEquals("7", viewModel.state.value.boosterDays)
@@ -120,7 +135,7 @@ class RemindersViewModelTest {
     @Test
     fun `cambiar un filtro lo persiste en el saved state`() = runTest {
         val handle = SavedStateHandle()
-        val viewModel = RemindersViewModel(api, handle, FakeSyncTrigger())
+        val viewModel = viewModel(handle)
         advanceUntilIdle()
 
         viewModel.onBoosterDaysChange("12")
@@ -147,6 +162,20 @@ class RemindersViewModelTest {
 
         assertTrue(reminder.hasPhone)
         assertEquals(link, reminder.waUrl)
+    }
+
+    @Test
+    fun `el mensaje con la firma de la clinica llega intacto al estado`() = runTest {
+        val signed = "Hola Ana\n\nMedVet Centro\nTel: +595 21 123 456 · WhatsApp: +595 981 111 222"
+        val base = dto()
+        api.remindersResult = base.copy(
+            items = listOf(base.items.first().copy(message = signed)),
+        )
+
+        val viewModel = viewModel(SavedStateHandle())
+        advanceUntilIdle()
+
+        assertEquals(signed, viewModel.state.value.bundle.reminders.first().message)
     }
 
     private fun reminderDto(link: String, phone: String) = WhatsAppReminderDto(

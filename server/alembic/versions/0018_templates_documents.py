@@ -11,8 +11,8 @@ import sqlalchemy as sa
 
 from alembic import op
 
-revision: str = "0014_templates_documents"
-down_revision: str | Sequence[str] | None = "0013_migration_hardening"
+revision: str = "0018_templates_documents"
+down_revision: str | Sequence[str] | None = "0017_email_smtp"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
