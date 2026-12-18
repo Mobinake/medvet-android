@@ -7,6 +7,8 @@ import com.medvet.android.core.documents.ClinicalPdfWriter
 import com.medvet.android.core.documents.DocumentLabels
 import com.medvet.android.core.documents.LogoLoader
 import com.medvet.android.core.documents.PDF_DIRECTORY
+import com.medvet.android.core.documents.clinicDisplayName
+import com.medvet.android.core.documents.clinicHeaderDetails
 import com.medvet.android.core.documents.examRequestDocument
 import com.medvet.android.core.documents.historyDocument
 import com.medvet.android.core.documents.prescriptionDocument
@@ -19,6 +21,7 @@ import com.medvet.android.data.local.ClinicalCatalogDao
 import com.medvet.android.data.local.ConsultationDao
 import com.medvet.android.data.local.ExamDao
 import com.medvet.android.data.local.TimelineDao
+import com.medvet.android.domain.model.ClinicProfile
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import javax.inject.Inject
@@ -62,6 +65,7 @@ class ClinicalDocumentRepository @Inject constructor(
             footer = clinic.footer,
             logoUrl = clinic.logoUrl,
             labels = labels(),
+            clinicDetails = clinic.details,
         )
         render(document)
     }
@@ -82,6 +86,7 @@ class ClinicalDocumentRepository @Inject constructor(
             footer = clinic.footer,
             logoUrl = clinic.logoUrl,
             labels = labels(),
+            clinicDetails = clinic.details,
         )
         render(document)
     }
@@ -104,9 +109,30 @@ class ClinicalDocumentRepository @Inject constructor(
             footer = clinic.footer,
             logoUrl = clinic.logoUrl,
             labels = labels(),
+            clinicDetails = clinic.details,
         )
         render(document)
     }
+
+    /** Correo del dueño del animal, si lo tiene cargado; la acción de envío se muestra solo con uno. */
+    suspend fun recipientEmailForAnimal(animalLocalId: String): String? = runCatching {
+        ownerOf(requireAnimal(animalLocalId))?.email?.trim()?.ifBlank { null }
+    }.getOrNull()
+
+    suspend fun recipientEmailForConsultation(consultationLocalId: String): String? {
+        val consultation = consultations.get(consultationLocalId) ?: return null
+        return recipientEmailForAnimal(consultation.animalLocalId)
+    }
+
+    suspend fun recipientEmailForExam(examLocalId: String): String? {
+        val exam = exams.get(examLocalId) ?: return null
+        return recipientEmailForAnimal(exam.animalLocalId)
+    }
+
+    /** Hay destinatario y el servidor tiene host + remitente SMTP cargados. */
+    suspend fun canEmail(animalLocalId: String): Boolean =
+        recipientEmailForAnimal(animalLocalId) != null &&
+            clinicConfig.load().getOrNull()?.smtpConfigured == true
 
     private suspend fun requireAnimal(animalLocalId: String): AnimalEntity =
         animals.get(animalLocalId) ?: error("No se encontró el animal.")
@@ -122,10 +148,12 @@ class ClinicalDocumentRepository @Inject constructor(
 
     private suspend fun clinicInfo(): ClinicInfo {
         val config = clinicConfig.load().getOrNull()
-        // why: el contrato de configuracion no expone el nombre de la clinica; el encabezado usa
-        // el nombre de la app y el pie configurado por el servidor — #17
+        val profile = config?.profile ?: ClinicProfile()
+        val labels = labels()
+        val name = clinicDisplayName(profile).ifBlank { context.getString(R.string.app_name) }
         return ClinicInfo(
-            name = context.getString(R.string.app_name),
+            name = name,
+            details = clinicHeaderDetails(profile, displayName = name, labels = labels),
             footer = config?.documentFooter.orEmpty(),
             logoUrl = config?.logoUrl,
         )
@@ -165,6 +193,10 @@ class ClinicalDocumentRepository @Inject constructor(
         noteField = context.getString(R.string.doc_field_note),
         emptyIndications = context.getString(R.string.doc_empty_indications),
         emptyHistory = context.getString(R.string.doc_empty_history),
+        legalNameField = context.getString(R.string.doc_field_legal_name),
+        taxIdField = context.getString(R.string.doc_field_tax_id),
+        addressField = context.getString(R.string.doc_field_address),
+        whatsappField = context.getString(R.string.doc_field_whatsapp),
     )
 
     private fun examTypeLabel(type: String): Int = when (type) {
@@ -173,5 +205,10 @@ class ClinicalDocumentRepository @Inject constructor(
         else -> R.string.clinical_exam_collect
     }
 
-    private data class ClinicInfo(val name: String, val footer: String, val logoUrl: String?)
+    private data class ClinicInfo(
+        val name: String,
+        val details: List<String>,
+        val footer: String,
+        val logoUrl: String?,
+    )
 }

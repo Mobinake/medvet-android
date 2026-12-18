@@ -46,6 +46,14 @@ class LocalNotifier @Inject constructor(
         destination = DESTINATION_BOOSTERS,
     )
 
+    fun notifyDocuments(count: Int): Boolean = post(
+        channelId = NotificationChannels.DOCUMENTS,
+        id = ID_DOCUMENTS,
+        title = context.getString(R.string.notification_documents_title),
+        text = context.getString(R.string.notification_documents_text, count),
+        destination = DESTINATION_DOCUMENTS,
+    )
+
     fun notifySyncIssues(count: Int): Boolean = post(
         channelId = NotificationChannels.SYNC,
         id = ID_SYNC,
@@ -119,10 +127,12 @@ class LocalNotifier @Inject constructor(
     companion object {
         const val ID_APPOINTMENTS = 1701
         const val ID_BOOSTERS = 1702
+        const val ID_DOCUMENTS = 1704
         const val ID_SYNC = 1703
         const val EXTRA_DESTINATION = "com.medvet.android.extra.DESTINATION"
         const val DESTINATION_APPOINTMENTS = "appointments"
         const val DESTINATION_BOOSTERS = "boosters"
+        const val DESTINATION_DOCUMENTS = "documents"
         const val DESTINATION_SYNC = "sync"
     }
 }

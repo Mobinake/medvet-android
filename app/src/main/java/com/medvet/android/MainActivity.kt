@@ -13,6 +13,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -22,6 +23,7 @@ import com.medvet.android.core.notifications.LocalNotifier
 import com.medvet.android.core.platform.withAppLanguage
 import com.medvet.android.core.session.SessionState
 import com.medvet.android.feature.auth.LoginScreen
+import com.medvet.android.feature.auth.SignupScreen
 import com.medvet.android.feature.shell.MainShell
 import com.medvet.android.ui.SessionViewModel
 import com.medvet.android.ui.theme.MedVetTheme
@@ -65,9 +67,14 @@ private fun MedVetRoot(
     viewModel: SessionViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    var showSignup by rememberSaveable { mutableStateOf(false) }
     when (val session = state) {
         is SessionState.Loading -> LoadingScreen()
-        is SessionState.LoggedOut -> LoginScreen()
+        is SessionState.LoggedOut -> if (showSignup) {
+            SignupScreen(onBack = { showSignup = false })
+        } else {
+            LoginScreen(onSignupClick = { showSignup = true })
+        }
         is SessionState.LoggedIn -> MainShell(
             user = session.user,
             initialDestination = destination,

@@ -46,6 +46,19 @@ class ApiFailureTest {
     }
 
     @Test
+    fun `403 SIGNUP_CLOSED se mapea a registro cerrado`() {
+        val failure = httpError(
+            403,
+            """{"detail":"El registro público está cerrado: ya existe un usuario.","code":"SIGNUP_CLOSED"}""",
+        ).toApiFailure()
+        assertTrue(failure is ApiFailure.SignupClosed)
+        assertEquals(
+            "El registro público está cerrado: ya existe un usuario.",
+            (failure as ApiFailure.SignupClosed).detail,
+        )
+    }
+
+    @Test
     fun `422 con detalle de pydantic en array arma un mensaje legible`() {
         val body = "{\"detail\":[{\"loc\":[\"body\",\"name\"],\"msg\":\"El nombre es obligatorio.\",\"type\":\"value_error\"}]}"
 

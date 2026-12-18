@@ -38,6 +38,16 @@ class ErrorMessagesMappingTest {
     }
 
     @Test
+    fun `un 403 SIGNUP_CLOSED usa el mensaje de registro cerrado`() {
+        val error = httpError(
+            403,
+            """{"detail":"El registro público está cerrado: ya existe un usuario.","code":"SIGNUP_CLOSED"}""",
+        )
+
+        assertEquals(R.string.error_signup_closed, error.messageRes())
+    }
+
+    @Test
     fun `un error con detail tecnico no se expone como texto de mensaje`() {
         val failure = ApiFailure.BadRequest("Traceback: NullPointerException en /api/v1/clients")
 

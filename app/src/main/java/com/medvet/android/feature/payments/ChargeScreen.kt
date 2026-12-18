@@ -98,33 +98,95 @@ fun ChargeScreen(
 
         Text(stringResource(R.string.payment_installments), style = MaterialTheme.typography.titleSmall)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PaymentMath.INSTALLMENTS.forEach { option ->
-                FilterChip(
-                    selected = state.installment == option,
-                    onClick = { viewModel.setInstallment(option) },
-                    label = { Text(stringResource(R.string.payment_installment_option, option)) },
+            FilterChip(
+                selected = !state.useFreeAmount,
+                onClick = { viewModel.setFreeAmountMode(false) },
+                label = { Text(stringResource(R.string.payment_fixed_installments)) },
+            )
+            FilterChip(
+                selected = state.useFreeAmount,
+                onClick = { viewModel.setFreeAmountMode(true) },
+                label = { Text(stringResource(R.string.payment_partial_toggle)) },
+            )
+        }
+        if (state.useFreeAmount) {
+            OutlinedTextField(
+                value = state.freeAmount,
+                onValueChange = viewModel::onFreeAmountChange,
+                label = { Text(stringResource(R.string.payment_partial_amount)) },
+                singleLine = true,
+                isError = state.freeAmountErrorRes != null,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            state.freeAmountErrorRes?.let { res ->
+                Text(stringResource(res), color = MaterialTheme.colorScheme.error)
+            }
+        } else {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PaymentMath.INSTALLMENTS.forEach { option ->
+                    FilterChip(
+                        selected = state.installment == option,
+                        onClick = { viewModel.setInstallment(option) },
+                        label = { Text(stringResource(R.string.payment_installment_option, option)) },
+                    )
+                }
+            }
+            state.installmentValues.forEachIndexed { index, value ->
+                Text(
+                    text = stringResource(
+                        R.string.payment_installment_breakdown,
+                        index + 1,
+                        PaymentMath.formatGs(value),
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
                 )
             }
         }
-        state.installmentValues.forEachIndexed { index, value ->
-            Text(
-                text = stringResource(
-                    R.string.payment_installment_breakdown,
-                    index + 1,
-                    PaymentMath.formatGs(value),
-                ),
-                style = MaterialTheme.typography.bodySmall,
+
+        Text(
+            stringResource(R.string.payment_adjustments_title),
+            style = MaterialTheme.typography.titleSmall,
+        )
+        if (state.adjustment.isNotBlank()) {
+            OutlinedTextField(
+                value = state.adjustment,
+                onValueChange = viewModel::onAdjustmentChange,
+                label = { Text(stringResource(R.string.payment_adjustment)) },
+                singleLine = true,
+                isError = state.adjustmentErrorRes != null,
+                modifier = Modifier.fillMaxWidth(),
             )
         }
-
-        OutlinedTextField(
-            value = state.adjustment,
-            onValueChange = viewModel::onAdjustmentChange,
-            label = { Text(stringResource(R.string.payment_adjustment)) },
-            singleLine = true,
-            isError = state.adjustmentErrorRes != null,
-            modifier = Modifier.fillMaxWidth(),
-        )
+        state.adjustments.forEach { row ->
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                OutlinedTextField(
+                    value = row.description,
+                    onValueChange = { viewModel.onAdjustmentDescriptionChange(row.key, it) },
+                    label = { Text(stringResource(R.string.payment_adjustment_description)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        value = row.amount,
+                        onValueChange = { viewModel.onAdjustmentAmountChange(row.key, it) },
+                        label = { Text(stringResource(R.string.payment_adjustment_amount)) },
+                        singleLine = true,
+                        isError = state.adjustmentErrorRes != null,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = { viewModel.removeAdjustment(row.key) }) {
+                        Text(stringResource(R.string.payment_adjustment_remove))
+                    }
+                }
+            }
+        }
+        TextButton(onClick = viewModel::addAdjustment) {
+            Text(stringResource(R.string.payment_adjustment_add))
+        }
         state.adjustmentErrorRes?.let { res ->
             Text(stringResource(res), color = MaterialTheme.colorScheme.error)
         }
@@ -153,6 +215,14 @@ fun ChargeScreen(
         if (canAddMethod) {
             NewMethodSection(onCreate = viewModel::createMethod)
         }
+
+        OutlinedTextField(
+            value = state.reference,
+            onValueChange = viewModel::onReferenceChange,
+            label = { Text(stringResource(R.string.payment_reference)) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
 
         OutlinedTextField(
             value = state.note,
@@ -191,13 +261,30 @@ fun ChargeScreen(
                     Text(
                         stringResource(R.string.payment_confirm_services, state.serviceIds.size),
                     )
-                    Text(stringResource(R.string.payment_receipt_installments, state.installment))
+                    if (state.useFreeAmount) {
+                        Text(
+                            stringResource(
+                                R.string.payment_confirm_partial,
+                                PaymentMath.formatGs(state.freeAmount),
+                            ),
+                        )
+                    } else {
+                        Text(stringResource(R.string.payment_receipt_installments, state.installment))
+                    }
                     Text(
                         stringResource(
                             R.string.payment_share_method,
                             selectedMethodName ?: "—",
                         ),
                     )
+                    if (state.reference.isNotBlank()) {
+                        Text(
+                            stringResource(
+                                R.string.payment_receipt_reference,
+                                state.reference.trim(),
+                            ),
+                        )
+                    }
                     Text(
                         stringResource(
                             R.string.payment_total_final,
@@ -242,6 +329,11 @@ fun ChargeScreen(
                     PaymentMath.formatGs(receipt.total),
                 ),
                 stringResource(R.string.payment_receipt_installments, receipt.installment),
+                if (state.reference.isNotBlank()) {
+                    stringResource(R.string.payment_receipt_reference, state.reference.trim())
+                } else {
+                    ""
+                },
                 when {
                     receipt.invoiceNumber != null ->
                         stringResource(R.string.payment_receipt_invoice, receipt.invoiceNumber)
@@ -270,6 +362,14 @@ fun ChargeScreen(
                         ),
                     )
                     Text(stringResource(R.string.payment_receipt_installments, receipt.installment))
+                    if (state.reference.isNotBlank()) {
+                        Text(
+                            stringResource(
+                                R.string.payment_receipt_reference,
+                                state.reference.trim(),
+                            ),
+                        )
+                    }
                 }
             },
             confirmButton = {

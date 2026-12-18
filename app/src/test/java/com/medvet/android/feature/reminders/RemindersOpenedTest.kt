@@ -1,6 +1,9 @@
 package com.medvet.android.feature.reminders
 
 import androidx.lifecycle.SavedStateHandle
+import com.medvet.android.data.repository.ClinicConfigRepository
+import com.medvet.android.data.repository.EmailRepository
+import com.medvet.android.testing.FakeClientDao
 import com.medvet.android.testing.FakeMedVetApi
 import com.medvet.android.testing.FakeSyncTrigger
 import kotlinx.coroutines.Dispatchers
@@ -31,23 +34,32 @@ class RemindersOpenedTest {
         Dispatchers.resetMain()
     }
 
+    private fun viewModel(handle: SavedStateHandle) = RemindersViewModel(
+        api = api,
+        savedStateHandle = handle,
+        sync = FakeSyncTrigger(),
+        emails = EmailRepository(api),
+        clients = FakeClientDao(),
+        clinicConfig = ClinicConfigRepository(api),
+    )
+
     @Test
     fun `marcar abierto agrega el chip local y sobrevive la recreacion`() = runTest {
         val handle = SavedStateHandle()
-        val viewModel = RemindersViewModel(api, handle, FakeSyncTrigger())
+        val viewModel = viewModel(handle)
         advanceUntilIdle()
 
         viewModel.markOpened(7)
 
         assertTrue(7 in viewModel.state.value.openedOwnerIds)
-        val restored = RemindersViewModel(api, handle, FakeSyncTrigger())
+        val restored = viewModel(handle)
         advanceUntilIdle()
         assertTrue(7 in restored.state.value.openedOwnerIds)
     }
 
     @Test
     fun `marcar dos veces al mismo cliente no duplica el chip`() = runTest {
-        val viewModel = RemindersViewModel(api, SavedStateHandle(), FakeSyncTrigger())
+        val viewModel = viewModel(SavedStateHandle())
         advanceUntilIdle()
 
         viewModel.markOpened(3)

@@ -31,6 +31,20 @@ data class UserAccount(
     fun canViewBoosters(): Boolean = hasPermission(Permissions.VACCINE_VIEW)
 
     fun canQuickCreateExamName(): Boolean = hasPermission(Permissions.EXAM_NAME_ADD)
+
+    fun canViewDocuments(): Boolean =
+        hasPermission(Permissions.ANIMAL_VIEW) || hasPermission(Permissions.CLIENT_VIEW)
+
+    fun canManageDocuments(): Boolean =
+        hasPermission(Permissions.ANIMAL_CHANGE) || hasPermission(Permissions.CLIENT_CHANGE)
+
+    fun canViewTemplates(): Boolean =
+        hasPermission(Permissions.CONFIG_VIEW_DOCUMENT) || canViewDocuments()
+
+    fun canManageTemplates(): Boolean =
+        hasPermission(Permissions.CONFIG_ADD_DOCUMENT) ||
+            hasPermission(Permissions.CONFIG_CHANGE_DOCUMENT) ||
+            hasPermission(Permissions.CONFIG_DELETE_DOCUMENT)
 }
 
 fun canRetryWrite(canAdd: Boolean, canChange: Boolean): Boolean = canAdd || canChange
@@ -49,6 +63,11 @@ object Permissions {
     const val USER_ADD = "custom_user.add_user"
     const val USER_CHANGE = "custom_user.change_user"
     const val CONFIG_CLINIC_CHANGE = "configuration.change_page"
+    // why: plantillas documentales usan la app configuration con codenames por modelo — #146
+    const val CONFIG_VIEW_DOCUMENT = "configuration.view_document"
+    const val CONFIG_ADD_DOCUMENT = "configuration.add_document"
+    const val CONFIG_CHANGE_DOCUMENT = "configuration.change_document"
+    const val CONFIG_DELETE_DOCUMENT = "configuration.delete_document"
     const val CLIENT_VIEW = "client.view_client"
     const val CLIENT_ADD = "client.add_client"
     const val CLIENT_CHANGE = "client.change_client"
@@ -76,6 +95,9 @@ object Permissions {
     const val PAYMENT_CHANGE = "payment.change_paymentregister"
     const val PAYMENT_METHOD_VIEW = "payment.view_paymentmethod"
     const val PAYMENT_METHOD_ADD = "payment.add_paymentmethod"
+    // why: finanzas anuales exige el permiso de lectura de facturas; en la matriz RBAC solo lo
+    // tienen admin y administracion — #145
+    const val INVOICING_VIEW = "invoicing.view_invoice"
     const val INVOICE_SERIE_VIEW = "invoicing.view_invoiceserie"
     const val INVOICE_SERIE_ADD = "invoicing.add_invoiceserie"
     const val INVOICE_SERIE_CHANGE = "invoicing.change_invoiceserie"

@@ -170,6 +170,11 @@ fun SettingsToolsSection(
             onCheckedChange = viewModel::setBoostersEnabled,
         )
         NotificationCategoryToggle(
+            label = stringResource(R.string.settings_notifications_documents),
+            checked = state.documentsEnabled,
+            onCheckedChange = viewModel::setDocumentsEnabled,
+        )
+        NotificationCategoryToggle(
             label = stringResource(R.string.settings_notifications_sync),
             checked = state.syncEnabled,
             onCheckedChange = viewModel::setSyncEnabled,

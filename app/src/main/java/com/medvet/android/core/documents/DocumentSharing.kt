@@ -42,3 +42,15 @@ fun shareDocument(
     context.startActivity(chooser)
     true
 }.getOrDefault(false)
+
+/** Abre un archivo local con el visor del sistema usando una URI `content://` de FileProvider. */
+fun openDocument(context: Context, file: File, mimeType: String): Boolean = runCatching {
+    val intent = Intent(Intent.ACTION_VIEW)
+        .setDataAndType(documentUri(context, file), mimeType)
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    if (context !is Activity) {
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    context.startActivity(intent)
+    true
+}.getOrDefault(false)

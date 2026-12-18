@@ -3,8 +3,7 @@ updates:
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
-      interval: "weekly"
-      day: "monday"
+      interval: "monthly"
     target-branch: "dev"
     groups:
       github-actions:
@@ -17,8 +16,7 @@ updates:
   - package-ecosystem: "pip"
     directory: "/server"
     schedule:
-      interval: "weekly"
-      day: "monday"
+      interval: "monthly"
     target-branch: "dev"
     groups:
       python-server:
@@ -31,9 +29,17 @@ updates:
   - package-ecosystem: "gradle"
     directory: "/"
     schedule:
-      interval: "weekly"
-      day: "monday"
+      interval: "monthly"
     target-branch: "dev"
+    ignore:
+      - dependency-name: "org.jetbrains.kotlin*"
+        versions: [">=2.3.0"]
+      - dependency-name: "io.coil-kt.coil3*"
+        versions: [">=3.4.0"]
+      - dependency-name: "androidx.compose:compose-bom"
+        versions: [">=2026.12.00"]
+      - dependency-name: "org.jetbrains.kotlinx:kotlinx-serialization*"
+        versions: [">=1.10.0"]
     groups:
       android-gradle:
         patterns:

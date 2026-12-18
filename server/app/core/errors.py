@@ -71,3 +71,52 @@ class LotTraceabilityError(DomainError):
 
     status_code = status.HTTP_422_UNPROCESSABLE_ENTITY
     code = "LOT_REQUIRED"
+
+
+class TemplateValidationError(DomainError):
+    """Plantilla documental inválida: kind/text inconsistentes o render no aplicable."""
+
+    status_code = status.HTTP_422_UNPROCESSABLE_ENTITY
+    code = "TEMPLATE_INVALID"
+
+
+class DocumentValidationError(DomainError):
+    """Documento inválido: alcance, plantilla, tipo o contenido del archivo."""
+
+    status_code = status.HTTP_422_UNPROCESSABLE_ENTITY
+    code = "DOCUMENT_INVALID"
+
+
+class DocumentTooLargeError(DomainError):
+    """El archivo del documento supera el límite de 10 MB."""
+
+    status_code = status.HTTP_413_CONTENT_TOO_LARGE
+    code = "DOCUMENT_TOO_LARGE"
+
+
+class SmtpNotConfiguredError(DomainError):
+    """Falta host o remitente SMTP en la configuración de la clínica."""
+
+    status_code = status.HTTP_409_CONFLICT
+    code = "SMTP_NOT_CONFIGURED"
+
+
+class SmtpSendFailedError(DomainError):
+    """El servidor SMTP rechazó la conexión, las credenciales o el envío."""
+
+    status_code = status.HTTP_502_BAD_GATEWAY
+    code = "SMTP_SEND_FAILED"
+
+
+class InvalidCsvReportError(DomainError):
+    """Reporte CSV contable inexistente."""
+
+    status_code = status.HTTP_400_BAD_REQUEST
+    code = "INVALID_CSV_REPORT"
+
+
+class SignupClosedError(DomainError):
+    """El registro inicial ya se cerró porque existe al menos un usuario."""
+
+    status_code = status.HTTP_403_FORBIDDEN
+    code = "SIGNUP_CLOSED"

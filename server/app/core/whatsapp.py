@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
+from app.core.clinic_profile import clinic_whatsapp_signature, get_clinic_config
 from app.core.config import get_settings
 from app.models.animal import Animal
 from app.models.client import Client
@@ -168,6 +169,7 @@ def build_reminders(
     if include_unpaid:
         _impagos(db, fin_impago=fin_impago, grupos=grupos, totales=totales)
 
+    firma = clinic_whatsapp_signature(get_clinic_config(db))
     registros: list[dict] = []
     for grupo in grupos.values():
         owner: Client = grupo["owner"]
@@ -180,6 +182,8 @@ def build_reminders(
             f"{_cantidad(grupo['unpaid'], 'servicio impago', 'servicios impagos')}.\n"
             + "\n".join(f"- {linea}" for linea in lineas)
         )
+        if firma:
+            mensaje = f"{mensaje}\n\n{firma}"
         enlace = wa_link(telefono, mensaje)
         clave = "con_telefono" if enlace else "sin_telefono"
         totales[clave] += 1

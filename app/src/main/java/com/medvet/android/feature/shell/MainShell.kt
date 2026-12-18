@@ -71,6 +71,11 @@ import com.medvet.android.feature.clinical.ConsultationFormScreen
 import com.medvet.android.feature.clinical.ExamFormScreen
 import com.medvet.android.feature.clinical.VaccineFormScreen
 import com.medvet.android.feature.dashboard.DashboardScreen
+import com.medvet.android.feature.dashboard.DashboardTodoTarget
+import com.medvet.android.feature.dashboard.dashboardTodoTarget
+import com.medvet.android.feature.documents.DocumentsScreen
+import com.medvet.android.feature.documents.TemplatesScreen
+import com.medvet.android.feature.finance.FinanceScreen
 import com.medvet.android.feature.help.HelpCenterScreen
 import com.medvet.android.feature.onboarding.OnboardingDialog
 import com.medvet.android.feature.onboarding.OnboardingViewModel
@@ -80,6 +85,7 @@ import com.medvet.android.feature.payments.UnpaidScreen
 import com.medvet.android.feature.profile.ProfileScreen
 import com.medvet.android.feature.reminders.RemindersScreen
 import com.medvet.android.feature.search.SearchScreen
+import com.medvet.android.feature.settings.EmailHistoryScreen
 import com.medvet.android.feature.settings.InvoiceSeriesScreen
 import com.medvet.android.feature.settings.SettingsScreen
 import com.medvet.android.feature.stock.StockAlertsScreen
@@ -133,6 +139,11 @@ fun MainShell(
             }
 
             LocalNotifier.DESTINATION_SYNC -> SettingsRoute
+
+            LocalNotifier.DESTINATION_DOCUMENTS -> {
+                if (NavSection.DOCUMENTS.isVisibleFor(user)) DocumentsRoute() else null
+            }
+
             else -> null
         }
         if (route != null) {
@@ -290,6 +301,27 @@ fun MainShell(
                         },
                         onOpenHelp = { navController.navigate(HelpRoute) { launchSingleTop = true } },
                         onOpenSyncStatus = { showSyncSheet = true },
+                        onOpenTodo = { key ->
+                            when (dashboardTodoTarget(key)) {
+                                DashboardTodoTarget.SETTINGS -> {
+                                    navController.navigate(SettingsRoute) { launchSingleTop = true }
+                                }
+
+                                DashboardTodoTarget.INVOICE_SERIES -> {
+                                    if (user.hasPermission(Permissions.INVOICE_SERIE_VIEW)) {
+                                        navController.navigate(InvoiceSeriesRoute) { launchSingleTop = true }
+                                    }
+                                }
+
+                                DashboardTodoTarget.USERS -> {
+                                    if (user.hasPermission(Permissions.USER_VIEW)) {
+                                        navController.navigate(UsersRoute) { launchSingleTop = true }
+                                    }
+                                }
+
+                                null -> Unit
+                            }
+                        },
                     )
                 }
                 composable<ClientsRoute> {
@@ -312,6 +344,12 @@ fun MainShell(
                             canDelete = user.hasPermission(Permissions.CLIENT_DELETE),
                             canViewPayments = user.hasPermission(Permissions.PAYMENT_VIEW),
                             canScheduleAppointment = user.hasPermission(Permissions.APPOINTMENT_ADD),
+                            canViewDocuments = user.hasPermission(Permissions.CLIENT_VIEW),
+                            onOpenDocuments = { serverId, name ->
+                                navController.navigate(
+                                    DocumentsRoute(clientId = serverId, subjectName = name),
+                                )
+                            },
                             onEdit = { localId -> navController.navigate(ClientFormRoute(localId)) },
                             onNewAnimal = { localId ->
                                 navController.navigate(AnimalFormRoute(ownerLocalId = localId))
@@ -366,6 +404,12 @@ fun MainShell(
                             canAddExam = user.hasPermission(Permissions.EXAM_ADD),
                             canViewBoosters = user.canViewBoosters(),
                             canScheduleAppointment = user.hasPermission(Permissions.APPOINTMENT_ADD),
+                            canViewDocuments = user.hasPermission(Permissions.ANIMAL_VIEW),
+                            onOpenDocuments = { serverId, name ->
+                                navController.navigate(
+                                    DocumentsRoute(animalId = serverId, subjectName = name),
+                                )
+                            },
                             onEdit = { localId -> navController.navigate(AnimalFormRoute(localId = localId)) },
                             onScheduleAppointment = { clientLocalId, animalLocalId ->
                                 navController.navigate(
@@ -584,6 +628,27 @@ fun MainShell(
                         ForbiddenScreen(onBackHome = goHome)
                     }
                 }
+                composable<EmailHistoryRoute> {
+                    if (user.hasPermission(Permissions.CONFIG_VIEW_DOCUMENT)) {
+                        EmailHistoryScreen()
+                    } else {
+                        ForbiddenScreen(onBackHome = goHome)
+                    }
+                }
+                composable<FinanceRoute> {
+                    if (NavSection.FINANCE.isVisibleFor(user)) {
+                        FinanceScreen(
+                            canOpenUnpaid = user.hasPermission(Permissions.PAYMENT_VIEW),
+                            onOpenUnpaid = { clientId, clientName ->
+                                navController.navigate(
+                                    PaymentsRoute(clientId = clientId, clientName = clientName),
+                                )
+                            },
+                        )
+                    } else {
+                        ForbiddenScreen(onBackHome = goHome)
+                    }
+                }
                 composable<StockRoute> {
                     if (user.hasPermission(Permissions.INVENTORY_VIEW)) {
                         StockCatalogScreen(
@@ -648,6 +713,31 @@ fun MainShell(
                         ForbiddenScreen(onBackHome = goHome)
                     }
                 }
+                composable<DocumentsRoute> {
+                    if (NavSection.DOCUMENTS.isVisibleFor(user)) {
+                        DocumentsScreen(
+                            canUpload = user.canManageDocuments(),
+                            canDelete = user.canManageDocuments(),
+                            canViewTemplates = user.canViewTemplates(),
+                            onOpenTemplates = {
+                                navController.navigate(TemplatesRoute) { launchSingleTop = true }
+                            },
+                        )
+                    } else {
+                        ForbiddenScreen(onBackHome = goHome)
+                    }
+                }
+                composable<TemplatesRoute> {
+                    if (user.canViewTemplates()) {
+                        TemplatesScreen(
+                            canAdd = user.hasPermission(Permissions.CONFIG_ADD_DOCUMENT),
+                            canChange = user.hasPermission(Permissions.CONFIG_CHANGE_DOCUMENT),
+                            canDelete = user.hasPermission(Permissions.CONFIG_DELETE_DOCUMENT),
+                        )
+                    } else {
+                        ForbiddenScreen(onBackHome = goHome)
+                    }
+                }
                 composable<UsersRoute> {
                     if (user.hasPermission(Permissions.USER_VIEW)) {
                         UsersScreen(user = user)
@@ -661,6 +751,7 @@ fun MainShell(
                         onOpenInvoiceSeries = { navController.navigate(InvoiceSeriesRoute) },
                         onRestartOnboarding = onboardingViewModel::restart,
                         onOpenHelp = { navController.navigate(HelpRoute) { launchSingleTop = true } },
+                        onOpenEmailHistory = { navController.navigate(EmailHistoryRoute) },
                     )
                 }
                 composable<HelpRoute> {
@@ -744,6 +835,8 @@ private fun NavBackStackEntry?.isTopLevelDestination(): Boolean {
         entry.destination.hasRoute<SearchRoute>() -> true
         entry.destination.hasRoute<RemindersRoute>() -> true
         entry.destination.hasRoute<PaymentsRoute>() -> true
+        entry.destination.hasRoute<DocumentsRoute>() -> true
+        entry.destination.hasRoute<FinanceRoute>() -> true
         entry.destination.hasRoute<StockRoute>() -> true
         entry.destination.hasRoute<UsersRoute>() -> true
         entry.destination.hasRoute<SettingsRoute>() -> true
@@ -792,9 +885,11 @@ private fun NavBackStackEntry?.contextTitleRes(): Int? {
         destination.hasRoute<SearchRoute>() -> R.string.nav_search
         destination.hasRoute<RemindersRoute>() -> R.string.nav_reminders
         destination.hasRoute<PaymentsRoute>() -> R.string.nav_payments
+        destination.hasRoute<FinanceRoute>() -> R.string.finance_title
         destination.hasRoute<ChargeRoute>() -> R.string.payment_charge_title
         destination.hasRoute<PaymentDetailRoute>() -> R.string.payment_detail_title
         destination.hasRoute<InvoiceSeriesRoute>() -> R.string.invoicing_series_title
+        destination.hasRoute<EmailHistoryRoute>() -> R.string.email_history_title
         destination.hasRoute<StockRoute>() -> R.string.nav_stock
         destination.hasRoute<StockDetailRoute>() -> R.string.stock_detail_title
         destination.hasRoute<StockProductFormRoute>() ->
@@ -805,6 +900,8 @@ private fun NavBackStackEntry?.contextTitleRes(): Int? {
             }
         destination.hasRoute<StockMovementRoute>() -> R.string.stock_movement_title
         destination.hasRoute<StockAlertsRoute>() -> R.string.stock_alerts_title
+        destination.hasRoute<DocumentsRoute>() -> R.string.nav_documents
+        destination.hasRoute<TemplatesRoute>() -> R.string.templates_title
         destination.hasRoute<UsersRoute>() -> R.string.nav_users
         destination.hasRoute<SettingsRoute>() -> R.string.nav_settings
         destination.hasRoute<HelpRoute>() -> R.string.nav_help
@@ -836,13 +933,17 @@ private fun NavBackStackEntry?.currentSection(): NavSection {
         entry.destination.hasRoute<PaymentsRoute>() ||
             entry.destination.hasRoute<ChargeRoute>() ||
             entry.destination.hasRoute<PaymentDetailRoute>() -> NavSection.PAYMENTS
+        entry.destination.hasRoute<FinanceRoute>() -> NavSection.FINANCE
         entry.destination.hasRoute<StockRoute>() ||
             entry.destination.hasRoute<StockDetailRoute>() ||
             entry.destination.hasRoute<StockProductFormRoute>() ||
             entry.destination.hasRoute<StockMovementRoute>() ||
             entry.destination.hasRoute<StockAlertsRoute>() -> NavSection.STOCK
+        entry.destination.hasRoute<DocumentsRoute>() ||
+            entry.destination.hasRoute<TemplatesRoute>() -> NavSection.DOCUMENTS
         entry.destination.hasRoute<SettingsRoute>() ||
-            entry.destination.hasRoute<InvoiceSeriesRoute>() -> NavSection.SETTINGS
+            entry.destination.hasRoute<InvoiceSeriesRoute>() ||
+            entry.destination.hasRoute<EmailHistoryRoute>() -> NavSection.SETTINGS
         entry.destination.hasRoute<HelpRoute>() -> NavSection.HELP
         else -> NavSection.PROFILE
     }
@@ -856,6 +957,8 @@ private fun NavSection.route(): Any = when (this) {
     NavSection.SEARCH -> SearchRoute
     NavSection.REMINDERS -> RemindersRoute
     NavSection.PAYMENTS -> PaymentsRoute()
+    NavSection.DOCUMENTS -> DocumentsRoute()
+    NavSection.FINANCE -> FinanceRoute
     NavSection.STOCK -> StockRoute
     NavSection.USERS -> UsersRoute
     NavSection.SETTINGS -> SettingsRoute

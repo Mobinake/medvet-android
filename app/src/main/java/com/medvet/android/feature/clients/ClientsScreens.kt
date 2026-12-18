@@ -746,6 +746,8 @@ fun ClientDetailScreen(
     canDelete: Boolean,
     canViewPayments: Boolean,
     canScheduleAppointment: Boolean,
+    canViewDocuments: Boolean,
+    onOpenDocuments: (Int, String) -> Unit,
     onEdit: (String) -> Unit,
     onNewAnimal: (String) -> Unit,
     onOpenAnimal: (String) -> Unit,
@@ -782,6 +784,16 @@ fun ClientDetailScreen(
                 onWhatsApp = { whatsAppUri(phone)?.let { uri -> openExternalUri(context, uri) } },
                 onScheduleAppointment = { onScheduleAppointment(it.localId, null) },
             )
+            if (canViewDocuments) {
+                it.serverId?.let { serverId ->
+                    Button(
+                        onClick = { onOpenDocuments(serverId, it.name) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(stringResource(R.string.nav_documents))
+                    }
+                }
+            }
             Text("Cédula: ${it.cedula.ifBlank { "-" }}", style = MaterialTheme.typography.bodyMedium)
             Text("Celular: ${it.cellphone.ifBlank { "-" }}", style = MaterialTheme.typography.bodyMedium)
             Text("Teléfono: ${it.phone.ifBlank { "-" }}", style = MaterialTheme.typography.bodyMedium)

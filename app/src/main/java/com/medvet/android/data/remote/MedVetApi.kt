@@ -20,6 +20,11 @@ import com.medvet.android.data.remote.dto.SpecieDto
 import com.medvet.android.data.remote.dto.ChangePasswordRequestDto
 import com.medvet.android.data.remote.dto.ClinicConfigDto
 import com.medvet.android.data.remote.dto.ClinicConfigUpdateDto
+import com.medvet.android.data.remote.dto.EmailLogDto
+import com.medvet.android.data.remote.dto.EmailLogPageDto
+import com.medvet.android.data.remote.dto.SmtpConfigUpdateDto
+import com.medvet.android.data.remote.dto.SmtpTestDto
+import com.medvet.android.data.remote.dto.SmtpTestResultDto
 import com.medvet.android.data.remote.dto.BoosterDto
 import com.medvet.android.data.remote.dto.AttachmentDto
 import com.medvet.android.data.remote.dto.ConsultationTypeDto
@@ -28,6 +33,8 @@ import com.medvet.android.data.remote.dto.DashboardSummaryDto
 import com.medvet.android.data.remote.dto.ExamCategoryDto
 import com.medvet.android.data.remote.dto.ExamNameDto
 import com.medvet.android.data.remote.dto.ExamNameWriteDto
+import com.medvet.android.data.remote.dto.FinanceActivityDto
+import com.medvet.android.data.remote.dto.FinanceSummaryDto
 import com.medvet.android.data.remote.dto.SyncPullRequestDto
 import com.medvet.android.data.remote.dto.SyncPullResponseDto
 import com.medvet.android.data.remote.dto.SyncPushRequestDto
@@ -46,6 +53,9 @@ import com.medvet.android.data.remote.dto.PaymentUpdateDto
 import com.medvet.android.data.remote.dto.PulseDto
 import com.medvet.android.data.remote.dto.RefreshRequestDto
 import com.medvet.android.data.remote.dto.SearchResultDto
+import com.medvet.android.data.remote.dto.SignupRequestDto
+import com.medvet.android.data.remote.dto.SignupStatusDto
+import com.medvet.android.data.remote.dto.TodoListDto
 import com.medvet.android.data.remote.dto.TokenResponseDto
 import com.medvet.android.data.remote.dto.UnpaidServiceDto
 import com.medvet.android.data.remote.dto.WhatsAppRemindersDto
@@ -54,6 +64,7 @@ import com.medvet.android.data.remote.dto.UserDto
 import com.medvet.android.data.remote.dto.UserPageDto
 import com.medvet.android.data.remote.dto.UserUpdateDto
 import okhttp3.MultipartBody
+import okhttp3.RequestBody
 import okhttp3.ResponseBody
 import retrofit2.Response
 import retrofit2.http.Body
@@ -71,6 +82,12 @@ import retrofit2.http.Streaming
 interface MedVetApi {
     @POST("api/v1/auth/login")
     suspend fun login(@Body body: LoginRequestDto): TokenResponseDto
+
+    @GET("api/v1/auth/signup/status")
+    suspend fun signupStatus(): SignupStatusDto
+
+    @POST("api/v1/auth/signup")
+    suspend fun signup(@Body body: SignupRequestDto): TokenResponseDto
 
     @POST("api/v1/auth/refresh")
     suspend fun refresh(@Body body: RefreshRequestDto): TokenResponseDto
@@ -112,6 +129,34 @@ interface MedVetApi {
 
     @PATCH("api/v1/config/clinic")
     suspend fun updateClinicConfig(@Body body: ClinicConfigUpdateDto): ClinicConfigDto
+
+    @PATCH("api/v1/config/clinic")
+    suspend fun updateSmtpConfig(@Body body: SmtpConfigUpdateDto): ClinicConfigDto
+
+    @POST("api/v1/config/clinic/test-smtp")
+    suspend fun testSmtp(@Body body: SmtpTestDto): SmtpTestResultDto
+
+    @Multipart
+    @POST("api/v1/emails/send")
+    suspend fun sendEmail(
+        @Header("Idempotency-Key") idempotencyKey: String,
+        @Part("to_email") toEmail: RequestBody,
+        @Part("subject") subject: RequestBody,
+        @Part("body") body: RequestBody,
+        @Part("kind") kind: RequestBody,
+        @Part file: MultipartBody.Part? = null,
+    ): EmailLogDto
+
+    @GET("api/v1/emails")
+    suspend fun emails(
+        @Query("status") status: String? = null,
+        @Query("kind") kind: String? = null,
+        @Query("limit") limit: Int = 50,
+        @Query("offset") offset: Int = 0,
+    ): EmailLogPageDto
+
+    @GET("api/v1/todos")
+    suspend fun todos(): TodoListDto
 
     @GET("api/v1/catalogs/species")
     suspend fun species(): List<SpecieDto>
@@ -328,4 +373,15 @@ interface MedVetApi {
 
     @DELETE("api/v1/invoicing/series/{id}")
     suspend fun deleteInvoiceSerie(@Path("id") id: Int)
+
+    // --- Finanzas anuales (contrato 2.15, solo lectura, online-only) — #145 ---
+
+    @GET("api/v1/finance/summary")
+    suspend fun financeSummary(
+        @Query("year") year: Int? = null,
+        @Query("month") month: Int? = null,
+    ): FinanceSummaryDto
+
+    @GET("api/v1/finance/activity/{year}")
+    suspend fun financeActivity(@Path("year") year: Int): FinanceActivityDto
 }

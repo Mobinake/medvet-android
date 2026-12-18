@@ -103,6 +103,13 @@ class PermissionsTest {
     }
 
     @Test
+    fun `el permiso de finanzas usa el codename de facturacion del contrato 2_15`() {
+        assertEquals("invoicing.view_invoice", Permissions.INVOICING_VIEW)
+        assertTrue(user(Permissions.INVOICING_VIEW).hasPermission(Permissions.INVOICING_VIEW))
+        assertFalse(user(Permissions.PAYMENT_VIEW).hasPermission(Permissions.INVOICING_VIEW))
+    }
+
+    @Test
     fun `ver productos no habilita editar ni mover stock`() {
         val recepcion = user(Permissions.INVENTORY_VIEW)
 

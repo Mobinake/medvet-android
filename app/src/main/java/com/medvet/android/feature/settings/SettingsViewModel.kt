@@ -8,8 +8,11 @@ import com.medvet.android.core.network.ApiFailure
 import com.medvet.android.core.session.AuthGateway
 import com.medvet.android.core.sync.SyncStateStore
 import com.medvet.android.data.local.LocalDataCleaner
+import com.medvet.android.R
 import com.medvet.android.data.repository.ClinicConfigRepository
 import com.medvet.android.domain.model.ClinicConfig
+import com.medvet.android.domain.model.ClinicProfile
+import com.medvet.android.domain.model.SmtpSettingsDraft
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,6 +29,13 @@ data class SettingsUiState(
     val clinicLoading: Boolean = false,
     val clinicError: ApiFailure? = null,
     val clinicSaved: Boolean = false,
+    val smtpSaved: Boolean = false,
+    val smtpError: ApiFailure? = null,
+    val smtpErrorRes: Int? = null,
+    val smtpTesting: Boolean = false,
+    val smtpTestPassed: Boolean = false,
+    val smtpTestError: ApiFailure? = null,
+    val smtpTestErrorRes: Int? = null,
     val passwordError: ApiFailure? = null,
     val passwordSaved: Boolean = false,
     val passwordSaveEvent: Int = 0,
@@ -61,15 +71,90 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    fun saveClinic(currencySymbol: String, pagination: String, documentFooter: String) {
+    fun saveClinic(
+        currencySymbol: String,
+        pagination: String,
+        documentFooter: String,
+        profile: ClinicProfile = ClinicProfile(),
+    ) {
         val parsedPagination = pagination.trim().toIntOrNull()?.coerceIn(1, 100) ?: 1
         viewModelScope.launch {
-            clinicRepository.update(currencySymbol, parsedPagination, documentFooter)
+            clinicRepository.update(currencySymbol, parsedPagination, documentFooter, profile)
                 .onSuccess { config ->
                     _uiState.update { it.copy(clinic = config, clinicSaved = true, clinicError = null) }
                 }
                 .onFailure { error ->
                     _uiState.update { it.copy(clinicSaved = false, clinicError = error as? ApiFailure) }
+                }
+        }
+    }
+
+    fun saveSmtp(
+        host: String,
+        port: String,
+        encryption: String,
+        user: String,
+        password: String,
+        fromEmail: String,
+        replyToEmail: String,
+        clearPassword: Boolean = false,
+    ) {
+        val normalizedPort = port.trim()
+        val parsedPort = normalizedPort.toIntOrNull()
+        if (normalizedPort.isNotEmpty() && (parsedPort == null || parsedPort !in 1..65535)) {
+            _uiState.update {
+                it.copy(smtpSaved = false, smtpError = null, smtpErrorRes = R.string.settings_smtp_port_invalid)
+            }
+            return
+        }
+        val draft = SmtpSettingsDraft(
+            host = host,
+            port = parsedPort,
+            encryption = encryption,
+            user = user,
+            password = password,
+            fromEmail = fromEmail,
+            replyToEmail = replyToEmail,
+            clearPassword = clearPassword,
+        )
+        viewModelScope.launch {
+            clinicRepository.updateSmtp(draft)
+                .onSuccess { config ->
+                    _uiState.update {
+                        it.copy(
+                            clinic = config,
+                            smtpSaved = true,
+                            smtpError = null,
+                            smtpErrorRes = null,
+                        )
+                    }
+                }
+                .onFailure { error ->
+                    _uiState.update {
+                        it.copy(smtpSaved = false, smtpError = error as? ApiFailure, smtpErrorRes = null)
+                    }
+                }
+        }
+    }
+
+    /** Prueba la configuración ya guardada; sin destinatario el servidor usa `smtp_from_email`. */
+    fun testSmtp(toEmail: String? = null) {
+        if (_uiState.value.smtpTesting) return
+        _uiState.update {
+            it.copy(
+                smtpTesting = true,
+                smtpTestPassed = false,
+                smtpTestError = null,
+                smtpTestErrorRes = null,
+            )
+        }
+        viewModelScope.launch {
+            clinicRepository.testSmtp(toEmail)
+                .onSuccess { _uiState.update { it.copy(smtpTesting = false, smtpTestPassed = true) } }
+                .onFailure { error ->
+                    _uiState.update {
+                        it.copy(smtpTesting = false, smtpTestError = error as? ApiFailure)
+                    }
                 }
         }
     }
@@ -116,6 +201,7 @@ class SettingsViewModel @Inject constructor(
                 serverUrlSaved = false,
                 serverUrlInvalid = false,
                 clinicSaved = false,
+                smtpSaved = false,
                 passwordSaved = false,
                 passwordSaveEvent = 0,
             )
