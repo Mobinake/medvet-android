@@ -40,6 +40,8 @@ import com.medvet.android.data.remote.dto.LoginRequestDto
 import com.medvet.android.data.remote.dto.MeDto
 import com.medvet.android.data.remote.dto.PulseDto
 import com.medvet.android.data.remote.dto.RefreshRequestDto
+import com.medvet.android.data.remote.dto.SignupRequestDto
+import com.medvet.android.data.remote.dto.SignupStatusDto
 import com.medvet.android.testing.FakeAppointmentDao
 import com.medvet.android.data.remote.dto.SpecieDto
 import com.medvet.android.data.remote.dto.TokenResponseDto
@@ -49,6 +51,7 @@ import com.medvet.android.data.remote.dto.UserPageDto
 import com.medvet.android.data.remote.dto.UserUpdateDto
 import com.medvet.android.core.session.AuthGateway
 import com.medvet.android.core.session.SessionState
+import com.medvet.android.core.session.SignupData
 import com.medvet.android.domain.model.AppointmentStatus
 import com.medvet.android.domain.model.UserAccount
 import java.time.DayOfWeek
@@ -925,6 +928,10 @@ private class FakeApi : MedVetApi {
 
     override suspend fun login(body: LoginRequestDto): TokenResponseDto = TODO("no usado")
 
+    override suspend fun signupStatus(): SignupStatusDto = TODO("no usado")
+
+    override suspend fun signup(body: SignupRequestDto): TokenResponseDto = TODO("no usado")
+
     override suspend fun refresh(body: RefreshRequestDto): TokenResponseDto = TODO("no usado")
 
     override suspend fun logout(body: RefreshRequestDto) = TODO("no usado")
@@ -1188,6 +1195,11 @@ class FakeAuth(permissions: Set<String>) : AuthGateway {
     override suspend fun bootstrap() = Unit
 
     override suspend fun login(username: String, password: String): Result<Unit> =
+        Result.failure(UnsupportedOperationException("no usado"))
+
+    override suspend fun signupOpen(): Result<Boolean> = Result.success(false)
+
+    override suspend fun signup(data: SignupData): Result<Unit> =
         Result.failure(UnsupportedOperationException("no usado"))
 
     override suspend fun logout() = Unit

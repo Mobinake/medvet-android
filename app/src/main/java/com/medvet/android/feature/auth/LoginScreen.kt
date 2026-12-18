@@ -23,6 +23,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -44,7 +45,10 @@ import com.medvet.android.R
 import com.medvet.android.ui.messageText
 
 @Composable
-fun LoginScreen(viewModel: LoginViewModel = hiltViewModel()) {
+fun LoginScreen(
+    onSignupClick: () -> Unit = {},
+    viewModel: LoginViewModel = hiltViewModel(),
+) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var passwordVisible by rememberSaveable { mutableStateOf(false) }
 
@@ -142,6 +146,12 @@ fun LoginScreen(viewModel: LoginViewModel = hiltViewModel()) {
                 Text(stringResource(R.string.login_in_progress))
             } else {
                 Text(stringResource(R.string.login_submit))
+            }
+        }
+
+        if (state.signupOpen) {
+            TextButton(onClick = onSignupClick, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.login_signup_cta))
             }
         }
 

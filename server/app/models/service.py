@@ -128,12 +128,12 @@ class Service(TimestampMixin, Base):
 
     @property
     def paid(self) -> bool:
-        """Estado DERIVADO, sin campo: con cobro, si cubrió todas las cuotas;
+        """Estado DERIVADO, sin campo: con cobro, si el saldo real quedó cubierto;
         sin cobro, si el costo es 0 o si ya hay factura emitida.
 
         Paridad `services/models.py::paid` (#13, punto 9-B del original). El
         costo se compara numéricamente porque tras un create() puede quedar como
-        string en memoria.
+        string en memoria. `fully_paid` cubre cuotas fijas y abonos parciales (#148).
         """
         if self.payment_id is not None:
             return self.payment.fully_paid
@@ -157,10 +157,17 @@ class Service(TimestampMixin, Base):
             select(
                 Payment.payment_register_id.label("register_id"),
                 func.count().label("total"),
+                func.count(Payment.amount).label("con_monto"),
+                func.coalesce(func.sum(Payment.amount), 0).label("monto"),
             )
             .group_by(Payment.payment_register_id)
             .subquery()
         )
+        pagadas_legado = (
+            (func.coalesce(pagos.c.con_monto, 0) == 0)
+            & (func.coalesce(pagos.c.total, 0) >= PaymentRegister.installment)
+        )
+        cubierto = func.coalesce(pagos.c.monto, 0) >= PaymentRegister.total
         return (
             select(cls)
             .outerjoin(PaymentRegister, PaymentRegister.id == cls.payment_id)
@@ -170,8 +177,7 @@ class Service(TimestampMixin, Base):
                     (cls.payment_id.is_(None))
                     & or_(cls.service_cost.is_(None), cls.service_cost != 0)
                     & cls.invoice_id.is_(None),
-                    cls.payment_id.is_not(None)
-                    & (func.coalesce(pagos.c.total, 0) < PaymentRegister.installment),
+                    cls.payment_id.is_not(None) & ~(pagadas_legado | cubierto),
                 )
             )
         )

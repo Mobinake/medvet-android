@@ -17,6 +17,7 @@ import com.medvet.android.data.local.MIGRATION_4_5
 import com.medvet.android.data.local.MIGRATION_5_6
 import com.medvet.android.data.local.MIGRATION_6_7
 import com.medvet.android.data.local.MIGRATION_7_8
+import com.medvet.android.data.local.MIGRATION_8_9
 import com.medvet.android.data.local.MedVetDatabase
 import com.medvet.android.data.local.InventoryDao
 import com.medvet.android.data.local.PaymentDao
@@ -46,6 +47,7 @@ object DatabaseModule {
                 MIGRATION_5_6,
                 MIGRATION_6_7,
                 MIGRATION_7_8,
+                MIGRATION_8_9,
             )
             .build()
 

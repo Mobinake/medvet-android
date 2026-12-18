@@ -27,6 +27,23 @@ class PaymentMethodOut(BaseModel):
 class PaymentRowIn(BaseModel):
     payment_method_id: int = Field(ge=1)
     date: date
+    amount: Decimal | None = Field(default=None, max_digits=10, decimal_places=2)
+    reference: str = Field(default="", max_length=100)
+
+    @field_validator("reference", mode="before")
+    @classmethod
+    def _strip_reference(cls, value: str) -> str:
+        return value.strip() if isinstance(value, str) else value
+
+
+class PaymentAdjustmentIn(BaseModel):
+    description: str = Field(min_length=1, max_length=255)
+    amount: Decimal = Field(max_digits=10, decimal_places=2)
+
+    @field_validator("description", mode="before")
+    @classmethod
+    def _strip_description(cls, value: str) -> str:
+        return value.strip() if isinstance(value, str) else value
 
 
 class PaymentIn(BaseModel):
@@ -35,6 +52,7 @@ class PaymentIn(BaseModel):
     discount_or_increase: Decimal | None = Field(
         default=None, max_digits=10, decimal_places=2
     )
+    adjustments: list[PaymentAdjustmentIn] = Field(default_factory=list, max_length=50)
     note: str = Field(default="", max_length=2000)
     payments: list[PaymentRowIn] = Field(default_factory=list)
 
@@ -68,6 +86,14 @@ class PaymentOut(BaseModel):
     payment_method_id: int
     payment_method_name: str
     date: date
+    amount: str
+    reference: str
+
+
+class PaymentAdjustmentOut(BaseModel):
+    id: int
+    description: str
+    amount: str
 
 
 class PaymentServiceOut(BaseModel):
@@ -85,7 +111,10 @@ class PaymentRegisterOut(BaseModel):
     client_name: str
     installment: int
     discount_or_increase: str | None
+    adjustments: list[PaymentAdjustmentOut]
     total: str
+    paid_amount: str
+    pending_amount: str
     installment_value: str
     installment_values: list[str]
     note: str

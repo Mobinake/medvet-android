@@ -52,7 +52,7 @@ class PaymentRepositoryTest {
     }
 
     @Test
-    fun `refrescar impagos guarda en room y descarta los ya cubiertos`() = runBlocking {
+    fun `refrescar impagos guarda en room y descarta los servicios sin costo`() = runBlocking {
         server.enqueue(
             MockResponse(
                 code = 200,
@@ -64,8 +64,8 @@ class PaymentRepositoryTest {
                        "paid_installments":0},
                       {"service_id":11,"service_type":"vaccine","date":"2026-12-11",
                        "animal_id":5,"animal_name":"Firulais","client_id":3,"client_name":"Ana Vera",
-                       "service_cost":"25000.00","payment_id":100,"installment":2,
-                       "paid_installments":2}
+                       "service_cost":"0.00","payment_id":null,"installment":null,
+                       "paid_installments":0}
                     ]
                 """.trimIndent(),
             ),
@@ -117,6 +117,66 @@ class PaymentRepositoryTest {
         val refresh = server.takeRequest()
         assertEquals("GET", refresh.method)
         assertTrue(refresh.target.startsWith("/api/v1/payments/unpaid"))
+    }
+
+    @Test
+    fun `cobro parcial manda monto libre, referencia y ajustes granulares`() = runBlocking {
+        server.enqueue(
+            MockResponse(
+                code = 201,
+                body = registerJson(
+                    fullyPaid = false,
+                    payments = """[{"id":1,"payment_method_id":2,"payment_method_name":"Tarjeta","date":"2026-12-11","amount":"40000.00","reference":"TRF-123"}]""",
+                    adjustments = """[{"id":1,"description":"Promo lanzamiento","amount":"-5000.00"},{"id":2,"description":"Recargo tarjeta","amount":"2500.00"}]""",
+                ),
+            ),
+        )
+        server.enqueue(MockResponse(code = 200, body = "[]"))
+
+        val draft = PaymentDraft(
+            serviceIds = listOf(10),
+            installment = 1,
+            adjustments = listOf(
+                PaymentAdjustmentDraft("Promo lanzamiento", "-5000.00"),
+                PaymentAdjustmentDraft("Recargo tarjeta", "2500.00"),
+            ),
+            payments = listOf(
+                PaymentInstallmentDraft(
+                    paymentMethodId = 2,
+                    date = "2026-12-11",
+                    amount = "40000.00",
+                    reference = "TRF-123",
+                ),
+            ),
+            idempotencyKey = "clave-parcial",
+        )
+
+        val created = repository.createPayment(draft).getOrThrow()
+        assertEquals("40000.00", created.paidAmount)
+        assertEquals("55000.00", created.pendingAmount)
+
+        val create = server.takeRequest()
+        val body = create.body?.utf8().orEmpty()
+        assertTrue(body, body.contains("\"installment\":1"))
+        assertTrue(body, body.contains("\"description\":\"Promo lanzamiento\""))
+        assertTrue(body, body.contains("\"amount\":\"-5000.00\""))
+        assertTrue(body, body.contains("\"description\":\"Recargo tarjeta\""))
+        assertTrue(body, body.contains("\"amount\":\"2500.00\""))
+        assertTrue(body, body.contains("\"payment_method_id\":2"))
+        assertTrue(body, body.contains("\"amount\":\"40000.00\""))
+        assertTrue(body, body.contains("\"reference\":\"TRF-123\""))
+
+        val stored = dao.payments.getValue(100)
+        assertEquals("40000.00", stored.paidAmount)
+        assertEquals("55000.00", stored.pendingAmount)
+        val row = dao.installments.getValue(100).single()
+        assertEquals("40000.00", row.amount)
+        assertEquals("TRF-123", row.reference)
+        assertEquals(
+            listOf("Promo lanzamiento" to "-5000.00", "Recargo tarjeta" to "2500.00"),
+            dao.adjustments.getValue(100).map { it.description to it.amount },
+        )
+        assertTrue(server.takeRequest().target.startsWith("/api/v1/payments/unpaid"))
     }
 
     @Test
@@ -351,22 +411,33 @@ class PaymentRepositoryTest {
 
         val stored = dao.payments.getValue(100)
         assertEquals("95000.00", stored.total)
+        assertEquals("95000.00", stored.paidAmount)
+        assertEquals("0.00", stored.pendingAmount)
         assertEquals("001-0000001", stored.invoiceNumber)
         assertTrue(stored.fullyPaid)
         assertNotNull(dao.installments[100])
+        assertEquals("RC-1", dao.installments.getValue(100).single().reference)
+        assertEquals("Promo lanzamiento", dao.adjustments.getValue(100).single().description)
     }
 
     private fun registerJson(
         fullyPaid: Boolean = true,
-        payments: String = """[{"id":1,"payment_method_id":1,"payment_method_name":"Efectivo","date":"2026-12-11"}]""",
-    ): String = """
+        payments: String = """[{"id":1,"payment_method_id":1,"payment_method_name":"Efectivo","date":"2026-12-11","amount":"95000.00","reference":"RC-1"}]""",
+        adjustments: String = """[{"id":1,"description":"Promo lanzamiento","amount":"-5000.00"}]""",
+    ): String {
+        val paid = if (fullyPaid) "95000.00" else "40000.00"
+        val pending = if (fullyPaid) "0.00" else "55000.00"
+        return """
         {
           "id": 100,
           "client_id": 3,
           "client_name": "Ana Vera",
           "installment": 3,
           "discount_or_increase": "-5000.00",
+          "adjustments": $adjustments,
           "total": "95000.00",
+          "paid_amount": "$paid",
+          "pending_amount": "$pending",
           "installment_value": "31666.67",
           "installment_values": ["31666.67","31666.67","31666.66"],
           "note": "control",
@@ -382,6 +453,7 @@ class PaymentRepositoryTest {
           "created_at": "2026-12-11T10:00:00Z"
         }
     """.trimIndent()
+    }
 
     private companion object {
         /** Forma de la clave por defecto: `UUID.randomUUID()` del repositorio. */

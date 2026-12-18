@@ -48,6 +48,8 @@ import com.medvet.android.data.remote.dto.PaymentUpdateDto
 import com.medvet.android.data.remote.dto.PulseDto
 import com.medvet.android.data.remote.dto.RefreshRequestDto
 import com.medvet.android.data.remote.dto.SearchResultDto
+import com.medvet.android.data.remote.dto.SignupRequestDto
+import com.medvet.android.data.remote.dto.SignupStatusDto
 import com.medvet.android.data.remote.dto.TokenResponseDto
 import com.medvet.android.data.remote.dto.UnpaidServiceDto
 import com.medvet.android.data.remote.dto.WhatsAppRemindersDto
@@ -73,6 +75,12 @@ import retrofit2.http.Streaming
 interface MedVetApi {
     @POST("api/v1/auth/login")
     suspend fun login(@Body body: LoginRequestDto): TokenResponseDto
+
+    @GET("api/v1/auth/signup/status")
+    suspend fun signupStatus(): SignupStatusDto
+
+    @POST("api/v1/auth/signup")
+    suspend fun signup(@Body body: SignupRequestDto): TokenResponseDto
 
     @POST("api/v1/auth/refresh")
     suspend fun refresh(@Body body: RefreshRequestDto): TokenResponseDto

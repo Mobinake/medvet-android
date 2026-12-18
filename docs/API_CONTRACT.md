@@ -2,7 +2,7 @@
 
 Especificación de la API HTTP JSON expuesta por `server/` (FastAPI + PostgreSQL) y consumida por la app Android (Retrofit + `kotlinx.serialization`).
 
-> **Fuente de verdad**: este documento se verifica contra el código de `server/app/api/v1/*.py`, `server/app/schemas/*.py`, `server/app/main.py` y `server/app/core/permissions.py` sobre `dev` con Fases 1–5 completas (incluye #103, #105–#108, #111–#114 y #145; 101 operaciones: `/health` + 100 bajo `/api/v1`). Si el código y este documento difieren, manda el código: abrí un issue en vez de asumir.
+> **Fuente de verdad**: este documento se verifica contra el código de `server/app/api/v1/*.py`, `server/app/schemas/*.py`, `server/app/main.py` y `server/app/core/permissions.py` sobre `dev` con Fases 1–5 completas (incluye #103, #105–#108, #111–#114, #145 y #149; 103 operaciones: `/health` + 102 bajo `/api/v1`). Si el código y este documento difieren, manda el código: abrí un issue en vez de asumir.
 
 ---
 
@@ -63,12 +63,13 @@ Códigos de dominio (`code` en el JSON de error):
 | `INSUFFICIENT_STOCK` | `409` | Consumo FIFO insuficiente |
 | `LOT_REQUIRED` | `422` | Entrada de producto trazado sin `lot_number` |
 | `INVALID_CSV_REPORT` | `400` | Reporte desconocido en `/api/v1/finance/csv/{report}/{year}` |
+| `SIGNUP_CLOSED` | `403` | `POST /api/v1/auth/signup` con al menos un usuario existente |
 
 ---
 
 ## 2. Inventario de endpoints implementados
 
-**101 operaciones**: `GET /health` + **100 rutas bajo `/api/v1`**. Todos existen literalmente en los routers de `server/app/api/v1/` (verificado con `app.openapi()` sobre `create_app()`: `101` operaciones totales, `100` con prefijo `/api/v1` y `GET /health` fuera de él; el inventario de §6 detalla el registro).
+**103 operaciones**: `GET /health` + **102 rutas bajo `/api/v1`**. Todos existen literalmente en los routers de `server/app/api/v1/` (verificado con el recuento de decoradores `@router.<verbo>` de `server/app/api/v1/*.py` = 102 y `GET /health` fuera de él; el inventario de §6 detalla el registro).
 
 `Permiso` = codename evaluado por `require_permission`/`require_any_permission`. **`Bearer`** significa solo JWT válido, sin permiso específico.
 
@@ -88,6 +89,8 @@ Códigos de dominio (`code` en el JSON de error):
 | `POST` | `/api/v1/auth/logout` | Bearer | `{refresh_token}` | `204`. Revoca ese refresh **e invalida los access tokens vigentes** (`token_version++`). |
 | `POST` | `/api/v1/auth/change-password` | Bearer | `{current_password, new_password}` (8–128) | `204`. Revoca todos los refresh tokens y sube `token_version`. `400` si la actual no coincide o es igual a la nueva. |
 | `GET` | `/api/v1/auth/me` | Bearer | — | `MeOut {id, username, email, full_name, role, is_active, permissions[]}` con los codenames canónicos del rol. |
+| `GET` | `/api/v1/auth/signup/status` | Pública | — | `200 {signup_open: bool}`: `true` solo si no existe ningún usuario (incluye inactivos). |
+| `POST` | `/api/v1/auth/signup` | Pública (solo con signup abierto) | `{username, password (8–128), email?, full_name?, clinic_name}` | `201 TokenResponse`. Crea el primer usuario `admin`, guarda `clinic_name` en `ClinicConfig` y emite access + refresh. Bajo lock `SELECT ... FOR UPDATE` de la fila única de `ClinicConfig`; si ya existe cualquier usuario → `403 SIGNUP_CLOSED`. |
 
 ### 2.3 Usuarios
 
@@ -107,8 +110,8 @@ Un editor con rol `administracion` no puede gestionar cuentas `admin` (`403`) ni
 
 | Método | Ruta | Permiso | Request | Response |
 | :--- | :--- | :--- | :--- | :--- |
-| `GET` | `/api/v1/config/clinic` | Bearer | — | `{currency_symbol, pagination, document_footer, logo_url}` |
-| `PATCH` | `/api/v1/config/clinic` | `configuration.change_page` | Cualquier subconjunto del anterior (`currency_symbol` 1–8, `pagination` 1–100, `document_footer` ≤2000, `logo_url` ≤500) | `ClinicConfigOut` |
+| `GET` | `/api/v1/config/clinic` | Bearer | — | `{clinic_name, currency_symbol, pagination, document_footer, logo_url}` (`clinic_name` default `""`, lo fija el signup) |
+| `PATCH` | `/api/v1/config/clinic` | `configuration.change_page` | Cualquier subconjunto del anterior (`clinic_name` 1–150, `currency_symbol` 1–8, `pagination` 1–100, `document_footer` ≤2000, `logo_url` ≤500) | `ClinicConfigOut` |
 
 ### 2.5 Catálogos
 
@@ -389,9 +392,9 @@ Rechazos:
 | Método | Ruta | Permiso | Notas |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/api/v1/payments/unpaid` | `payment.view_paymentregister` | `date_from`, `date_to`, `client_id`, `limit` (500, 1–500), `offset` → `[UnpaidServiceOut]`. |
-| `POST` | `/api/v1/payments` | `payment.add_paymentregister` | `PaymentIn {service_ids[], installment 1..6, discount_or_increase?, note, payments[{payment_method_id, date}]}`; `Idempotency-Key` opcional; `201 PaymentRegisterOut`. |
+| `POST` | `/api/v1/payments` | `payment.add_paymentregister` | `PaymentIn {service_ids[], installment 1..6, discount_or_increase?, adjustments[{description, amount}]?, note, payments[{payment_method_id, date, amount?, reference?}]}`; `Idempotency-Key` opcional; `201 PaymentRegisterOut`. |
 | `GET` | `/api/v1/payments/{id}` | `payment.view_paymentregister` | `PaymentRegisterOut`. |
-| `PATCH` | `/api/v1/payments/{id}` | `payment.change_paymentregister` | Sólo `note` y cuotas pendientes (`payments[]`); cualquier campo extra (`total`, `installment`, …) → `422 PAYMENT_INVALID`. `Idempotency-Key` opcional: un reintento con la misma clave y cuerpo devuelve el `200` original sin agregar otra cuota. |
+| `PATCH` | `/api/v1/payments/{id}` | `payment.change_paymentregister` | Sólo `note` y pagos pendientes (`payments[]`, con `amount` libre o sin él para la próxima cuota fija); ajustes e importes del cobro son inmutables y cualquier campo extra (`total`, `installment`, `adjustments`, …) → `422 PAYMENT_INVALID`. `Idempotency-Key` opcional: un reintento con la misma clave y cuerpo devuelve el `200` original sin agregar otro pago. |
 | `GET` | `/api/v1/payment-methods` | `payment.view_paymentmethod` | `[PaymentMethodOut]`. |
 | `POST` | `/api/v1/payment-methods` | `payment.add_paymentmethod` | `{name}`; `201`. |
 | `GET` | `/api/v1/invoicing/series` | `invoicing.view_invoiceserie` | `[InvoiceSerieOut]`. |
@@ -405,13 +408,15 @@ Rechazos:
 
 Reglas de cobro (paridad `payment/views.py::payment_new`):
 
-- **`paid` es derivado, nunca se escribe**: con cobro → `fully_paid` (cuotas registradas ≥ `installment`); sin cobro → `True` si hay factura o si `service_cost == 0`; `service_cost` NULL → `False`. `Service.unpaid_qs()` replica la regla en ORM: sin cobro y costo NULL o ≠ 0 y sin factura, o con cobro con cuotas pendientes.
-- **`POST /payments` es atómico**: `SELECT FOR UPDATE` sobre los servicios, todos del mismo cliente (`422 PAYMENT_INVALID`), ninguno ya cobrado/facturado (`409 PAYMENT_ALREADY_SETTLED`), total recalculado en servidor (`service_cost` congelado), `|discount_or_increase| <= total` y `total_final >= 0` (`422 PAYMENT_INVALID`), cuotas 1..6 con el residuo en la última (`installment_values` suma exactamente el total).
+- **`paid` es derivado, nunca se escribe**: con cobro → `fully_paid` (suma real cubierta por los `Payment` ≥ `total`; las filas legadas sin `amount` conservan la regla de cuotas registradas ≥ `installment`); sin cobro → `True` si hay factura o si `service_cost == 0`; `service_cost` NULL → `False`. `Service.unpaid_qs()` replica la regla en ORM: sin cobro y costo NULL o ≠ 0 y sin factura, o con cobro con saldo pendiente real.
+- **Abonos parciales y cuotas fijas**: `Payment.amount` es opcional en el request. Sin `amount` se conserva la cuota fija 1x..6x (el importe se calcula en servidor desde `installment_values` por posición y no se pueden superar las `installment` cuotas). Con `amount` es un abono de monto libre: se valida en `Decimal` que sea > 0 y que la suma cubierta (pagos existentes + nuevos) sea ≤ saldo pendiente (`422 PAYMENT_INVALID` si se supera). `reference` es texto libre opcional.
+- **`POST /payments` es atómico**: `SELECT FOR UPDATE` sobre los servicios, todos del mismo cliente (`422 PAYMENT_INVALID`), ninguno ya cobrado/facturado (`409 PAYMENT_ALREADY_SETTLED`), total recalculado en servidor (`service_cost` congelado) más `discount_or_increase` legado y la suma de `adjustments`; `|discount_or_increase| <= total` si no hay ajustes, `total_final >= 0` (`422 PAYMENT_INVALID`), cuotas 1..6 con el residuo en la última (`installment_values` suma exactamente el total).
+- **Ajustes granulares**: `adjustments[{description, amount}]` admite múltiples filas con signo (positivo = recargo, negativo = descuento); `amount != 0` y `description` no vacía (`422 PAYMENT_INVALID` para importe cero). Cada ajuste se expone en `PaymentRegisterOut.adjustments[]` y emite su propia `InvoiceLine` con esa descripción; `discount_or_increase` queda como agregado con signo del total de ajustes. Los ajustes sólo se crean en `POST` (inmutables después).
 - **Serie vigente**: `active`, `valid_from <= hoy <= valid_until`. Sin serie → `409 INVOICING_NO_SERIE` y se revierte el cobro entero. Si la única serie vigente es el timbrado placeholder `00000000`, el cobro se registra sin factura (`invoice: null`, `invoice_pending_timbrado: true`). La serie se revalida bajo lock de fila al reservar el número: si otra transacción la desactivó, cambió su vigencia o la volvió placeholder, el cobro falla con `409 INVOICING_NO_SERIE` y no deja rastro.
 - **Numeración**: `f"{serie}-{current_number:07d}"` reservado bajo lock de la fila de la serie; sólo avanza. El número es único **dentro de la serie** (`uq_invoices_serie_number`), así una renovación de timbrado con el mismo prefijo `serie` puede reiniciar el correlativo sin chocar con la serie anterior.
-- **Factura**: una `InvoiceLine` por servicio (`{tipo} - {animal} - {fecha}`, cantidad 1) más una línea de descuento/recargo si `discount_or_increase != 0`; el medio de pago de la factura se deriva del método de la primera cuota.
-- `PaymentRegisterOut {id, client_id, client_name, installment, discount_or_increase, total, installment_value, installment_values[], note, fully_paid, invoice?, invoice_pending_timbrado, payments[], services[], created_at}`; importes como string con 2 decimales.
-- `PATCH /payments/{id}` registra cuotas pendientes creando filas `Payment`; el cobro queda `fully_paid` cuando se cubren todas.
+- **Factura**: una `InvoiceLine` por servicio (`{tipo} - {animal} - {fecha}`, cantidad 1), una línea por cada ajuste granular con su descripción e importe con signo, más la línea `Descuento/Recargo` si el `discount_or_increase` legado es distinto de 0; el medio de pago de la factura se deriva del método del primer pago.
+- `PaymentRegisterOut {id, client_id, client_name, installment, discount_or_increase, adjustments[{id, description, amount}], total, paid_amount, pending_amount, installment_value, installment_values[], note, fully_paid, invoice?, invoice_pending_timbrado, payments[{id, payment_method_id, payment_method_name, date, amount, reference}], services[], created_at}`; importes como string con 2 decimales.
+- `PATCH /payments/{id}` bloquea la cabecera con `SELECT FOR UPDATE`, relee los pagos con `populate_existing` y registra cuotas/abonos pendientes creando filas `Payment`; el cobro queda `fully_paid` cuando el saldo real cubierto alcanza el total. Un pago que supere el saldo pendiente → `422 PAYMENT_INVALID`.
 
 ### 2.14 Inventario (Fase 4)
 
@@ -496,11 +501,13 @@ Espejo de `medvet/custom_user` (`GRUPOS` + `PERMISOS_EXCLUIDOS`), servida en `GE
   "modules": {
     "health": "ready",
     "auth": "ready",
+    "signup": "ready",
     "clients": "ready",
     "animals": "ready",
     "appointments": "ready",
     "services": "ready",
     "payments": "ready",
+    "payment_partials": "ready",
     "invoicing": "ready",
     "inventory": "ready",
     "finance": "ready"
@@ -514,8 +521,10 @@ Espejo de `medvet/custom_user` (`GRUPOS` + `PERMISOS_EXCLUIDOS`), servida en `GE
 | Fase 2 (citas, pulso, dashboard, búsqueda, recordatorios) | Implementado y con tests | `ready` |
 | Fase 3 (servicios clínicos, timeline, adjuntos, sync) | Implementado y con tests | `services: "ready"` |
 | Fase 4 — pagos y facturación (`payments`, `invoicing`) | Implementado y con tests | `ready` |
+| Pagos parciales, abonos con monto/referencia y ajustes granulares (`#148`) | Implementado y con tests | `payment_partials: "ready"` |
 | Fase 4 — inventario (`inventory`) | Implementado y con tests | `ready` |
 | Finanzas anuales (`finance`) | Implementado y con tests | `ready` |
+| Signup inicial (#149) | Implementado y con tests | `signup: "ready"` |
 
 ---
 
@@ -537,7 +546,8 @@ Para que nadie programe contra endpoints que no existen:
 
 ## 6. Registro de verificación
 
-- Rutas enumeradas con `app.openapi()` sobre `create_app()` (FastAPI): **100 rutas `/api/v1` + `/health` = 101 operaciones**; las mismas rutas coinciden con los decoradores `@router.<verbo>` + `APIRouter(prefix=...)` de `server/app/api/v1/*.py` e `include_router` de `router.py`.
+- Rutas enumeradas con `app.openapi()` sobre `create_app()` (FastAPI): **102 rutas `/api/v1` + `/health` = 103 operaciones**; las mismas rutas coinciden con los decoradores `@router.<verbo>` + `APIRouter(prefix=...)` de `server/app/api/v1/*.py` e `include_router` de `router.py` (recuento con `grep -rhoE '^@[a-z_]*router\.(get|post|patch|delete|put)\(' app/api/v1/*.py | wc -l` = 102 + `/health`).
 - Permisos tomados de `require_permission`/`require_any_permission` de cada endpoint y de `core/permissions.py`.
 - Esquemas tomados de `server/app/schemas/{services,appointments,animals,clients,catalog,config,auth,users,search,reminders,payments,invoicing,inventory,finance,health}.py`.
-- Migraciones Alembic (`server/alembic/versions/`, head `0012_reminder_delivered_at`): `0001_initial_schema.py`, `0002_auth_rbac_users_config.py`, `0003_catalogs_clients_animals.py`, `0004_appointment_slots.py`, `0005_users_token_version.py`, `0006_idempotency_scope.py`, `0007_clinical_services.py`, `0008_consultation_appointment_unique.py`, `0009_payments_invoicing.py`, `0010_inventory.py` (índice único parcial de `products.barcode` y `CHECK stock_quantity >= 0`), `0011_invoice_number_scope.py` (unicidad de `invoices.number` por `serie_id` con `uq_invoices_serie_number`, permitiendo reiniciar el correlativo al renovar timbrado con el mismo prefijo de serie) y `0012_reminder_delivered_at.py` (`reminder_logs.delivered_at` para el claim durable del CLI `send_reminders`).
+- Migraciones Alembic (`server/alembic/versions/`, head `0015_partial_payments`): `0001_initial_schema.py`, `0002_auth_rbac_users_config.py`, `0003_catalogs_clients_animals.py`, `0004_appointment_slots.py`, `0005_users_token_version.py`, `0006_idempotency_scope.py`, `0007_clinical_services.py`, `0008_consultation_appointment_unique.py`, `0009_payments_invoicing.py`, `0010_inventory.py` (índice único parcial de `products.barcode` y `CHECK stock_quantity >= 0`), `0011_invoice_number_scope.py` (unicidad de `invoices.number` por `serie_id` con `uq_invoices_serie_number`, permitiendo reiniciar el correlativo al renovar timbrado con el mismo prefijo de serie), `0012_reminder_delivered_at.py` (`reminder_logs.delivered_at` para el claim durable del CLI `send_reminders`), `0013_migration_hardening.py` (convergencia de esquema: default de `idempotency_keys.request_hash`, normalización de emails y unicidad case-insensitive con `ux_users_email_lower`), `0014_clinic_name.py` (`clinic_config.clinic_name` para el nombre inicial cargado por el signup) y `0015_partial_payments.py` (`payments.amount`, `payments.reference` y tabla `payment_adjustments`; head única verificada con `alembic heads`).
+

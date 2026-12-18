@@ -12,6 +12,7 @@ import com.medvet.android.data.remote.dto.ChangePasswordRequestDto
 import com.medvet.android.data.remote.dto.LoginRequestDto
 import com.medvet.android.data.remote.dto.MeDto
 import com.medvet.android.data.remote.dto.RefreshRequestDto
+import com.medvet.android.data.remote.dto.SignupRequestDto
 import dagger.Lazy
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -118,6 +119,48 @@ class SessionRepository @Inject constructor(
         } catch (error: HttpException) {
             val failure = if (error.code() == 401) ApiFailure.InvalidCredentials() else error.toApiFailure()
             Result.failure(failure)
+        } catch (error: Throwable) {
+            Result.failure(error.toApiFailure())
+        }
+    }
+
+    override suspend fun signupOpen(): Result<Boolean> {
+        return try {
+            Result.success(plainApi.signupStatus().signupOpen)
+        } catch (error: Throwable) {
+            Result.failure(error.toApiFailure())
+        }
+    }
+
+    override suspend fun signup(data: SignupData): Result<Unit> {
+        return try {
+            val response = plainApi.signup(
+                SignupRequestDto(
+                    username = data.username.trim(),
+                    password = data.password.trim(),
+                    email = data.email?.trim()?.lowercase()?.takeIf { it.isNotEmpty() },
+                    fullName = data.fullName.trim(),
+                    clinicName = data.clinicName.trim(),
+                ),
+            )
+            tokens.set(response.accessToken, response.refreshToken)
+            val me = api.me()
+            if (previousUserId()?.let { it != me.id } == true) {
+                wiper.wipe()
+            }
+            store.write(
+                StoredSession(
+                    accessToken = response.accessToken,
+                    refreshToken = response.refreshToken,
+                    userJson = json.encodeToString(me),
+                ),
+            )
+            _state.value = SessionState.LoggedIn(me.toAccount())
+            sync.get().requestSync()
+            sync.get().requestPeriodicSync()
+            Result.success(Unit)
+        } catch (error: HttpException) {
+            Result.failure(error.toApiFailure())
         } catch (error: Throwable) {
             Result.failure(error.toApiFailure())
         }

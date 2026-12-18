@@ -12,6 +12,7 @@ from sqlalchemy.orm.exc import StaleDataError
 from app.api.deps import get_current_user
 from app.core.config import get_settings
 from app.core.database import get_db
+from app.core.errors import SignupClosedError
 from app.core.permissions import permissions_for_role
 from app.core.security import (
     create_access_token,
@@ -20,14 +21,17 @@ from app.core.security import (
     hash_password,
     verify_password,
 )
+from app.models.clinic_config import ClinicConfig
 from app.models.security import LoginAttempt, RefreshToken
-from app.models.user import User
+from app.models.user import User, UserRole
 from app.schemas.auth import (
     ChangePasswordRequest,
     LoginRequest,
     LogoutRequest,
     MeOut,
     RefreshRequest,
+    SignupRequest,
+    SignupStatusOut,
     TokenResponse,
     UserOut,
 )
@@ -36,6 +40,7 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 
 LOCKOUT_FAILURE_LIMIT = 5
 LOCKOUT_WINDOW = timedelta(minutes=30)
+CLINIC_CONFIG_ID = 1
 
 
 def _as_utc(value: datetime) -> datetime:
@@ -68,6 +73,29 @@ def _issue_tokens(db: Session, user: User) -> TokenResponse:
         expires_in=settings.access_token_expire_minutes * 60,
         user=UserOut.model_validate(user),
     )
+
+
+def _signup_open(db: Session) -> bool:
+    return db.scalar(select(User.id).limit(1)) is None
+
+
+def _lock_clinic_config(db: Session) -> ClinicConfig:
+    config = db.scalar(
+        select(ClinicConfig).where(ClinicConfig.id == CLINIC_CONFIG_ID).with_for_update()
+    )
+    if config is not None:
+        return config
+    db.add(ClinicConfig(id=CLINIC_CONFIG_ID))
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+    config = db.scalar(
+        select(ClinicConfig).where(ClinicConfig.id == CLINIC_CONFIG_ID).with_for_update()
+    )
+    if config is None:
+        raise RuntimeError("No se pudo provisionar clinic_config.")
+    return config
 
 
 def _lockout_record(db: Session, username: str, ip_address: str) -> LoginAttempt | None:
@@ -124,6 +152,49 @@ def _register_failure(
         db.commit()
         return concurrent
     return attempt
+
+
+@router.get("/signup/status", response_model=SignupStatusOut)
+def signup_status(db: Annotated[Session, Depends(get_db)]) -> SignupStatusOut:
+    return SignupStatusOut(signup_open=_signup_open(db))
+
+
+@router.post("/signup", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
+def signup(
+    payload: SignupRequest,
+    db: Annotated[Session, Depends(get_db)],
+) -> TokenResponse:
+    config = _lock_clinic_config(db)
+    if not _signup_open(db):
+        db.rollback()
+        raise SignupClosedError("El registro público está cerrado: ya existe un usuario.")
+
+    user = User(
+        username=payload.username,
+        email=payload.email,
+        full_name=payload.full_name,
+        hashed_password=hash_password(payload.password),
+        role=UserRole.ADMIN.value,
+        is_active=True,
+    )
+    try:
+        db.add(user)
+        db.flush()
+        config.clinic_name = payload.clinic_name
+        refresh = create_refresh_token(user.id, user.role)
+        db.add(RefreshToken(jti=refresh.jti, user_id=user.id, expires_at=refresh.expires_at))
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise SignupClosedError("El registro público está cerrado: ya existe un usuario.") from exc
+
+    settings = get_settings()
+    return TokenResponse(
+        access_token=create_access_token(user.id, user.role, user.token_version),
+        refresh_token=refresh.token,
+        expires_in=settings.access_token_expire_minutes * 60,
+        user=UserOut.model_validate(user),
+    )
 
 
 @router.post("/login", response_model=TokenResponse)
