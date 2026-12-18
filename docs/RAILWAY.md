@@ -10,7 +10,7 @@ Infraestructura backend en Railway para el port Android de MedVet, **totalmente 
 | :--- | :--- | :--- |
 | **Proyecto Railway** | `medvet-android-api` (`f94ba807-9789-4fa5-bd42-addfd8f2d494`) | Workspace `Mobin Enrique Akhtar Khavari's Projects` |
 | **Ambiente activo** | `production` | Región `us-west2` |
-| **Servicio API** | `api` (`5a213fbf-271d-4f1f-86c2-a63835d1c322`) | FastAPI + Uvicorn + Alembic construido desde `server/Dockerfile` |
+| **Servicio API** | `api` (`5a213fbf-271d-4f1f-86c2-a63835d1c322`) | FastAPI + Uvicorn + Alembic construido desde `server/Dockerfile`; volumen persistente `api-volume` (`5000 MB`) montado en `/app/media` |
 | **Base de datos** | `Postgres` (`44146e1c-5abe-423d-b3c8-25ee0130ec28`) | PostgreSQL 18 gestionado con volumen persistente (`5000 MB`) |
 | **URL pública HTTPS** | `https://api-production-50877cbf.up.railway.app` | Target port `8080` (inyectado por Railway vía `PORT`) |
 
@@ -28,16 +28,17 @@ Ningún valor secreto se guarda en Git. En el servicio `api` de Railway están c
 | Variable | Propósito |
 | :--- | :--- |
 | `DATABASE_URL` | Referencia interna `${{Postgres.DATABASE_URL}}` hacia el servicio `Postgres` |
-| `SECRET_KEY` | Clave criptográfica (>=32 caracteres) para firma JWT HS256 |
+| `SECRET_KEY` | Clave criptográfica (>=32 caracteres) para firma JWT HS256 y cifrado Fernet de SMTP |
 | `ENVIRONMENT` | `production` (exige `SECRET_KEY` segura al arrancar) |
 | `TIMEZONE` | `America/Asuncion` |
 | `CURRENCY_SYMBOL` | `₲` |
+| `MEDVET_PHONE_COUNTRY_CODE` | `595` — código de país (solo dígitos) para normalizar teléfonos en `GET /api/v1/reminders/whatsapp` |
+| `MEDIA_ROOT` | `/app/media` — ruta del volumen persistente `api-volume` para adjuntos de exámenes y documentos |
+| `RAILWAY_RUN_UID` | `0` — requerido por Railway para que el contenedor (`USER app`) escriba en el volumen montado como `root` |
 | `MEDVET_ADMIN_USER` *(opcional)* | Si se define junto a `MEDVET_ADMIN_PASSWORD`, crea el usuario admin inicial al arrancar |
-| `MEDVET_ADMIN_PASSWORD` *(opcional)* | Contraseña del usuario admin inicial (agregar en Railway cuando se requiera primer login) |
+| `MEDVET_ADMIN_PASSWORD` *(opcional)* | Contraseña del usuario admin inicial (opcional; también puede crearse con el signup inicial guiado desde la app) |
 | `MEDVET_ADMIN_EMAIL` *(opcional)* | Email del admin inicial |
-| `MEDVET_PHONE_COUNTRY_CODE` *(opcional)* | Código de país (solo dígitos, default `595`) para normalizar teléfonos en `GET /api/v1/reminders/whatsapp`; también acepta el alias legado `PHONE_COUNTRY_CODE` |
-| `MEDIA_ROOT` *(opcional)* | Directorio donde se guardan los adjuntos de exámenes (default `./media`) |
-| `TRUSTED_PROXIES` *(opcional)* | Lista separada por comas de IPs/hosts de proxy confiables; si la conexión entra por uno de ellos, el lockout de login resuelve la IP del cliente desde `X-Forwarded-For` (default vacío, usa la IP directa) |
+| `TRUSTED_PROXIES` *(opcional)* | Lista separada por comas de IPs/hosts exactos de proxy confiables; en Railway el proxy interno usa IPs dinámicas `100.64.0.x`, por lo que se deja vacío hasta soportar CIDR |
 
 ---
 

@@ -7,6 +7,35 @@ y este proyecto adhiere a [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [Sin publicar]
 
+## [1.1.0] - 2026-12-18
+
+### Agregado
+
+- **Alta inicial guiada (#149):**
+  - Endpoints `GET /api/v1/auth/signup/status` y `POST /api/v1/auth/signup` abiertos solo mientras no exista ningún usuario (con bloqueo `FOR UPDATE` sobre `ClinicConfig` y cierre automático `403 SIGNUP_CLOSED` tras el primer admin).
+  - Campo `clinic_name` en configuración clínica y pantalla `SignupScreen` con acceso «Configurar clínica nueva» desde `LoginScreen`.
+- **Pagos parciales y ajustes granulares (#148):**
+  - Abonos con monto libre, campo `reference` opcional por pago y múltiples ajustes con descripción y monto firmado.
+  - Estado `fully_paid` / `Service.unpaid_qs()` derivados del saldo cubierto; cliente Android con detalle de saldo y migración Room v9.
+- **Finanzas anuales (#145):**
+  - Endpoints `GET /api/v1/finance/summary`, `GET /api/v1/finance/activity/{year}` y `GET /api/v1/finance/csv/{report}/{year}` restringidos a `admin` y `administracion`.
+  - Pantalla Android «Actividad y Finanzas Anuales» con top de deudores accionable y exportación CSV vía `FileProvider`.
+- **Perfil clínico y checklist de onboarding (#147):**
+  - Datos institucionales, fiscales, de contacto y bancarios en `ClinicConfig`, firma clínica en recordatorios WhatsApp y endpoint `GET /api/v1/todos`.
+  - Perfil editable en Ajustes, tarjeta de checklist en Dashboard y datos de clínica en encabezado/pie de PDF.
+- **Correo electrónico SMTP (#144):**
+  - Configuración SMTP opcional en `ClinicConfig` con contraseña cifrada mediante Fernet (derivada de `SECRET_KEY`), `POST /api/v1/config/clinic/test-smtp`, `POST /api/v1/emails/send` y `GET /api/v1/emails` (`EmailLog`).
+  - Sección «Correo (SMTP)» en Ajustes con «Probar conexión», envío desde documentos/pagos/recordatorios e historial.
+- **Plantillas documentales y repositorio de documentos (#146):**
+  - Plantillas editables (`text` con placeholders y `file_descriptor` con `required`/`has_expiry_date`) y repositorio documental por animal/cliente con subida (PDF/JPG/PNG ≤10 MB, validación MIME/firma), vencimiento, descarga y borrado lógico.
+  - Pantallas Android de plantillas y documentos, selector del sistema, `FileProvider` y aviso local de vencimientos.
+
+### Infraestructura y CI/CD
+
+- Separación de workflows CI en `ci-server.yml` y `ci-android.yml` con filtros por `paths` y dependabot mensual (#203).
+- Actualización de dependencias (#204, #205, #207) y reversión de bumps incompatibles con `compileSdk 37.0` / Kotlin 2.2 / Hilt (#208).
+- Persistencia de adjuntos y documentos en Railway mediante volumen `api-volume` montado en `/app/media` (`MEDIA_ROOT=/app/media`, `RAILWAY_RUN_UID=0`) y variable explícita `MEDVET_PHONE_COUNTRY_CODE=595`.
+
 ## [1.0.0] - 2026-12-17
 
 ### Agregado
@@ -37,5 +66,6 @@ y este proyecto adhiere a [Versionado Semántico](https://semver.org/lang/es/).
 - Pipeline de integración continua (`.github/workflows/ci.yml`) con PostgreSQL 18, `ruff`, `pytest` en `server/` y `lintDebug` / `testDebugUnitTest` en `app/`.
 - Pipeline automatizado de **GitHub Releases** (`.github/workflows/release.yml`) disparado por tags SemVer (`v*.*.*`) o `workflow_dispatch`, con validación cruzada de versión, firma Android en CI, verificación `apksigner`/`aapt2` y publicación de `medvet-vX.Y.Z.apk`, `medvet-vX.Y.Z.aab`, `medvet-vX.Y.Z-mapping.txt` y `SHA256SUMS.txt`.
 
-[Sin publicar]: https://github.com/Mobinake/medvet-android/compare/v1.0.0...HEAD
+[Sin publicar]: https://github.com/Mobinake/medvet-android/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/Mobinake/medvet-android/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/Mobinake/medvet-android/releases/tag/v1.0.0
