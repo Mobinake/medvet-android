@@ -45,12 +45,47 @@ class PaymentRegister(TimestampMixin, Base):
         cascade="all, delete-orphan",
         order_by="Payment.id",
     )
+    adjustments = relationship(
+        "PaymentAdjustment",
+        back_populates="payment_register",
+        cascade="all, delete-orphan",
+        order_by="PaymentAdjustment.id",
+    )
     services = relationship("Service", back_populates="payment")
 
     @property
+    def covered_amount(self) -> Decimal:
+        """Importe realmente cubierto por las filas `Payment` del cobro.
+
+        Las filas nuevas guardan su `amount` (abonos o cuota regular). Las filas
+        legadas sin `amount` se reparten por posición entre las cuotas del cobro,
+        conservando el comportamiento 1x..6x — #148.
+        """
+        if not self.payments:
+            return Decimal("0.00")
+        values = self.installment_values
+        total = Decimal("0.00")
+        for indice, pago in enumerate(self.payments):
+            if pago.amount is not None:
+                total += Decimal(str(pago.amount))
+            elif indice < len(values):
+                total += values[indice]
+        return total
+
+    @property
+    def pending_amount(self) -> Decimal:
+        if self.total is None:
+            return Decimal("0.00")
+        return max(Decimal(str(self.total)) - self.covered_amount, Decimal("0.00"))
+
+    @property
     def fully_paid(self) -> bool:
-        """True si las filas `Payment` registradas cubren las cuotas del cobro."""
-        return len(self.payments) >= self.installment
+        """True si el saldo real cubierto alcanza el total del cobro (#148)."""
+        if not self.payments:
+            return self.total is not None and Decimal(str(self.total)) <= 0
+        if all(pago.amount is None for pago in self.payments):
+            return len(self.payments) >= self.installment
+        return self.covered_amount >= Decimal(str(self.total))
 
     @property
     def installment_values(self) -> list[Decimal]:
@@ -68,6 +103,21 @@ class PaymentRegister(TimestampMixin, Base):
         return values
 
 
+class PaymentAdjustment(TimestampMixin, Base):
+    __tablename__ = "payment_adjustments"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    payment_register_id: Mapped[int] = mapped_column(
+        ForeignKey("payment_registers.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    description: Mapped[str] = mapped_column(String(255), nullable=False)
+    # why: positivo = recargo, negativo = descuento; mismo signo que
+    # `discount_or_increase` — #148.
+    amount: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
+
+    payment_register = relationship("PaymentRegister", back_populates="adjustments")
+
+
 class Payment(TimestampMixin, Base):
     __tablename__ = "payments"
 
@@ -79,6 +129,10 @@ class Payment(TimestampMixin, Base):
         ForeignKey("payment_methods.id", ondelete="RESTRICT"), nullable=False, index=True
     )
     date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    # why: nullable para filas legadas 1x..6x sin importe explícito; el cobro
+    # nuevo siempre persiste el monto recalculado en servidor — #148.
+    amount: Mapped[Decimal | None] = mapped_column(Numeric(10, 2), nullable=True)
+    reference: Mapped[str] = mapped_column(String(100), default="", nullable=False)
 
     payment_register = relationship("PaymentRegister", back_populates="payments")
     payment_method = relationship("PaymentMethod")
