@@ -18,6 +18,7 @@ def api_info() -> ApiInfoOut:
         modules={
             "health": "ready",
             "auth": "ready",
+            "signup": "ready",
             "clients": "ready",
             "animals": "ready",
             "appointments": "ready",

@@ -2,7 +2,7 @@
 
 Especificación de la API HTTP JSON expuesta por `server/` (FastAPI + PostgreSQL) y consumida por la app Android (Retrofit + `kotlinx.serialization`).
 
-> **Fuente de verdad**: este documento se verifica contra el código de `server/app/api/v1/*.py`, `server/app/schemas/*.py`, `server/app/main.py` y `server/app/core/permissions.py` sobre `dev` con Fases 1–5 completas (incluye #103, #105–#108 y #111–#114; 98 operaciones: `/health` + 97 bajo `/api/v1`). Si el código y este documento difieren, manda el código: abrí un issue en vez de asumir.
+> **Fuente de verdad**: este documento se verifica contra el código de `server/app/api/v1/*.py`, `server/app/schemas/*.py`, `server/app/main.py` y `server/app/core/permissions.py` sobre `dev` con Fases 1–5 completas (incluye #103, #105–#108, #111–#114 y #149; 100 operaciones: `/health` + 99 bajo `/api/v1`). Si el código y este documento difieren, manda el código: abrí un issue en vez de asumir.
 
 ---
 
@@ -62,12 +62,13 @@ Códigos de dominio (`code` en el JSON de error):
 | `INVALID_STOCK_MOVEMENT` | `422` | Signo/tipo de movimiento o lote inválido (incluye `stock_quantity` en PATCH de producto) |
 | `INSUFFICIENT_STOCK` | `409` | Consumo FIFO insuficiente |
 | `LOT_REQUIRED` | `422` | Entrada de producto trazado sin `lot_number` |
+| `SIGNUP_CLOSED` | `403` | `POST /api/v1/auth/signup` con al menos un usuario existente |
 
 ---
 
 ## 2. Inventario de endpoints implementados
 
-**98 operaciones**: `GET /health` + **97 rutas bajo `/api/v1`**. Todos existen literalmente en los routers de `server/app/api/v1/` (verificado con `app.openapi()` sobre `create_app()`: `98` operaciones totales, `97` con prefijo `/api/v1` y `GET /health` fuera de él; el inventario de §6 detalla el registro).
+**100 operaciones**: `GET /health` + **99 rutas bajo `/api/v1`**. Todos existen literalmente en los routers de `server/app/api/v1/` (verificado con `app.openapi()` sobre `create_app()`: `100` operaciones totales, `99` con prefijo `/api/v1` y `GET /health` fuera de él; el inventario de §6 detalla el registro).
 
 `Permiso` = codename evaluado por `require_permission`/`require_any_permission`. **`Bearer`** significa solo JWT válido, sin permiso específico.
 
@@ -87,6 +88,8 @@ Códigos de dominio (`code` en el JSON de error):
 | `POST` | `/api/v1/auth/logout` | Bearer | `{refresh_token}` | `204`. Revoca ese refresh **e invalida los access tokens vigentes** (`token_version++`). |
 | `POST` | `/api/v1/auth/change-password` | Bearer | `{current_password, new_password}` (8–128) | `204`. Revoca todos los refresh tokens y sube `token_version`. `400` si la actual no coincide o es igual a la nueva. |
 | `GET` | `/api/v1/auth/me` | Bearer | — | `MeOut {id, username, email, full_name, role, is_active, permissions[]}` con los codenames canónicos del rol. |
+| `GET` | `/api/v1/auth/signup/status` | Pública | — | `200 {signup_open: bool}`: `true` solo si no existe ningún usuario (incluye inactivos). |
+| `POST` | `/api/v1/auth/signup` | Pública (solo con signup abierto) | `{username, password (8–128), email?, full_name?, clinic_name}` | `201 TokenResponse`. Crea el primer usuario `admin`, guarda `clinic_name` en `ClinicConfig` y emite access + refresh. Bajo lock `SELECT ... FOR UPDATE` de la fila única de `ClinicConfig`; si ya existe cualquier usuario → `403 SIGNUP_CLOSED`. |
 
 ### 2.3 Usuarios
 
@@ -106,8 +109,8 @@ Un editor con rol `administracion` no puede gestionar cuentas `admin` (`403`) ni
 
 | Método | Ruta | Permiso | Request | Response |
 | :--- | :--- | :--- | :--- | :--- |
-| `GET` | `/api/v1/config/clinic` | Bearer | — | `{currency_symbol, pagination, document_footer, logo_url}` |
-| `PATCH` | `/api/v1/config/clinic` | `configuration.change_page` | Cualquier subconjunto del anterior (`currency_symbol` 1–8, `pagination` 1–100, `document_footer` ≤2000, `logo_url` ≤500) | `ClinicConfigOut` |
+| `GET` | `/api/v1/config/clinic` | Bearer | — | `{clinic_name, currency_symbol, pagination, document_footer, logo_url}` (`clinic_name` default `""`, lo fija el signup) |
+| `PATCH` | `/api/v1/config/clinic` | `configuration.change_page` | Cualquier subconjunto del anterior (`clinic_name` 1–150, `currency_symbol` 1–8, `pagination` 1–100, `document_footer` ≤2000, `logo_url` ≤500) | `ClinicConfigOut` |
 
 ### 2.5 Catálogos
 
@@ -476,6 +479,7 @@ Espejo de `medvet/custom_user` (`GRUPOS` + `PERMISOS_EXCLUIDOS`), servida en `GE
   "modules": {
     "health": "ready",
     "auth": "ready",
+    "signup": "ready",
     "clients": "ready",
     "animals": "ready",
     "appointments": "ready",
@@ -494,6 +498,7 @@ Espejo de `medvet/custom_user` (`GRUPOS` + `PERMISOS_EXCLUIDOS`), servida en `GE
 | Fase 3 (servicios clínicos, timeline, adjuntos, sync) | Implementado y con tests | `services: "ready"` |
 | Fase 4 — pagos y facturación (`payments`, `invoicing`) | Implementado y con tests | `ready` |
 | Fase 4 — inventario (`inventory`) | Implementado y con tests | `ready` |
+| Signup inicial (#149) | Implementado y con tests | `signup: "ready"` |
 
 ---
 
@@ -515,7 +520,7 @@ Para que nadie programe contra endpoints que no existen:
 
 ## 6. Registro de verificación
 
-- Rutas enumeradas con `app.openapi()` sobre `create_app()` (FastAPI): **97 rutas `/api/v1` + `/health` = 98 operaciones**; las mismas rutas coinciden con los decoradores `@router.<verbo>` + `APIRouter(prefix=...)` de `server/app/api/v1/*.py` e `include_router` de `router.py`.
+- Rutas enumeradas con `app.openapi()` sobre `create_app()` (FastAPI): **99 rutas `/api/v1` + `/health` = 100 operaciones**; las mismas rutas coinciden con los decoradores `@router.<verbo>` + `APIRouter(prefix=...)` de `server/app/api/v1/*.py` e `include_router` de `router.py` (recuento con `grep -rhoE '^@[a-z_]*router\.(get|post|patch|delete|put)\(' app/api/v1/*.py | wc -l` = 99 + `/health`).
 - Permisos tomados de `require_permission`/`require_any_permission` de cada endpoint y de `core/permissions.py`.
 - Esquemas tomados de `server/app/schemas/{services,appointments,animals,clients,catalog,config,auth,users,search,reminders,payments,invoicing,inventory,health}.py`.
-- Migraciones Alembic (`server/alembic/versions/`, head `0012_reminder_delivered_at`): `0001_initial_schema.py`, `0002_auth_rbac_users_config.py`, `0003_catalogs_clients_animals.py`, `0004_appointment_slots.py`, `0005_users_token_version.py`, `0006_idempotency_scope.py`, `0007_clinical_services.py`, `0008_consultation_appointment_unique.py`, `0009_payments_invoicing.py`, `0010_inventory.py` (índice único parcial de `products.barcode` y `CHECK stock_quantity >= 0`), `0011_invoice_number_scope.py` (unicidad de `invoices.number` por `serie_id` con `uq_invoices_serie_number`, permitiendo reiniciar el correlativo al renovar timbrado con el mismo prefijo de serie) y `0012_reminder_delivered_at.py` (`reminder_logs.delivered_at` para el claim durable del CLI `send_reminders`).
+- Migraciones Alembic (`server/alembic/versions/`, head `0014_clinic_name`): `0001_initial_schema.py`, `0002_auth_rbac_users_config.py`, `0003_catalogs_clients_animals.py`, `0004_appointment_slots.py`, `0005_users_token_version.py`, `0006_idempotency_scope.py`, `0007_clinical_services.py`, `0008_consultation_appointment_unique.py`, `0009_payments_invoicing.py`, `0010_inventory.py` (índice único parcial de `products.barcode` y `CHECK stock_quantity >= 0`), `0011_invoice_number_scope.py` (unicidad de `invoices.number` por `serie_id` con `uq_invoices_serie_number`, permitiendo reiniciar el correlativo al renovar timbrado con el mismo prefijo de serie), `0012_reminder_delivered_at.py` (`reminder_logs.delivered_at` para el claim durable del CLI `send_reminders`), `0013_migration_hardening.py` (convergencia de esquema: default de `idempotency_keys.request_hash`, normalización de emails y unicidad case-insensitive con `ux_users_email_lower`) y `0014_clinic_name.py` (`clinic_config.clinic_name` para el nombre inicial cargado por el signup).
