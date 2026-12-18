@@ -103,10 +103,22 @@ fun PaymentDetailScreen(
             text = if (state.fullyPaid) {
                 stringResource(R.string.payment_detail_fully_paid)
             } else {
-                stringResource(R.string.payment_detail_remaining, state.remaining)
+                stringResource(
+                    R.string.payment_detail_pending,
+                    PaymentMath.formatGs(payment.pendingAmount),
+                )
             },
             style = MaterialTheme.typography.bodyMedium,
         )
+        if (PaymentMath.parseMoney(payment.paidAmount).signum() > 0) {
+            Text(
+                text = stringResource(
+                    R.string.payment_detail_paid,
+                    PaymentMath.formatGs(payment.paidAmount),
+                ),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
         Text(
             text = payment.invoiceNumber?.let {
                 stringResource(R.string.payment_detail_invoice, it)
@@ -146,6 +158,9 @@ fun PaymentDetailScreen(
                         payment.installment,
                     ),
                 )
+                state.adjustments.forEach { adjustment ->
+                    add("${adjustment.description}: ${PaymentMath.formatGs(adjustment.amount)}")
+                }
                 state.services.forEach { service ->
                     add(
                         "${stringResource(serviceTypeLabelRes(service.serviceType))} · " +
@@ -154,7 +169,24 @@ fun PaymentDetailScreen(
                     )
                 }
                 state.installments.forEach { installment ->
-                    add("${installment.date} · ${installment.paymentMethodName}")
+                    val amount = PaymentMath.parseMoney(installment.amount)
+                    val amountText = if (amount.signum() > 0) {
+                        " · " + stringResource(
+                            R.string.payment_detail_payment_amount,
+                            PaymentMath.formatGs(amount),
+                        )
+                    } else {
+                        ""
+                    }
+                    val referenceText = if (installment.reference.isNotBlank()) {
+                        " · " + stringResource(
+                            R.string.payment_detail_reference,
+                            installment.reference,
+                        )
+                    } else {
+                        ""
+                    }
+                    add("${installment.date} · ${installment.paymentMethodName}$amountText$referenceText")
                 }
             },
         )
@@ -172,6 +204,28 @@ fun PaymentDetailScreen(
             modifier = Modifier.fillMaxWidth(),
         ) {
             Text(stringResource(R.string.payment_share_action))
+        }
+
+        if (state.adjustments.isNotEmpty() || payment.discountOrIncrease != null) {
+            HorizontalDivider()
+            Text(
+                stringResource(R.string.payment_detail_adjustments),
+                style = MaterialTheme.typography.titleSmall,
+            )
+            state.adjustments.forEach { adjustment ->
+                Text(
+                    text = "${adjustment.description}: " +
+                        PaymentMath.formatGs(adjustment.amount),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            payment.discountOrIncrease?.let { adjustment ->
+                Text(
+                    text = stringResource(R.string.payment_adjustment) + ": " +
+                        PaymentMath.formatGs(adjustment),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
         }
 
         HorizontalDivider()
@@ -221,15 +275,30 @@ fun PaymentDetailScreen(
                     )
                 }
             }
+            OutlinedTextField(
+                value = state.registerAmount,
+                onValueChange = viewModel::onRegisterAmountChange,
+                label = { Text(stringResource(R.string.payment_detail_amount)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = state.reference,
+                onValueChange = viewModel::onReferenceChange,
+                label = { Text(stringResource(R.string.payment_detail_reference_label)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
             Button(
                 onClick = { showInstallmentConfirm = true },
                 enabled = !state.saving,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text(stringResource(R.string.payment_detail_register_installment))
+                Text(stringResource(R.string.payment_detail_register_payment))
             }
             if (showInstallmentConfirm) {
                 val nextInstallment = state.registeredInstallments + 1
+                val partialAmount = PaymentMath.parseAdjustment(state.registerAmount)
                 AlertDialog(
                     onDismissRequest = { showInstallmentConfirm = false },
                     title = { Text(stringResource(R.string.payment_confirm_installment_title)) },
@@ -248,14 +317,32 @@ fun PaymentDetailScreen(
                                     selectedMethodName ?: "—",
                                 ),
                             )
-                            Text(
-                                stringResource(
-                                    R.string.payment_installment_breakdown,
-                                    nextInstallment,
-                                    PaymentMath.formatGs(payment.installmentValue),
-                                ),
-                                style = MaterialTheme.typography.titleMedium,
-                            )
+                            if (partialAmount != null) {
+                                Text(
+                                    stringResource(
+                                        R.string.payment_confirm_partial,
+                                        PaymentMath.formatGs(partialAmount),
+                                    ),
+                                    style = MaterialTheme.typography.titleMedium,
+                                )
+                            } else {
+                                Text(
+                                    stringResource(
+                                        R.string.payment_installment_breakdown,
+                                        nextInstallment,
+                                        PaymentMath.formatGs(payment.installmentValue),
+                                    ),
+                                    style = MaterialTheme.typography.titleMedium,
+                                )
+                            }
+                            if (state.reference.isNotBlank()) {
+                                Text(
+                                    stringResource(
+                                        R.string.payment_detail_reference,
+                                        state.reference.trim(),
+                                    ),
+                                )
+                            }
                         }
                     },
                     confirmButton = {
@@ -282,18 +369,31 @@ fun PaymentDetailScreen(
         }
 
         state.installments.forEach { installment ->
-            Text(
-                text = "${installment.date} · ${installment.paymentMethodName}",
-                style = MaterialTheme.typography.bodySmall,
-            )
-        }
-
-        payment.discountOrIncrease?.let { adjustment ->
-            Text(
-                text = stringResource(R.string.payment_adjustment) + ": " +
-                    PaymentMath.formatGs(adjustment),
-                style = MaterialTheme.typography.bodySmall,
-            )
+            Column {
+                val amount = PaymentMath.parseMoney(installment.amount)
+                val amountText = if (amount.signum() > 0) {
+                    " · " + stringResource(
+                        R.string.payment_detail_payment_amount,
+                        PaymentMath.formatGs(amount),
+                    )
+                } else {
+                    ""
+                }
+                Text(
+                    text = "${installment.date} · ${installment.paymentMethodName}$amountText",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                if (installment.reference.isNotBlank()) {
+                    Text(
+                        text = stringResource(
+                            R.string.payment_detail_reference,
+                            installment.reference,
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
         }
     }
 }
+

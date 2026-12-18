@@ -36,6 +36,9 @@ class SettingsToolsTogglesTest {
         override suspend fun clientsCsv(): Response<ResponseBody> = error("no usado")
 
         override suspend fun productsCsv(): Response<ResponseBody> = error("no usado")
+
+        override suspend fun financeCsv(report: String, year: Int): Response<ResponseBody> =
+            error("no usado")
     }
 
     @Before

@@ -20,6 +20,7 @@ _TEXT_FIELDS = (
 class ClinicConfigOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
+    clinic_name: str
     currency_symbol: str
     pagination: int
     document_footer: str
@@ -39,6 +40,7 @@ class ClinicConfigOut(BaseModel):
 
 
 class ClinicConfigUpdate(BaseModel):
+    clinic_name: str | None = Field(default=None, min_length=1, max_length=150)
     currency_symbol: str | None = Field(default=None, min_length=1, max_length=8)
     pagination: int | None = Field(default=None, ge=1, le=100)
     document_footer: str | None = Field(default=None, max_length=2000)
@@ -56,7 +58,7 @@ class ClinicConfigUpdate(BaseModel):
     bank_iban: str | None = Field(default=None, max_length=40)
     bank_alias: str | None = Field(default=None, max_length=100)
 
-    @field_validator(*_TEXT_FIELDS, mode="before")
+    @field_validator(*_TEXT_FIELDS, "clinic_name", mode="before")
     @classmethod
     def _strip_text(cls, value: str | None) -> str | None:
         return value.strip() if isinstance(value, str) else value

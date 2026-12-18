@@ -23,6 +23,7 @@ data class LoginUiState(
     val submitting: Boolean = false,
     val error: ApiFailure? = null,
     val missingFields: Boolean = false,
+    val signupOpen: Boolean = false,
     val serverUrl: String = "",
     val serverUrlError: String? = null,
     val hostChanged: Boolean = false,
@@ -50,6 +51,14 @@ class LoginViewModel @Inject constructor(
             _uiState.update { state ->
                 if (savedStateHandle.get<String>(SERVER_URL_KEY) == null) state.copy(serverUrl = stored) else state
             }
+        }
+        refreshSignupStatus()
+    }
+
+    private fun refreshSignupStatus() {
+        viewModelScope.launch {
+            val open = auth.signupOpen().getOrDefault(false)
+            _uiState.update { it.copy(signupOpen = open) }
         }
     }
 
@@ -110,6 +119,7 @@ class LoginViewModel @Inject constructor(
                     password = "",
                 )
             }
+            refreshSignupStatus()
         }
     }
 

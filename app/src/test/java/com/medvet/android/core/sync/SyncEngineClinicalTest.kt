@@ -2,6 +2,7 @@ package com.medvet.android.core.sync
 
 import com.medvet.android.core.session.AuthGateway
 import com.medvet.android.core.session.SessionState
+import com.medvet.android.core.session.SignupData
 import com.medvet.android.data.local.AnimalEntity
 import com.medvet.android.data.local.ClientEntity
 import com.medvet.android.data.local.ConsultationEntity
@@ -510,6 +511,11 @@ private class ClinicalAuth(
     override suspend fun bootstrap() = Unit
 
     override suspend fun login(username: String, password: String): Result<Unit> =
+        Result.failure(UnsupportedOperationException("no usado"))
+
+    override suspend fun signupOpen(): Result<Boolean> = Result.success(false)
+
+    override suspend fun signup(data: SignupData): Result<Unit> =
         Result.failure(UnsupportedOperationException("no usado"))
 
     override suspend fun logout() = Unit

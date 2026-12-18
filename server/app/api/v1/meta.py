@@ -18,13 +18,16 @@ def api_info() -> ApiInfoOut:
         modules={
             "health": "ready",
             "auth": "ready",
+            "signup": "ready",
             "clients": "ready",
             "animals": "ready",
             "appointments": "ready",
             "services": "ready",
             "payments": "ready",
+            "payment_partials": "ready",
             "invoicing": "ready",
             "inventory": "ready",
+            "finance": "ready",
             "todos": "ready",
         },
     )

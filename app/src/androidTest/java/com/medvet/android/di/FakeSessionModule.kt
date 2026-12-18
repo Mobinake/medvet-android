@@ -4,6 +4,7 @@ import com.medvet.android.core.datastore.ServerUrlStorage
 import com.medvet.android.core.session.AuthGateway
 import com.medvet.android.core.session.SessionCleaner
 import com.medvet.android.core.session.SessionState
+import com.medvet.android.core.session.SignupData
 import com.medvet.android.core.session.SessionStorage
 import com.medvet.android.core.session.StoredSession
 import dagger.Module
@@ -30,11 +31,22 @@ class FakeAuthGateway @Inject constructor() : AuthGateway {
 
     val loginAttempts = CopyOnWriteArrayList<Pair<String, String>>()
 
+    var signupOpen: Boolean = false
+    var signupResult: Result<Unit> = Result.success(Unit)
+    val signupAttempts = CopyOnWriteArrayList<SignupData>()
+
     override suspend fun bootstrap() = Unit
 
     override suspend fun login(username: String, password: String): Result<Unit> {
         loginAttempts += username to password
         return loginResult
+    }
+
+    override suspend fun signupOpen(): Result<Boolean> = Result.success(signupOpen)
+
+    override suspend fun signup(data: SignupData): Result<Unit> {
+        signupAttempts += data
+        return signupResult
     }
 
     override suspend fun logout() {

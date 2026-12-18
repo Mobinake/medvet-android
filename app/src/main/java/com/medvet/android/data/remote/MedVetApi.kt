@@ -28,6 +28,8 @@ import com.medvet.android.data.remote.dto.DashboardSummaryDto
 import com.medvet.android.data.remote.dto.ExamCategoryDto
 import com.medvet.android.data.remote.dto.ExamNameDto
 import com.medvet.android.data.remote.dto.ExamNameWriteDto
+import com.medvet.android.data.remote.dto.FinanceActivityDto
+import com.medvet.android.data.remote.dto.FinanceSummaryDto
 import com.medvet.android.data.remote.dto.SyncPullRequestDto
 import com.medvet.android.data.remote.dto.SyncPullResponseDto
 import com.medvet.android.data.remote.dto.SyncPushRequestDto
@@ -46,6 +48,8 @@ import com.medvet.android.data.remote.dto.PaymentUpdateDto
 import com.medvet.android.data.remote.dto.PulseDto
 import com.medvet.android.data.remote.dto.RefreshRequestDto
 import com.medvet.android.data.remote.dto.SearchResultDto
+import com.medvet.android.data.remote.dto.SignupRequestDto
+import com.medvet.android.data.remote.dto.SignupStatusDto
 import com.medvet.android.data.remote.dto.TodoListDto
 import com.medvet.android.data.remote.dto.TokenResponseDto
 import com.medvet.android.data.remote.dto.UnpaidServiceDto
@@ -72,6 +76,12 @@ import retrofit2.http.Streaming
 interface MedVetApi {
     @POST("api/v1/auth/login")
     suspend fun login(@Body body: LoginRequestDto): TokenResponseDto
+
+    @GET("api/v1/auth/signup/status")
+    suspend fun signupStatus(): SignupStatusDto
+
+    @POST("api/v1/auth/signup")
+    suspend fun signup(@Body body: SignupRequestDto): TokenResponseDto
 
     @POST("api/v1/auth/refresh")
     suspend fun refresh(@Body body: RefreshRequestDto): TokenResponseDto
@@ -332,4 +342,15 @@ interface MedVetApi {
 
     @DELETE("api/v1/invoicing/series/{id}")
     suspend fun deleteInvoiceSerie(@Path("id") id: Int)
+
+    // --- Finanzas anuales (contrato 2.15, solo lectura, online-only) — #145 ---
+
+    @GET("api/v1/finance/summary")
+    suspend fun financeSummary(
+        @Query("year") year: Int? = null,
+        @Query("month") month: Int? = null,
+    ): FinanceSummaryDto
+
+    @GET("api/v1/finance/activity/{year}")
+    suspend fun financeActivity(@Path("year") year: Int): FinanceActivityDto
 }

@@ -71,3 +71,17 @@ class LotTraceabilityError(DomainError):
 
     status_code = status.HTTP_422_UNPROCESSABLE_ENTITY
     code = "LOT_REQUIRED"
+
+
+class InvalidCsvReportError(DomainError):
+    """Reporte CSV contable inexistente."""
+
+    status_code = status.HTTP_400_BAD_REQUEST
+    code = "INVALID_CSV_REPORT"
+
+
+class SignupClosedError(DomainError):
+    """El registro inicial ya se cerró porque existe al menos un usuario."""
+
+    status_code = status.HTTP_403_FORBIDDEN
+    code = "SIGNUP_CLOSED"

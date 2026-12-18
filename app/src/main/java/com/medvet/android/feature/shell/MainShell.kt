@@ -73,6 +73,7 @@ import com.medvet.android.feature.clinical.VaccineFormScreen
 import com.medvet.android.feature.dashboard.DashboardScreen
 import com.medvet.android.feature.dashboard.DashboardTodoTarget
 import com.medvet.android.feature.dashboard.dashboardTodoTarget
+import com.medvet.android.feature.finance.FinanceScreen
 import com.medvet.android.feature.help.HelpCenterScreen
 import com.medvet.android.feature.onboarding.OnboardingDialog
 import com.medvet.android.feature.onboarding.OnboardingViewModel
@@ -607,6 +608,20 @@ fun MainShell(
                         ForbiddenScreen(onBackHome = goHome)
                     }
                 }
+                composable<FinanceRoute> {
+                    if (NavSection.FINANCE.isVisibleFor(user)) {
+                        FinanceScreen(
+                            canOpenUnpaid = user.hasPermission(Permissions.PAYMENT_VIEW),
+                            onOpenUnpaid = { clientId, clientName ->
+                                navController.navigate(
+                                    PaymentsRoute(clientId = clientId, clientName = clientName),
+                                )
+                            },
+                        )
+                    } else {
+                        ForbiddenScreen(onBackHome = goHome)
+                    }
+                }
                 composable<StockRoute> {
                     if (user.hasPermission(Permissions.INVENTORY_VIEW)) {
                         StockCatalogScreen(
@@ -767,6 +782,7 @@ private fun NavBackStackEntry?.isTopLevelDestination(): Boolean {
         entry.destination.hasRoute<SearchRoute>() -> true
         entry.destination.hasRoute<RemindersRoute>() -> true
         entry.destination.hasRoute<PaymentsRoute>() -> true
+        entry.destination.hasRoute<FinanceRoute>() -> true
         entry.destination.hasRoute<StockRoute>() -> true
         entry.destination.hasRoute<UsersRoute>() -> true
         entry.destination.hasRoute<SettingsRoute>() -> true
@@ -815,6 +831,7 @@ private fun NavBackStackEntry?.contextTitleRes(): Int? {
         destination.hasRoute<SearchRoute>() -> R.string.nav_search
         destination.hasRoute<RemindersRoute>() -> R.string.nav_reminders
         destination.hasRoute<PaymentsRoute>() -> R.string.nav_payments
+        destination.hasRoute<FinanceRoute>() -> R.string.finance_title
         destination.hasRoute<ChargeRoute>() -> R.string.payment_charge_title
         destination.hasRoute<PaymentDetailRoute>() -> R.string.payment_detail_title
         destination.hasRoute<InvoiceSeriesRoute>() -> R.string.invoicing_series_title
@@ -859,6 +876,7 @@ private fun NavBackStackEntry?.currentSection(): NavSection {
         entry.destination.hasRoute<PaymentsRoute>() ||
             entry.destination.hasRoute<ChargeRoute>() ||
             entry.destination.hasRoute<PaymentDetailRoute>() -> NavSection.PAYMENTS
+        entry.destination.hasRoute<FinanceRoute>() -> NavSection.FINANCE
         entry.destination.hasRoute<StockRoute>() ||
             entry.destination.hasRoute<StockDetailRoute>() ||
             entry.destination.hasRoute<StockProductFormRoute>() ||
@@ -879,6 +897,7 @@ private fun NavSection.route(): Any = when (this) {
     NavSection.SEARCH -> SearchRoute
     NavSection.REMINDERS -> RemindersRoute
     NavSection.PAYMENTS -> PaymentsRoute()
+    NavSection.FINANCE -> FinanceRoute
     NavSection.STOCK -> StockRoute
     NavSection.USERS -> UsersRoute
     NavSection.SETTINGS -> SettingsRoute

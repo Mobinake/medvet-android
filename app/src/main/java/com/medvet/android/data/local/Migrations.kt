@@ -607,3 +607,34 @@ val MIGRATION_7_8 = object : Migration(7, 8) {
         db.execSQL("CREATE INDEX IF NOT EXISTS `index_inventory_movements_date` ON `inventory_movements` (`date`)")
     }
 }
+
+/**
+ * 8 -> 9: abonos parciales, referencia y ajustes granulares del cobro (#148).
+ *
+ * why: el detalle lee Room como fuente de verdad; sin los importes por pago y el desglose de
+ * ajustes la pantalla no puede mostrar el saldo real ni las referencias que devuelve el servidor.
+ */
+val MIGRATION_8_9 = object : Migration(8, 9) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE payment_registers ADD COLUMN paidAmount TEXT NOT NULL DEFAULT '0.00'")
+        db.execSQL("ALTER TABLE payment_registers ADD COLUMN pendingAmount TEXT NOT NULL DEFAULT '0.00'")
+        db.execSQL("ALTER TABLE payment_installments ADD COLUMN amount TEXT NOT NULL DEFAULT '0.00'")
+        db.execSQL("ALTER TABLE payment_installments ADD COLUMN reference TEXT NOT NULL DEFAULT ''")
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `payment_adjustments` (
+                `paymentId` INTEGER NOT NULL,
+                `id` INTEGER NOT NULL,
+                `description` TEXT NOT NULL,
+                `amount` TEXT NOT NULL,
+                PRIMARY KEY(`paymentId`, `id`),
+                FOREIGN KEY(`paymentId`) REFERENCES `payment_registers`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+            )
+            """.trimIndent(),
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_payment_adjustments_paymentId` " +
+                "ON `payment_adjustments` (`paymentId`)",
+        )
+    }
+}

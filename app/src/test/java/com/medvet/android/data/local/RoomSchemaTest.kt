@@ -302,6 +302,41 @@ class RoomSchemaTest {
         assertTrue("se perdieron tablas al migrar: ${previous - current}", current.containsAll(previous))
     }
 
+    @Test
+    fun `la migracion 8 a 9 existe con el salto correcto`() {
+        assertEquals(8, MIGRATION_8_9.startVersion)
+        assertEquals(9, MIGRATION_8_9.endVersion)
+    }
+
+    @Test
+    fun `el esquema 9 agrega importes, referencia y ajustes al cobro`() {
+        val register = columns(schema(9), "payment_registers")
+        listOf("paidAmount", "pendingAmount").forEach { column ->
+            assertTrue("falta la columna $column en payment_registers", column in register)
+        }
+        val installment = columns(schema(9), "payment_installments")
+        listOf("amount", "reference").forEach { column ->
+            assertTrue("falta la columna $column en payment_installments", column in installment)
+        }
+        val adjustment = columns(schema(9), "payment_adjustments")
+        listOf("paymentId", "id", "description", "amount").forEach { column ->
+            assertTrue("falta la columna $column en payment_adjustments", column in adjustment)
+        }
+        val key = entity(schema(9), "payment_adjustments")["foreignKeys"]?.jsonArray.orEmpty()
+            .map { it.jsonObject }
+            .firstOrNull { it["table"]?.jsonPrimitive?.content == "payment_registers" }
+        assertTrue("payment_adjustments no declara FK a payment_registers", key != null)
+        assertEquals("CASCADE", key!!["onDelete"]?.jsonPrimitive?.content)
+    }
+
+    @Test
+    fun `el esquema 9 conserva las tablas del esquema 8`() {
+        val previous = entityNames(schema(8))
+        val current = entityNames(schema(9))
+
+        assertTrue("se perdieron tablas al migrar: ${previous - current}", current.containsAll(previous))
+    }
+
     private fun entityNames(schema: JsonObject): Set<String> =
         schema["database"]?.jsonObject?.get("entities")?.jsonArray.orEmpty()
             .map { it.jsonObject["tableName"]?.jsonPrimitive?.content.orEmpty() }
