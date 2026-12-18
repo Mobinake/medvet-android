@@ -1,6 +1,6 @@
 """pagos parciales: abonos con monto y referencia, ajustes granulares
 
-Revision ID: 0014_partial_payments
+Revision ID: 0015_partial_payments
 Revises: 0013_migration_hardening
 Create Date: 2026-12-18 12:00:00
 """
@@ -11,8 +11,8 @@ import sqlalchemy as sa
 
 from alembic import op
 
-revision: str = "0014_partial_payments"
-down_revision: str | Sequence[str] | None = "0013_migration_hardening"
+revision: str = "0015_partial_payments"
+down_revision: str | Sequence[str] | None = "0014_clinic_name"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
