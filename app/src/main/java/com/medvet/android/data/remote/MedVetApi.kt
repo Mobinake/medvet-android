@@ -28,6 +28,8 @@ import com.medvet.android.data.remote.dto.DashboardSummaryDto
 import com.medvet.android.data.remote.dto.ExamCategoryDto
 import com.medvet.android.data.remote.dto.ExamNameDto
 import com.medvet.android.data.remote.dto.ExamNameWriteDto
+import com.medvet.android.data.remote.dto.FinanceActivityDto
+import com.medvet.android.data.remote.dto.FinanceSummaryDto
 import com.medvet.android.data.remote.dto.SyncPullRequestDto
 import com.medvet.android.data.remote.dto.SyncPullResponseDto
 import com.medvet.android.data.remote.dto.SyncPushRequestDto
@@ -328,4 +330,15 @@ interface MedVetApi {
 
     @DELETE("api/v1/invoicing/series/{id}")
     suspend fun deleteInvoiceSerie(@Path("id") id: Int)
+
+    // --- Finanzas anuales (contrato 2.15, solo lectura, online-only) — #145 ---
+
+    @GET("api/v1/finance/summary")
+    suspend fun financeSummary(
+        @Query("year") year: Int? = null,
+        @Query("month") month: Int? = null,
+    ): FinanceSummaryDto
+
+    @GET("api/v1/finance/activity/{year}")
+    suspend fun financeActivity(@Path("year") year: Int): FinanceActivityDto
 }

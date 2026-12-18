@@ -12,6 +12,10 @@ const val CLIENTS_CSV_FALLBACK = "clientes.csv"
 
 const val PRODUCTS_CSV_FALLBACK = "productos.csv"
 
+/** Nombre por defecto de los CSV de finanzas (`finance-{report}-{year}.csv`, contrato 2.15) — #145. */
+fun financeCsvFallback(report: String, year: Int): String =
+    sanitizeCsvName("finance-$report-$year.csv")
+
 /**
  * why: el export se escribe por streaming; un tope evita llenar el almacenamiento si el servidor
  * responde con un archivo inesperadamente grande — #17

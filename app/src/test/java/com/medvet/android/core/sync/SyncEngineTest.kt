@@ -1158,6 +1158,15 @@ private class FakeApi : MedVetApi {
         throw UnsupportedOperationException("no usado")
 
     override suspend fun deleteInvoiceSerie(id: Int) = throw UnsupportedOperationException("no usado")
+
+    override suspend fun financeSummary(
+        year: Int?,
+        month: Int?,
+    ): com.medvet.android.data.remote.dto.FinanceSummaryDto =
+        throw UnsupportedOperationException("no usado")
+
+    override suspend fun financeActivity(year: Int): com.medvet.android.data.remote.dto.FinanceActivityDto =
+        throw UnsupportedOperationException("no usado")
 }
 
 class FakeAuth(permissions: Set<String>) : AuthGateway {

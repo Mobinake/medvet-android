@@ -70,6 +70,10 @@ import com.medvet.android.data.remote.dto.PaymentRegisterDto
 import com.medvet.android.data.remote.dto.PaymentRowDto
 import com.medvet.android.data.remote.dto.PaymentServiceDto
 import com.medvet.android.data.remote.dto.PaymentUpdateDto
+import com.medvet.android.data.remote.dto.FinanceActivityDto
+import com.medvet.android.data.remote.dto.FinanceMonthDto
+import com.medvet.android.data.remote.dto.FinancePeriodDto
+import com.medvet.android.data.remote.dto.FinanceSummaryDto
 import com.medvet.android.data.remote.dto.UnpaidServiceDto
 import com.medvet.android.data.local.PaymentDao
 import com.medvet.android.data.local.PaymentInstallmentEntity
@@ -515,6 +519,19 @@ class FakeMedVetApi : MedVetApi {
     val updatedInvoiceSeries = mutableListOf<Pair<Int, InvoiceSeriePatchDto>>()
     val deletedInvoiceSeries = mutableListOf<Int>()
 
+    var financeActivity: FinanceActivityDto = FinanceActivityDto(
+        year = 2026,
+        months = (1..12).map { FinanceMonthDto(month = it) },
+    )
+    var financeActivityError: Throwable? = null
+    val financeActivityYears = mutableListOf<Int>()
+
+    var financeSummary: FinanceSummaryDto = FinanceSummaryDto(
+        period = FinancePeriodDto(year = 2026, month = 1),
+    )
+    var financeSummaryError: Throwable? = null
+    val financeSummaryQueries = mutableListOf<Pair<Int?, Int?>>()
+
     override suspend fun unpaidServices(
         dateFrom: String?,
         dateTo: String?,
@@ -588,6 +605,18 @@ class FakeMedVetApi : MedVetApi {
     override suspend fun deleteInvoiceSerie(id: Int) {
         deletedInvoiceSeries += id
         deleteInvoiceSerieError?.let { throw it }
+    }
+
+    override suspend fun financeSummary(year: Int?, month: Int?): FinanceSummaryDto {
+        financeSummaryQueries += year to month
+        financeSummaryError?.let { throw it }
+        return financeSummary
+    }
+
+    override suspend fun financeActivity(year: Int): FinanceActivityDto {
+        financeActivityYears += year
+        financeActivityError?.let { throw it }
+        return financeActivity.copy(year = year)
     }
 
     override suspend fun whatsappReminders(
