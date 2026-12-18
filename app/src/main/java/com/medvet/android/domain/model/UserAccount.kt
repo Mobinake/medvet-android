@@ -49,6 +49,8 @@ object Permissions {
     const val USER_ADD = "custom_user.add_user"
     const val USER_CHANGE = "custom_user.change_user"
     const val CONFIG_CLINIC_CHANGE = "configuration.change_page"
+    const val CONFIG_VIEW_DOCUMENT = "configuration.view_document"
+    const val CONFIG_ADD_DOCUMENT = "configuration.add_document"
     const val CLIENT_VIEW = "client.view_client"
     const val CLIENT_ADD = "client.add_client"
     const val CLIENT_CHANGE = "client.change_client"

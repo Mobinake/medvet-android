@@ -6,8 +6,11 @@ import com.medvet.android.data.remote.dto.PaymentAdjustmentDto
 import com.medvet.android.data.remote.dto.PaymentMethodDto
 import com.medvet.android.data.remote.dto.PaymentRegisterDto
 import com.medvet.android.data.remote.dto.PaymentRowDto
+import com.medvet.android.data.repository.ClinicConfigRepository
+import com.medvet.android.data.repository.EmailRepository
 import com.medvet.android.data.repository.PaymentRepository
 import com.medvet.android.feature.shell.PaymentDetailRoute
+import com.medvet.android.testing.FakeClientDao
 import com.medvet.android.testing.FakeMedVetApi
 import com.medvet.android.testing.FakePaymentDao
 import com.medvet.android.testing.httpError
@@ -47,6 +50,7 @@ class PaymentDetailViewModelTest {
     private val dispatcher = StandardTestDispatcher()
     private val api = FakeMedVetApi()
     private val dao = FakePaymentDao()
+    private val clients = FakeClientDao()
     private lateinit var repository: PaymentRepository
 
     @Before
@@ -225,8 +229,14 @@ class PaymentDetailViewModelTest {
 
     private fun viewModel(
         handle: SavedStateHandle = savedStateHandleFor(PaymentDetailRoute(paymentId = 100)),
-    ): PaymentDetailViewModel =
-        PaymentDetailViewModel(repository, handle, clock)
+    ): PaymentDetailViewModel = PaymentDetailViewModel(
+        repository = repository,
+        savedStateHandle = handle,
+        emails = EmailRepository(api),
+        clients = clients,
+        clinicConfig = ClinicConfigRepository(api),
+        clock = clock,
+    )
 
     @Test
     fun `restaura la nota y el metodo del borrador al recrear el viewmodel`() = runTest {

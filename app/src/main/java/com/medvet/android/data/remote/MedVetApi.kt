@@ -20,6 +20,11 @@ import com.medvet.android.data.remote.dto.SpecieDto
 import com.medvet.android.data.remote.dto.ChangePasswordRequestDto
 import com.medvet.android.data.remote.dto.ClinicConfigDto
 import com.medvet.android.data.remote.dto.ClinicConfigUpdateDto
+import com.medvet.android.data.remote.dto.EmailLogDto
+import com.medvet.android.data.remote.dto.EmailLogPageDto
+import com.medvet.android.data.remote.dto.SmtpConfigUpdateDto
+import com.medvet.android.data.remote.dto.SmtpTestDto
+import com.medvet.android.data.remote.dto.SmtpTestResultDto
 import com.medvet.android.data.remote.dto.BoosterDto
 import com.medvet.android.data.remote.dto.AttachmentDto
 import com.medvet.android.data.remote.dto.ConsultationTypeDto
@@ -59,6 +64,7 @@ import com.medvet.android.data.remote.dto.UserDto
 import com.medvet.android.data.remote.dto.UserPageDto
 import com.medvet.android.data.remote.dto.UserUpdateDto
 import okhttp3.MultipartBody
+import okhttp3.RequestBody
 import okhttp3.ResponseBody
 import retrofit2.Response
 import retrofit2.http.Body
@@ -123,6 +129,31 @@ interface MedVetApi {
 
     @PATCH("api/v1/config/clinic")
     suspend fun updateClinicConfig(@Body body: ClinicConfigUpdateDto): ClinicConfigDto
+
+    @PATCH("api/v1/config/clinic")
+    suspend fun updateSmtpConfig(@Body body: SmtpConfigUpdateDto): ClinicConfigDto
+
+    @POST("api/v1/config/clinic/test-smtp")
+    suspend fun testSmtp(@Body body: SmtpTestDto): SmtpTestResultDto
+
+    @Multipart
+    @POST("api/v1/emails/send")
+    suspend fun sendEmail(
+        @Header("Idempotency-Key") idempotencyKey: String,
+        @Part("to_email") toEmail: RequestBody,
+        @Part("subject") subject: RequestBody,
+        @Part("body") body: RequestBody,
+        @Part("kind") kind: RequestBody,
+        @Part file: MultipartBody.Part? = null,
+    ): EmailLogDto
+
+    @GET("api/v1/emails")
+    suspend fun emails(
+        @Query("status") status: String? = null,
+        @Query("kind") kind: String? = null,
+        @Query("limit") limit: Int = 50,
+        @Query("offset") offset: Int = 0,
+    ): EmailLogPageDto
 
     @GET("api/v1/todos")
     suspend fun todos(): TodoListDto

@@ -205,6 +205,33 @@ fun PaymentDetailScreen(
         ) {
             Text(stringResource(R.string.payment_share_action))
         }
+        if (state.emailReady) {
+            Button(
+                onClick = { viewModel.sendReceiptByEmail(shareSubject, shareBody) },
+                enabled = !state.emailSending,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    stringResource(
+                        if (state.emailSending) R.string.email_sending else R.string.email_send_action,
+                    ),
+                )
+            }
+            if (state.emailSent) {
+                Text(
+                    stringResource(R.string.email_sent),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            state.emailErrorRes?.let { res ->
+                Text(
+                    stringResource(res),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+        }
 
         if (state.adjustments.isNotEmpty() || payment.discountOrIncrease != null) {
             HorizontalDivider()

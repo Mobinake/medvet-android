@@ -83,6 +83,7 @@ import com.medvet.android.feature.payments.UnpaidScreen
 import com.medvet.android.feature.profile.ProfileScreen
 import com.medvet.android.feature.reminders.RemindersScreen
 import com.medvet.android.feature.search.SearchScreen
+import com.medvet.android.feature.settings.EmailHistoryScreen
 import com.medvet.android.feature.settings.InvoiceSeriesScreen
 import com.medvet.android.feature.settings.SettingsScreen
 import com.medvet.android.feature.stock.StockAlertsScreen
@@ -608,6 +609,13 @@ fun MainShell(
                         ForbiddenScreen(onBackHome = goHome)
                     }
                 }
+                composable<EmailHistoryRoute> {
+                    if (user.hasPermission(Permissions.CONFIG_VIEW_DOCUMENT)) {
+                        EmailHistoryScreen()
+                    } else {
+                        ForbiddenScreen(onBackHome = goHome)
+                    }
+                }
                 composable<FinanceRoute> {
                     if (NavSection.FINANCE.isVisibleFor(user)) {
                         FinanceScreen(
@@ -699,6 +707,7 @@ fun MainShell(
                         onOpenInvoiceSeries = { navController.navigate(InvoiceSeriesRoute) },
                         onRestartOnboarding = onboardingViewModel::restart,
                         onOpenHelp = { navController.navigate(HelpRoute) { launchSingleTop = true } },
+                        onOpenEmailHistory = { navController.navigate(EmailHistoryRoute) },
                     )
                 }
                 composable<HelpRoute> {
@@ -835,6 +844,7 @@ private fun NavBackStackEntry?.contextTitleRes(): Int? {
         destination.hasRoute<ChargeRoute>() -> R.string.payment_charge_title
         destination.hasRoute<PaymentDetailRoute>() -> R.string.payment_detail_title
         destination.hasRoute<InvoiceSeriesRoute>() -> R.string.invoicing_series_title
+        destination.hasRoute<EmailHistoryRoute>() -> R.string.email_history_title
         destination.hasRoute<StockRoute>() -> R.string.nav_stock
         destination.hasRoute<StockDetailRoute>() -> R.string.stock_detail_title
         destination.hasRoute<StockProductFormRoute>() ->
@@ -883,7 +893,8 @@ private fun NavBackStackEntry?.currentSection(): NavSection {
             entry.destination.hasRoute<StockMovementRoute>() ||
             entry.destination.hasRoute<StockAlertsRoute>() -> NavSection.STOCK
         entry.destination.hasRoute<SettingsRoute>() ||
-            entry.destination.hasRoute<InvoiceSeriesRoute>() -> NavSection.SETTINGS
+            entry.destination.hasRoute<InvoiceSeriesRoute>() ||
+            entry.destination.hasRoute<EmailHistoryRoute>() -> NavSection.SETTINGS
         entry.destination.hasRoute<HelpRoute>() -> NavSection.HELP
         else -> NavSection.PROFILE
     }

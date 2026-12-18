@@ -5,15 +5,20 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.navigation.toRoute
 import com.medvet.android.R
+import com.medvet.android.data.local.ClientDao
 import com.medvet.android.data.local.PaymentAdjustmentEntity
 import com.medvet.android.data.local.PaymentInstallmentEntity
 import com.medvet.android.data.local.PaymentMethodEntity
 import com.medvet.android.data.local.PaymentRegisterEntity
 import com.medvet.android.data.local.PaymentServiceEntity
+import com.medvet.android.data.repository.ClinicConfigRepository
+import com.medvet.android.data.repository.EmailRepository
 import com.medvet.android.data.repository.PaymentInstallmentDraft
 import com.medvet.android.data.repository.PaymentMath
 import com.medvet.android.data.repository.PaymentRepository
+import com.medvet.android.domain.model.EmailLog
 import com.medvet.android.feature.shell.PaymentDetailRoute
+import com.medvet.android.ui.messageRes
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.math.BigDecimal
 import java.time.Clock
@@ -40,6 +45,10 @@ data class PaymentDetailUiState(
     val saving: Boolean = false,
     val errorRes: Int? = null,
     val noteSaved: Boolean = false,
+    val emailReady: Boolean = false,
+    val emailSending: Boolean = false,
+    val emailSent: Boolean = false,
+    val emailErrorRes: Int? = null,
 ) {
     val registeredInstallments: Int get() = installments.size
 
@@ -57,6 +66,9 @@ data class PaymentDetailUiState(
 class PaymentDetailViewModel @Inject constructor(
     private val repository: PaymentRepository,
     private val savedStateHandle: SavedStateHandle,
+    private val emails: EmailRepository,
+    private val clients: ClientDao,
+    private val clinicConfig: ClinicConfigRepository,
     private val clock: Clock,
 ) : ViewModel() {
     private val paymentId: Int = savedStateHandle.toRoute<PaymentDetailRoute>().paymentId
@@ -80,6 +92,8 @@ class PaymentDetailViewModel @Inject constructor(
 
     /** El primer `refreshPayment` ya termino, con exito o con error. */
     private var refreshFinished = false
+
+    private var recipientEmail: String? = null
 
     init {
         viewModelScope.launch {
@@ -125,6 +139,52 @@ class PaymentDetailViewModel @Inject constructor(
         }
         refresh()
         loadMethods()
+        loadEmailAvailability()
+    }
+
+    private fun loadEmailAvailability() {
+        viewModelScope.launch {
+            val smtpConfigured = clinicConfig.load().getOrNull()?.smtpConfigured == true
+            repository.observePayment(paymentId).collect { payment ->
+                val clientId = payment?.clientId
+                val email = if (smtpConfigured && clientId != null) {
+                    clients.findByServerId(clientId)?.email?.trim()?.ifBlank { null }
+                } else {
+                    null
+                }
+                recipientEmail = email
+                _state.update { it.copy(emailReady = email != null) }
+            }
+        }
+    }
+
+    /** Envia el comprobante como texto; la pantalla arma asunto y cuerpo localizados. */
+    fun sendReceiptByEmail(subject: String, body: String) {
+        if (_state.value.emailSending) return
+        val toEmail = recipientEmail
+        if (toEmail.isNullOrBlank()) {
+            _state.update { it.copy(emailErrorRes = R.string.email_no_recipient) }
+            return
+        }
+        _state.update { it.copy(emailSending = true, emailSent = false, emailErrorRes = null) }
+        viewModelScope.launch {
+            emails.send(toEmail, subject, body, EmailLog.KIND_NOTICE).fold(
+                onSuccess = { log ->
+                    _state.update {
+                        if (log.isSent) {
+                            it.copy(emailSending = false, emailSent = true)
+                        } else {
+                            it.copy(emailSending = false, emailErrorRes = R.string.email_send_failed)
+                        }
+                    }
+                },
+                onFailure = { error ->
+                    _state.update {
+                        it.copy(emailSending = false, emailErrorRes = error.messageRes())
+                    }
+                },
+            )
+        }
     }
 
     fun refresh() {

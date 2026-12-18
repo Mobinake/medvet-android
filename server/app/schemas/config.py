@@ -1,4 +1,10 @@
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from app.schemas.users import clean_email
+
+SmtpEncryption = Literal["none", "starttls", "tls"]
 
 _TEXT_FIELDS = (
     "currency_symbol",
@@ -37,6 +43,13 @@ class ClinicConfigOut(BaseModel):
     bank_account_number: str
     bank_iban: str
     bank_alias: str
+    smtp_host: str | None
+    smtp_port: int | None
+    smtp_encryption: SmtpEncryption
+    smtp_user: str | None
+    smtp_password_configured: bool
+    smtp_from_email: str | None
+    smtp_reply_to_email: str | None
 
 
 class ClinicConfigUpdate(BaseModel):
@@ -57,6 +70,13 @@ class ClinicConfigUpdate(BaseModel):
     bank_account_number: str | None = Field(default=None, max_length=60)
     bank_iban: str | None = Field(default=None, max_length=40)
     bank_alias: str | None = Field(default=None, max_length=100)
+    smtp_host: str | None = Field(default=None, max_length=255)
+    smtp_port: int | None = Field(default=None, ge=1, le=65535)
+    smtp_encryption: SmtpEncryption | None = None
+    smtp_user: str | None = Field(default=None, max_length=255)
+    smtp_password: str | None = Field(default=None, max_length=255)
+    smtp_from_email: str | None = Field(default=None, max_length=320)
+    smtp_reply_to_email: str | None = Field(default=None, max_length=320)
 
     @field_validator(*_TEXT_FIELDS, "clinic_name", mode="before")
     @classmethod
@@ -75,3 +95,20 @@ class ClinicConfigUpdate(BaseModel):
         if not local or "." not in domain:
             raise ValueError("Email de contacto inválido.")
         return clean
+
+    @field_validator("smtp_host", "smtp_user", mode="before")
+    @classmethod
+    def _strip_optional_text(cls, value: object) -> object:
+        if isinstance(value, str):
+            limpio = value.strip()
+            return limpio or None
+        return value
+
+    @field_validator("smtp_from_email", "smtp_reply_to_email", mode="before")
+    @classmethod
+    def _email(cls, value: object) -> object:
+        if value is None:
+            return None
+        if isinstance(value, str):
+            return clean_email(value)
+        return value

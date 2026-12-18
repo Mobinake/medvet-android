@@ -114,6 +114,26 @@ class ClinicalDocumentRepository @Inject constructor(
         render(document)
     }
 
+    /** Correo del dueño del animal, si lo tiene cargado; la acción de envío se muestra solo con uno. */
+    suspend fun recipientEmailForAnimal(animalLocalId: String): String? = runCatching {
+        ownerOf(requireAnimal(animalLocalId))?.email?.trim()?.ifBlank { null }
+    }.getOrNull()
+
+    suspend fun recipientEmailForConsultation(consultationLocalId: String): String? {
+        val consultation = consultations.get(consultationLocalId) ?: return null
+        return recipientEmailForAnimal(consultation.animalLocalId)
+    }
+
+    suspend fun recipientEmailForExam(examLocalId: String): String? {
+        val exam = exams.get(examLocalId) ?: return null
+        return recipientEmailForAnimal(exam.animalLocalId)
+    }
+
+    /** Hay destinatario y el servidor tiene host + remitente SMTP cargados. */
+    suspend fun canEmail(animalLocalId: String): Boolean =
+        recipientEmailForAnimal(animalLocalId) != null &&
+            clinicConfig.load().getOrNull()?.smtpConfigured == true
+
     private suspend fun requireAnimal(animalLocalId: String): AnimalEntity =
         animals.get(animalLocalId) ?: error("No se encontró el animal.")
 

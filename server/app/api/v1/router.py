@@ -8,6 +8,7 @@ from app.api.v1 import (
     clients,
     config,
     dashboard,
+    emails,
     finance,
     inventory,
     invoicing,
@@ -26,6 +27,7 @@ api_v1_router.include_router(meta.router)
 api_v1_router.include_router(auth.router)
 api_v1_router.include_router(users.router)
 api_v1_router.include_router(config.router)
+api_v1_router.include_router(emails.router)
 api_v1_router.include_router(todos.router)
 api_v1_router.include_router(catalogs.router)
 api_v1_router.include_router(clients.router)

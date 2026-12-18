@@ -4,8 +4,11 @@ import com.medvet.android.core.network.toApiFailure
 import com.medvet.android.data.remote.MedVetApi
 import com.medvet.android.data.remote.dto.ClinicConfigDto
 import com.medvet.android.data.remote.dto.ClinicConfigUpdateDto
+import com.medvet.android.data.remote.dto.SmtpConfigUpdateDto
+import com.medvet.android.data.remote.dto.SmtpTestDto
 import com.medvet.android.domain.model.ClinicConfig
 import com.medvet.android.domain.model.ClinicProfile
+import com.medvet.android.domain.model.SmtpSettingsDraft
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -40,6 +43,35 @@ class ClinicConfigRepository @Inject constructor(private val api: MedVetApi) {
         ).toDomain()
     }
 
+    /**
+     * Guarda solo los campos SMTP. Los textos vacíos viajan como `null` (el servidor los limpia) y
+     * la contraseña vacía viaja como `null` para no borrar la guardada; borrarla es explícito — #144
+     */
+    suspend fun updateSmtp(draft: SmtpSettingsDraft): Result<ClinicConfig> = apiCall {
+        api.updateSmtpConfig(
+            SmtpConfigUpdateDto(
+                smtpHost = draft.host.trim().ifBlank { null },
+                smtpPort = draft.port,
+                smtpEncryption = draft.encryption,
+                smtpUser = draft.user.trim().ifBlank { null },
+                smtpPassword = when {
+                    draft.clearPassword -> ""
+                    draft.password.isNotBlank() -> draft.password
+                    else -> null
+                },
+                smtpFromEmail = draft.fromEmail.trim().ifBlank { null },
+                smtpReplyToEmail = draft.replyToEmail.trim().ifBlank { null },
+            ),
+        ).toDomain()
+    }
+
+    suspend fun testSmtp(toEmail: String? = null): Result<Unit> = apiCall {
+        api.testSmtp(SmtpTestDto(toEmail?.trim()?.ifBlank { null })).also {
+            check(it.status == "sent") { "El correo de prueba no se pudo enviar." }
+        }
+        Unit
+    }
+
     private fun ClinicConfigDto.toDomain(): ClinicConfig = ClinicConfig(
         currencySymbol = currencySymbol,
         pagination = pagination,
@@ -59,6 +91,13 @@ class ClinicConfigRepository @Inject constructor(private val api: MedVetApi) {
             bankIban = bankIban,
             bankAlias = bankAlias,
         ),
+        smtpHost = smtpHost,
+        smtpPort = smtpPort,
+        smtpEncryption = smtpEncryption,
+        smtpUser = smtpUser,
+        smtpPasswordConfigured = smtpPasswordConfigured,
+        smtpFromEmail = smtpFromEmail,
+        smtpReplyToEmail = smtpReplyToEmail,
     )
 
     private inline fun <T> apiCall(block: () -> T): Result<T> =

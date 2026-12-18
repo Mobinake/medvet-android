@@ -45,6 +45,7 @@ import com.medvet.android.feature.clients.syncLabel
 internal fun ClinicalDetailSheet(
     state: ClinicalDetailUiState,
     preview: DocumentPreviewState,
+    canEmail: Boolean,
     onDismiss: () -> Unit,
     onDownload: () -> Unit,
     onViewPrescription: (String) -> Unit,
@@ -53,6 +54,8 @@ internal fun ClinicalDetailSheet(
     onRetryDownload: () -> Unit,
     onSharePrescription: (String) -> Unit,
     onShareExamRequest: (String) -> Unit,
+    onEmailPrescription: (String) -> Unit,
+    onEmailExamRequest: (String) -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
@@ -79,19 +82,23 @@ internal fun ClinicalDetailSheet(
                 is ClinicalDetailUiState.Consultation -> ConsultationDetail(
                     row = state.row,
                     preview = preview,
+                    canEmail = canEmail,
                     onViewPrescription = onViewPrescription,
                     onRetryPreview = onRetryPreview,
                     onSharePrescription = onSharePrescription,
+                    onEmailPrescription = onEmailPrescription,
                 )
                 is ClinicalDetailUiState.Vaccine -> VaccineDetail(state.row)
                 is ClinicalDetailUiState.Exam -> ExamDetail(
                     state = state,
                     preview = preview,
+                    canEmail = canEmail,
                     onDownload = onDownload,
                     onRetryDownload = onRetryDownload,
                     onViewExamRequest = onViewExamRequest,
                     onRetryPreview = onRetryPreview,
                     onShareExamRequest = onShareExamRequest,
+                    onEmailExamRequest = onEmailExamRequest,
                 )
             }
             TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
@@ -105,9 +112,11 @@ internal fun ClinicalDetailSheet(
 private fun ConsultationDetail(
     row: ConsultationEntity,
     preview: DocumentPreviewState,
+    canEmail: Boolean,
     onViewPrescription: (String) -> Unit,
     onRetryPreview: () -> Unit,
     onSharePrescription: (String) -> Unit,
+    onEmailPrescription: (String) -> Unit,
 ) {
     DetailHeader(stringResource(R.string.clinical_kind_consultation), row.consultationTypeName)
     DetailLine(R.string.field_date, row.date)
@@ -140,6 +149,14 @@ private fun ConsultationDetail(
     ) {
         Text(stringResource(R.string.document_prescription_share))
     }
+    if (canEmail) {
+        OutlinedButton(
+            onClick = { onEmailPrescription(row.localId) },
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(stringResource(R.string.email_send_action))
+        }
+    }
 }
 
 @Composable
@@ -157,11 +174,13 @@ private fun VaccineDetail(row: VaccineEntity) {
 private fun ExamDetail(
     state: ClinicalDetailUiState.Exam,
     preview: DocumentPreviewState,
+    canEmail: Boolean,
     onDownload: () -> Unit,
     onRetryDownload: () -> Unit,
     onViewExamRequest: (String) -> Unit,
     onRetryPreview: () -> Unit,
     onShareExamRequest: (String) -> Unit,
+    onEmailExamRequest: (String) -> Unit,
 ) {
     val row: ExamEntity = state.row
     DetailHeader(stringResource(R.string.clinical_kind_exam), examTypeLabel(row.examType))
@@ -181,6 +200,14 @@ private fun ExamDetail(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Text(stringResource(R.string.document_exam_request_share))
+    }
+    if (canEmail) {
+        OutlinedButton(
+            onClick = { onEmailExamRequest(row.localId) },
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(stringResource(R.string.email_send_action))
+        }
     }
 }
 
