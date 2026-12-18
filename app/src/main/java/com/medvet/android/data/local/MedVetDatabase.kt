@@ -25,6 +25,7 @@ import androidx.room.TypeConverters
         PaymentMethodEntity::class,
         PaymentRegisterEntity::class,
         PaymentInstallmentEntity::class,
+        PaymentAdjustmentEntity::class,
         PaymentServiceEntity::class,
         UnpaidServiceEntity::class,
         InventoryCategoryEntity::class,
@@ -33,7 +34,7 @@ import androidx.room.TypeConverters
         StockBatchEntity::class,
         StockMovementEntity::class,
     ],
-    version = 8,
+    version = 9,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)

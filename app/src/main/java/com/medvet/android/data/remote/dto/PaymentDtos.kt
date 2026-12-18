@@ -32,6 +32,15 @@ data class PaymentRowDto(
     @SerialName("payment_method_id") val paymentMethodId: Int,
     @SerialName("payment_method_name") val paymentMethodName: String = "",
     val date: String,
+    val amount: String = "0.00",
+    val reference: String = "",
+)
+
+@Serializable
+data class PaymentAdjustmentDto(
+    val id: Int,
+    val description: String = "",
+    val amount: String = "0.00",
 )
 
 @Serializable
@@ -78,7 +87,10 @@ data class PaymentRegisterDto(
     @SerialName("client_name") val clientName: String = "",
     val installment: Int = 1,
     @SerialName("discount_or_increase") val discountOrIncrease: String? = null,
+    val adjustments: List<PaymentAdjustmentDto> = emptyList(),
     val total: String = "0.00",
+    @SerialName("paid_amount") val paidAmount: String = "0.00",
+    @SerialName("pending_amount") val pendingAmount: String = "0.00",
     @SerialName("installment_value") val installmentValue: String = "0.00",
     @SerialName("installment_values") val installmentValues: List<String> = emptyList(),
     val note: String = "",
@@ -94,6 +106,14 @@ data class PaymentRegisterDto(
 data class PaymentRowWriteDto(
     @SerialName("payment_method_id") val paymentMethodId: Int,
     val date: String,
+    val amount: String? = null,
+    val reference: String = "",
+)
+
+@Serializable
+data class PaymentAdjustmentWriteDto(
+    val description: String,
+    val amount: String,
 )
 
 @Serializable
@@ -101,6 +121,7 @@ data class PaymentCreateDto(
     @SerialName("service_ids") val serviceIds: List<Int>,
     val installment: Int = 1,
     @SerialName("discount_or_increase") val discountOrIncrease: String? = null,
+    val adjustments: List<PaymentAdjustmentWriteDto> = emptyList(),
     val note: String = "",
     val payments: List<PaymentRowWriteDto> = emptyList(),
 )

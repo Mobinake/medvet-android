@@ -29,6 +29,7 @@ REV_0011 = "0011_invoice_number_scope"
 REV_0012 = "0012_reminder_delivered_at"
 REV_0013 = "0013_migration_hardening"
 REV_0014 = "0014_clinic_name"
+REV_0015 = "0015_partial_payments"
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
 
 
@@ -299,7 +300,7 @@ def test_upgrade_desde_0001_con_datos_legacy(migracion: tuple[Config, URL, Path 
 
         command.upgrade(cfg, "head")
 
-        assert _version(engine) == REV_0014
+        assert _version(engine) == REV_0015
         cliente = _filas(
             engine,
             "SELECT cedula, phone, cellphone, city, note FROM clients WHERE id = 1",
@@ -500,7 +501,7 @@ def test_upgrade_desde_0012_desplegada_converge_head(
 
         command.upgrade(cfg, "head")
 
-        assert _version(engine) == REV_0014
+        assert _version(engine) == REV_0015
         assert _default_request_hash(engine) is None
         assert "ux_users_email_lower" in _indices(engine, "users")
         assert not _tiene_unique_email(engine)
@@ -529,7 +530,7 @@ def test_downgrade_0013_a_0012_restaura_esquema_previo(
             assert "ux_users_email_lower" in _indices(engine, "users")
 
         command.upgrade(cfg, "head")
-        assert _version(engine) == REV_0014
+        assert _version(engine) == REV_0015
         assert _default_request_hash(engine) is None
         assert not _tiene_unique_email(engine)
         assert "ux_users_email_lower" in _indices(engine, "users")

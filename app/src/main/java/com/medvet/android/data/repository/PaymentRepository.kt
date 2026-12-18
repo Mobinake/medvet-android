@@ -1,6 +1,7 @@
 package com.medvet.android.data.repository
 
 import com.medvet.android.core.network.toApiFailure
+import com.medvet.android.data.local.PaymentAdjustmentEntity
 import com.medvet.android.data.local.PaymentDao
 import com.medvet.android.data.local.PaymentInstallmentEntity
 import com.medvet.android.data.local.PaymentMethodEntity
@@ -9,6 +10,7 @@ import com.medvet.android.data.local.PaymentServiceEntity
 import com.medvet.android.data.local.UnpaidRules
 import com.medvet.android.data.local.UnpaidServiceEntity
 import com.medvet.android.data.remote.MedVetApi
+import com.medvet.android.data.remote.dto.PaymentAdjustmentWriteDto
 import com.medvet.android.data.remote.dto.PaymentCreateDto
 import com.medvet.android.data.remote.dto.PaymentMethodWriteDto
 import com.medvet.android.data.remote.dto.PaymentRegisterDto
@@ -117,12 +119,21 @@ object PaymentMath {
 data class PaymentInstallmentDraft(
     val paymentMethodId: Int,
     val date: String,
+    /** Monto libre para un abono parcial; `null` deja que el servidor use la cuota fija. */
+    val amount: String? = null,
+    val reference: String = "",
+)
+
+data class PaymentAdjustmentDraft(
+    val description: String,
+    val amount: String,
 )
 
 data class PaymentDraft(
     val serviceIds: List<Int>,
     val installment: Int = 1,
     val discountOrIncrease: String? = null,
+    val adjustments: List<PaymentAdjustmentDraft> = emptyList(),
     val note: String = "",
     val payments: List<PaymentInstallmentDraft> = emptyList(),
     val idempotencyKey: String = UUID.randomUUID().toString(),
@@ -131,8 +142,11 @@ data class PaymentDraft(
         serviceIds = serviceIds,
         installment = installment,
         discountOrIncrease = discountOrIncrease,
+        adjustments = adjustments.map { PaymentAdjustmentWriteDto(it.description, it.amount) },
         note = note.trim(),
-        payments = payments.map { PaymentRowWriteDto(it.paymentMethodId, it.date) },
+        payments = payments.map {
+            PaymentRowWriteDto(it.paymentMethodId, it.date, it.amount, it.reference)
+        },
     )
 }
 
@@ -169,6 +183,9 @@ class PaymentRepository @Inject constructor(
 
     fun observeInstallments(paymentId: Int): Flow<List<PaymentInstallmentEntity>> =
         dao.observeInstallments(paymentId)
+
+    fun observeAdjustments(paymentId: Int): Flow<List<PaymentAdjustmentEntity>> =
+        dao.observeAdjustments(paymentId)
 
     fun observePaymentServices(paymentId: Int): Flow<List<PaymentServiceEntity>> =
         dao.observePaymentServices(paymentId)
@@ -283,7 +300,9 @@ class PaymentRepository @Inject constructor(
         idempotencyKey: String = UUID.randomUUID().toString(),
     ): Result<PaymentRegisterDto> = withContext(dispatcher) {
         val body = PaymentUpdateDto(
-            payments = rows.map { PaymentRowWriteDto(it.paymentMethodId, it.date) },
+            payments = rows.map {
+                PaymentRowWriteDto(it.paymentMethodId, it.date, it.amount, it.reference)
+            },
         )
         // why: la clave viaja en el PATCH para que reintentar la misma cuota devuelva la
         // respuesta original en vez de registrar otra fila; quien reintenta pasa la misma — #74
@@ -327,7 +346,17 @@ class PaymentRepository @Inject constructor(
                     paymentMethodId = row.paymentMethodId,
                     paymentMethodName = row.paymentMethodName,
                     date = row.date,
+                    amount = row.amount,
+                    reference = row.reference,
                     position = index,
+                )
+            },
+            adjustments = dto.adjustments.map { adjustment ->
+                PaymentAdjustmentEntity(
+                    paymentId = dto.id,
+                    id = adjustment.id,
+                    description = adjustment.description,
+                    amount = adjustment.amount,
                 )
             },
             services = dto.services.map { service ->
@@ -360,6 +389,8 @@ fun PaymentRegisterDto.toEntity(): PaymentRegisterEntity = PaymentRegisterEntity
     installment = installment,
     discountOrIncrease = discountOrIncrease,
     total = total,
+    paidAmount = paidAmount,
+    pendingAmount = pendingAmount,
     installmentValue = installmentValue,
     installmentValues = PaymentRegisterEntity.joinInstallmentValues(installmentValues),
     note = note,

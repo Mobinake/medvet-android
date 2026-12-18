@@ -24,6 +24,7 @@ def api_info() -> ApiInfoOut:
             "appointments": "ready",
             "services": "ready",
             "payments": "ready",
+            "payment_partials": "ready",
             "invoicing": "ready",
             "inventory": "ready",
         },
