@@ -83,6 +83,8 @@ data object InvoiceSeriesRoute
 
 @Serializable
 data object EmailHistoryRoute
+
+@Serializable
 data object FinanceRoute
 
 @Serializable
