@@ -6,4 +6,6 @@
     <files-path name="pdfs" path="pdfs/" />
     <!-- CSVs descargados del servidor (#17). -->
     <files-path name="exports" path="exports/" />
+    <!-- Descargas del repositorio documental (#146). -->
+    <files-path name="documents" path="documents/" />
 </paths>

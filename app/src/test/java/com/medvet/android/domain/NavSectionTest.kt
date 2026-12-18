@@ -148,6 +148,7 @@ class NavSectionTest {
                 ),
                 NavGroup.MANAGEMENT to listOf(
                     NavSection.PAYMENTS,
+                    NavSection.DOCUMENTS,
                     NavSection.FINANCE,
                     NavSection.STOCK,
                     NavSection.USERS,
@@ -167,8 +168,10 @@ class NavSectionTest {
         val recepcion = user(UserRole.RECEPCION, setOf(Permissions.CLIENT_VIEW))
         val groups = groupedSections(recepcion)
 
-        assertEquals(listOf(NavGroup.CLINICAL, NavGroup.ACCOUNT), groups.map { it.group })
+        // why: el repositorio documental se gatea con client.view_client y vive en Gestion — #146
+        assertEquals(listOf(NavGroup.CLINICAL, NavGroup.MANAGEMENT, NavGroup.ACCOUNT), groups.map { it.group })
         assertTrue(groups.first().sections.contains(NavSection.CLIENTS))
+        assertTrue(groups[1].sections.contains(NavSection.DOCUMENTS))
     }
 
     @Test

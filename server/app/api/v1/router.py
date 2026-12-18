@@ -8,6 +8,7 @@ from app.api.v1 import (
     clients,
     config,
     dashboard,
+    documents,
     emails,
     finance,
     inventory,
@@ -18,6 +19,7 @@ from app.api.v1 import (
     search,
     services,
     sync,
+    templates,
     todos,
     users,
 )
@@ -43,5 +45,7 @@ api_v1_router.include_router(payments.router)
 api_v1_router.include_router(payments.methods_router)
 api_v1_router.include_router(invoicing.router)
 api_v1_router.include_router(inventory.router)
+api_v1_router.include_router(templates.router)
+api_v1_router.include_router(documents.router)
 api_v1_router.include_router(finance.router)
 api_v1_router.include_router(sync.router)

@@ -73,6 +73,27 @@ class LotTraceabilityError(DomainError):
     code = "LOT_REQUIRED"
 
 
+class TemplateValidationError(DomainError):
+    """Plantilla documental inválida: kind/text inconsistentes o render no aplicable."""
+
+    status_code = status.HTTP_422_UNPROCESSABLE_ENTITY
+    code = "TEMPLATE_INVALID"
+
+
+class DocumentValidationError(DomainError):
+    """Documento inválido: alcance, plantilla, tipo o contenido del archivo."""
+
+    status_code = status.HTTP_422_UNPROCESSABLE_ENTITY
+    code = "DOCUMENT_INVALID"
+
+
+class DocumentTooLargeError(DomainError):
+    """El archivo del documento supera el límite de 10 MB."""
+
+    status_code = status.HTTP_413_CONTENT_TOO_LARGE
+    code = "DOCUMENT_TOO_LARGE"
+
+
 class SmtpNotConfiguredError(DomainError):
     """Falta host o remitente SMTP en la configuración de la clínica."""
 

@@ -10,6 +10,13 @@ from app.models.appointment import (
 from app.models.catalog import Breed, Color, Specie
 from app.models.client import Client, ClientContact
 from app.models.clinic_config import ClinicConfig
+from app.models.documents import (
+    TEMPLATE_FILE_DESCRIPTOR,
+    TEMPLATE_KINDS,
+    TEMPLATE_TEXT,
+    Document,
+    Template,
+)
 from app.models.email_log import EMAIL_KINDS, EMAIL_STATUSES, EmailLog
 from app.models.idempotency import IdempotencyKey
 from app.models.inventory import (
@@ -84,6 +91,7 @@ __all__ = [
     "ClientContact",
     "ClinicConfig",
     "Color",
+    "Document",
     "IdempotencyKey",
     "INICIAL_LOT",
     "InventoryCategory",
@@ -95,7 +103,11 @@ __all__ = [
     "Specie",
     "StockBatch",
     "StockMovement",
+    "TEMPLATE_FILE_DESCRIPTOR",
+    "TEMPLATE_KINDS",
+    "TEMPLATE_TEXT",
     "TIMBRADO_PLACEHOLDER",
+    "Template",
     "User",
     "UserRole",
 ]

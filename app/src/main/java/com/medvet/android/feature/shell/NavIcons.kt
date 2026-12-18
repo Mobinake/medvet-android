@@ -6,6 +6,7 @@ import androidx.compose.material.icons.filled.AccountBox
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
@@ -25,6 +26,7 @@ fun NavSection.icon(): ImageVector = when (this) {
     NavSection.AGENDA -> Icons.Filled.DateRange
     NavSection.REMINDERS -> Icons.Filled.Notifications
     NavSection.PAYMENTS -> Icons.Filled.ShoppingCart
+    NavSection.DOCUMENTS -> Icons.Filled.Description
     NavSection.FINANCE -> Icons.Filled.BarChart
     NavSection.STOCK -> Icons.AutoMirrored.Filled.List
     NavSection.USERS -> Icons.Filled.AccountBox

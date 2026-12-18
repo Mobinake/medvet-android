@@ -20,7 +20,7 @@ class FileDocumentStore @Inject constructor(
     @param:ApplicationContext private val context: Context,
 ) : DocumentStore {
     override fun clear() {
-        listOf(PDF_DIRECTORY, EXPORT_DIRECTORY).forEach { directory ->
+        listOf(PDF_DIRECTORY, EXPORT_DIRECTORY, DOCUMENT_DIRECTORY).forEach { directory ->
             runCatching { File(context.filesDir, directory).deleteRecursively() }
         }
     }

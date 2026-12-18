@@ -10,6 +10,7 @@ import com.medvet.android.R
 object NotificationChannels {
     const val APPOINTMENTS = "medvet_appointments"
     const val BOOSTERS = "medvet_boosters"
+    const val DOCUMENTS = "medvet_documents"
     const val SYNC = "medvet_sync"
 
     fun ensure(context: Context) {
@@ -17,6 +18,7 @@ object NotificationChannels {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         create(context, manager, APPOINTMENTS, R.string.channel_appointments_name, R.string.channel_appointments_desc)
         create(context, manager, BOOSTERS, R.string.channel_boosters_name, R.string.channel_boosters_desc)
+        create(context, manager, DOCUMENTS, R.string.channel_documents_name, R.string.channel_documents_desc)
         create(context, manager, SYNC, R.string.channel_sync_name, R.string.channel_sync_desc)
     }
 

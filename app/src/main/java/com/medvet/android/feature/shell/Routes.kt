@@ -103,4 +103,14 @@ data class StockMovementRoute(val productId: Int, val movementType: String? = nu
 data object StockAlertsRoute
 
 @Serializable
+data class DocumentsRoute(
+    val animalId: Int? = null,
+    val clientId: Int? = null,
+    val subjectName: String? = null,
+)
+
+@Serializable
+data object TemplatesRoute
+
+@Serializable
 data object ProfileRoute

@@ -2,7 +2,7 @@
 
 Especificación de la API HTTP JSON expuesta por `server/` (FastAPI + PostgreSQL) y consumida por la app Android (Retrofit + `kotlinx.serialization`).
 
-> **Fuente de verdad**: este documento se verifica contra el código de `server/app/api/v1/*.py`, `server/app/schemas/*.py`, `server/app/main.py` y `server/app/core/permissions.py` sobre `dev` con Fases 1–5 completas (incluye #103, #105–#108, #111–#114, #144, #145, #147 y #149; 107 operaciones: `/health` + 106 bajo `/api/v1`). Si el código y este documento difieren, manda el código: abrí un issue en vez de asumir.
+> **Fuente de verdad**: este documento se verifica contra el código de `server/app/api/v1/*.py`, `server/app/schemas/*.py`, `server/app/main.py` y `server/app/core/permissions.py` sobre `dev` con Fases 1–5 completas (incluye #103, #105–#108, #111–#114, #144, #145, #146, #147 y #149; 119 operaciones: `/health` + 118 bajo `/api/v1`). Si el código y este documento difieren, manda el código: abrí un issue en vez de asumir.
 
 ---
 
@@ -19,6 +19,7 @@ Especificación de la API HTTP JSON expuesta por `server/` (FastAPI + PostgreSQL
 - **Moneda**: `NUMERIC(10, 2)` en precios de catálogo y `service_cost`; los importes salen como **string** con dos decimales (`"150000.00"`), también cuando el campo es nullable (`service_cost` puede ser `null`).
 - **Autenticación**: `Authorization: Bearer <access_token>` (JWT HS256). Un token revocado (`token_version`) o un usuario inactivo devuelve `401`.
 - **Idempotencia**:
+  - Cabecera `Idempotency-Key` **opcional** en las mutaciones de `clients`, `animals`, `appointments` (POST/PATCH, `transition`, `attend`), en los POST clínicos de consultas, vacunas y exámenes, en las mutaciones de Fase 4 (`POST /api/v1/payments`, `PATCH /api/v1/payments/{id}`, `POST /api/v1/inventory/products`, `POST /api/v1/inventory/movements`) y en `POST/PATCH /api/v1/templates` y `POST/PATCH /api/v1/documents` (en la subida multipart la huella incluye el SHA-256 del archivo).
   - Cabecera `Idempotency-Key` **opcional** en las mutaciones de `clients`, `animals`, `appointments` (POST/PATCH, `transition`, `attend`), en los POST clínicos de consultas, vacunas y exámenes, en las mutaciones de Fase 4 (`POST /api/v1/payments`, `PATCH /api/v1/payments/{id}`, `POST /api/v1/inventory/products` y `POST /api/v1/inventory/movements`) y en `POST /api/v1/emails/send`.
   - **Obligatoria** en `POST /api/v1/sync/push`; el resto de endpoints la ignora.
   - Clave vacía, solo espacios o de más de 64 caracteres → `422`. La misma clave con **otro cuerpo** en la misma ruta y usuario → `409`. Repetir clave + mismo cuerpo devuelve la respuesta original sin reaplicar.
@@ -42,7 +43,7 @@ Especificación de la API HTTP JSON expuesta por `server/` (FastAPI + PostgreSQL
 | `403` | Rol/permiso insuficiente | Mostrar aviso de permiso insuficiente. |
 | `404` | Recurso inexistente (o cita de otro profesional) | Remover caché obsoleta o informar al usuario. |
 | `409` | Conflicto de estado/unicidad (solapamiento, cita cerrada, cédula/microchip duplicado, `Idempotency-Key` reutilizada) | No reintentar automáticamente; marcar `FAILED_CONFLICT` para resolución humana. |
-| `413` | Adjunto mayor a 5 MB | Avisar y pedir otro archivo. |
+| `413` | Adjunto mayor a 5 MB o documento mayor a 10 MB | Avisar y pedir otro archivo. |
 | `429` | Límite de intentos excedido (lockout de login) | Respetar `Retry-After` antes de reintentar. |
 | `502` | El servidor SMTP rechazó la conexión, las credenciales o el envío (`POST /config/clinic/test-smtp`) | Revisar la configuración SMTP en el servidor; no reintentar en bucle. |
 | `503` | Servicio o PostgreSQL temporalmente no disponible | En `WorkManager`, devolver `Result.retry()` con backoff exponencial. |
@@ -63,6 +64,9 @@ Códigos de dominio (`code` en el JSON de error):
 | `INVALID_STOCK_MOVEMENT` | `422` | Signo/tipo de movimiento o lote inválido (incluye `stock_quantity` en PATCH de producto) |
 | `INSUFFICIENT_STOCK` | `409` | Consumo FIFO insuficiente |
 | `LOT_REQUIRED` | `422` | Entrada de producto trazado sin `lot_number` |
+| `TEMPLATE_INVALID` | `422` | Plantilla con `kind`/`text` incompatibles o render de una plantilla no `text` |
+| `DOCUMENT_INVALID` | `422` | Alcance, plantilla, extensión, MIME o contenido del archivo inválidos |
+| `DOCUMENT_TOO_LARGE` | `413` | Documento mayor a 10 MB |
 | `SMTP_NOT_CONFIGURED` | `409` | `POST /config/clinic/test-smtp` o `POST /emails/send` sin `smtp_host`/`smtp_from_email` |
 | `SMTP_SEND_FAILED` | `502` | `POST /config/clinic/test-smtp` con entrega fallida (detalle sanitizado, sin credenciales) |
 | `INVALID_CSV_REPORT` | `400` | Reporte desconocido en `/api/v1/finance/csv/{report}/{year}` |
@@ -72,7 +76,7 @@ Códigos de dominio (`code` en el JSON de error):
 
 ## 2. Inventario de endpoints implementados
 
-**107 operaciones**: `GET /health` + **106 rutas bajo `/api/v1`**. Todos existen literalmente en los routers de `server/app/api/v1/` (verificado con el recuento de decoradores `@router.<verbo>` de `server/app/api/v1/*.py` = 106 y `GET /health` fuera de él; el inventario de §6 detalla el registro).
+**119 operaciones**: `GET /health` + **118 rutas bajo `/api/v1`**. Todos existen literalmente en los routers de `server/app/api/v1/` (verificado con el recuento de decoradores `@router.<verbo>` de `server/app/api/v1/*.py` = 118 y `GET /health` fuera de él; el inventario de §6 detalla el registro).
 
 `Permiso` = codename evaluado por `require_permission`/`require_any_permission`. **`Bearer`** significa solo JWT válido, sin permiso específico.
 
@@ -504,6 +508,55 @@ Solo `admin` y `administracion`: todos los endpoints exigen `invoicing.view_invo
 - `EmailLogOut {id, created_by_id, to_email, subject, body, kind, status, error, attachment_name, sent_at, created_at}`; `sent_at`/`created_at` en ISO-8601 UTC con sufijo `Z`. La contraseña SMTP nunca aparece en respuestas, errores ni en `GET /api/v1/emails`.
 - Persistencia: `clinic_config` gana `smtp_host`, `smtp_port`, `smtp_encryption` (default `none`), `smtp_user`, `smtp_password_encrypted`, `smtp_from_email`, `smtp_reply_to_email`; tabla `email_logs` (`kind ∈ {document,notice,test}`, `status ∈ {sent,failed}`, FK `created_by_id → users.id ON DELETE SET NULL`).
 
+### 2.18 Plantillas documentales y documentos (#146)
+
+Dos recursos nuevos: **plantillas editables** (`Template`) y **repositorio documental** (`Document`) por animal y/o cliente.
+
+| Método | Ruta | Permiso | Request | Response |
+| :--- | :--- | :--- | :--- | :--- |
+| `GET` | `/api/v1/templates` | Cualquiera de `configuration.view_document`, `animal.view_animal`, `client.view_client` | `q`, `kind` (`text`\|`file_descriptor`), `updated_since`, `limit` (50, 1–200), `offset` | `TemplateListOut {items, total, limit, offset}`; excluye soft-deleted. |
+| `POST` | `/api/v1/templates` | `configuration.add_document` | `TemplateIn`; `Idempotency-Key` opcional | `201 TemplateOut`. |
+| `GET` | `/api/v1/templates/{id}` | Cualquiera de `configuration.view_document`, `animal.view_animal`, `client.view_client` | — | `TemplateOut`; `404` si no existe o está borrada. |
+| `PATCH` | `/api/v1/templates/{id}` | `configuration.change_document` | `TemplateUpdate` (parcial); `Idempotency-Key` opcional | `TemplateOut`; `422 TEMPLATE_INVALID` si `kind=text` queda sin texto. |
+| `DELETE` | `/api/v1/templates/{id}` | `configuration.delete_document` | — | `204`; soft-delete (`deleted_at`). |
+| `GET` | `/api/v1/templates/{id}/render` | Cualquiera de `configuration.view_document`, `animal.view_animal`, `client.view_client` | `animal_id?`, `client_id?` | `TemplateRenderOut {template_id, name, rendered, unresolved[]}`; `422 TEMPLATE_INVALID` si la plantilla no es `text`. |
+| `GET` | `/api/v1/documents` | Cualquiera de `animal.view_animal`, `client.view_client` | `animal_id`, `client_id`, `template_id`, `q`, `updated_since`, `limit` (50, 1–200), `offset` | `DocumentListOut {items, total, limit, offset}`; excluye soft-deleted. |
+| `POST` | `/api/v1/documents` | Cualquiera de `animal.change_animal`, `client.change_client` | `multipart/form-data`: `name`, `file`, `animal_id?`, `client_id?`, `template_id?`, `expiry_date?`; `Idempotency-Key` opcional | `201 DocumentOut`. |
+| `GET` | `/api/v1/documents/{id}` | Cualquiera de `animal.view_animal`, `client.view_client` | — | `DocumentOut`; `404` si no existe o está borrado. |
+| `GET` | `/api/v1/documents/{id}/download` | Cualquiera de `animal.view_animal`, `client.view_client` | — | Archivo binario con el `mime_type` guardado; `404` si está borrado o falta el archivo. |
+| `PATCH` | `/api/v1/documents/{id}` | Cualquiera de `animal.change_animal`, `client.change_client` | `DocumentUpdate {name?, expiry_date?, template_id?}`; `Idempotency-Key` opcional | `DocumentOut`. |
+| `DELETE` | `/api/v1/documents/{id}` | Cualquiera de `animal.change_animal`, `client.change_client` | — | `204`; soft-delete (`deleted_at`); el archivo queda en disco. |
+
+#### `TemplateIn` / `TemplateOut`
+
+```
+name: str 1–180                         id, name, description: str|null,
+description: str|null ≤2000             kind: "text"|"file_descriptor",
+kind: "text"|"file_descriptor"          text: str|null,
+text: str|null (obligatorio si text)    required: bool, has_expiry_date: bool,
+required: bool = false                  created_at, updated_at (Z)
+has_expiry_date: bool = false
+```
+
+- `kind="text"`: `text` no puede ser vacío; admite placeholders `{{...}}`.
+- `kind="file_descriptor"`: `text` se guarda `null`; `required` y `has_expiry_date` describen el requisito documental para el cliente Android.
+- **Render**: `GET /templates/{id}/render` resuelve en servidor los placeholders del dominio con datos reales: `{{client.*}}` (`name`, `cedula`, `email`, `phone`, `cellphone`, `city`, `state`, `address`, `zipcode`, `street`, `number`, `district`, `country`, `note`), `{{animal.*}}` (`name`, `specie`, `breed`, `color`, `sex`, `fur`, `birthdate`, `microchip`, `note`) y `{{date}}`/`{{today}}` (día local `YYYY-MM-DD`). Si se envía `animal_id` sin `client_id`, el cliente se deriva del dueño del animal. **Los placeholders desconocidos no rompen**: quedan literales en `rendered` y se listan en `unresolved`. `422` si `animal_id`/`client_id` pertenecen a sujetos distintos; `404` si el animal/cliente indicado no existe.
+
+#### `DocumentOut`
+
+```
+{id, animal_id: int|null, client_id: int|null, template_id: int|null, name,
+ mime_type, file_size: int, expiry_date: date|null,
+ download_url: "/api/v1/documents/{id}/download", created_at, updated_at}
+```
+
+- **Alcance**: exige `animal_id` y/o `client_id`. Si solo viene `animal_id`, `client_id` se deriva del dueño; si vienen ambos deben coincidir (`422 DOCUMENT_INVALID`).
+- **Archivo**: MIME permitidos `application/pdf`, `image/jpeg`, `image/png` con extensión coherente (`pdf`, `jpg`/`jpeg`, `png`) y firma mágica (`%PDF-`, `\xff\xd8\xff`, `\x89PNG\r\n\x1a\n`) validada en servidor; tamaño máximo **10 MB** (`413 DOCUMENT_TOO_LARGE`), vacío o tipo inválido → `422 DOCUMENT_INVALID`.
+- **Almacenamiento**: en `<media_root>/documents/` (cae bajo `MEDIA_ROOT` de settings, fuera del repo/DB, gitignored), con nombre generado `uuid4().hex.<ext>`; nunca se usa el filename del cliente en la ruta. La descarga arma el filename desde `name` saneado + extensión.
+- **`template_id`**: opcional; si se envía debe referir a una plantilla `file_descriptor` vigente (`422 DOCUMENT_INVALID`).
+- **`expiry_date`**: opcional en la subida y editable por PATCH; el flag `has_expiry_date` de la plantilla es metadata para el cliente.
+- **Soft-delete**: `DELETE` marca `deleted_at`; el documento desaparece de listados, `GET`, `PATCH` y descarga (`404`), pero el archivo permanece en disco.
+
 ---
 
 ## 3. Matriz RBAC
@@ -520,6 +573,7 @@ Espejo de `medvet/custom_user` (`GRUPOS` + `PERMISOS_EXCLUIDOS`), servida en `GE
 - La app clínica es **`services`** (plural): `services.view_consultation`, `services.add_vaccine`, `services.change_exam`, `services.view_vaccinetype`, etc.
 - `service.*` (singular) solo se acepta como **alias de compatibilidad** en `core/permissions.py`; ningún decorador ni respuesta pública lo emite.
 - Consecuencia práctica: `recepcion` puede agendar/editar citas y cobrar (`payment.*`), pero **no** atender citas ni crear consultas/vacunas/exámenes ni mutar catálogos globales (especies/razas/colores) ni tocar inventario ni series de facturación; `veterinario` sí puede crear y editar servicios clínicos y alta de catálogos clínicos (`consultation-types`, `vaccine-types`, `exam-categories`, `exam-names`), y también gestionar clientes y animales (salvo borrar), pero **no** mutar catálogos globales.
+- **Plantillas y documentos (#146)**: las plantillas usan la app `configuration` (`configuration.*_document`): `admin` y `administracion` pueden crear/editar/borrar; cualquier rol con `animal.view_animal` o `client.view_client` puede listar, ver y renderizar plantillas (los tres roles de negocio lo tienen). Los documentos usan permisos de `animal`/`client`: lectura con `animal.view_animal` o `client.view_client` y escritura con `animal.change_animal` o `client.change_client` (los tres roles de negocio pueden subir/editar/borrar documentos; un rol sin esos permisos recibe `403`).
 - `GET /api/v1/todos` exige `configuration.view_page`: habilitado para `admin` y `administracion`; `veterinario`, `recepcion` e invitados reciben `403`.
 - **Finanzas** (`/api/v1/finance/*`): exige `invoicing.view_invoice`, por lo que solo `admin` y `administracion` acceden; `veterinario` y `recepcion` reciben `403`.
 
@@ -548,6 +602,8 @@ Espejo de `medvet/custom_user` (`GRUPOS` + `PERMISOS_EXCLUIDOS`), servida en `GE
     "payment_partials": "ready",
     "invoicing": "ready",
     "inventory": "ready",
+    "templates": "ready",
+    "documents": "ready",
     "emails": "ready",
     "finance": "ready",
     "todos": "ready"
@@ -563,6 +619,7 @@ Espejo de `medvet/custom_user` (`GRUPOS` + `PERMISOS_EXCLUIDOS`), servida en `GE
 | Fase 4 — pagos y facturación (`payments`, `invoicing`) | Implementado y con tests | `ready` |
 | Pagos parciales, abonos con monto/referencia y ajustes granulares (`#148`) | Implementado y con tests | `payment_partials: "ready"` |
 | Fase 4 — inventario (`inventory`) | Implementado y con tests | `ready` |
+| Plantillas documentales y repositorio documental (`templates`, `documents`, #146) | Implementado y con tests | `ready` |
 | Correo SMTP (`emails`) | Implementado y con tests | `emails: "ready"` |
 | Onboarding (`/config/clinic` estructurado + `/todos`) | Implementado y con tests | `todos: "ready"` |
 | Finanzas anuales (`finance`) | Implementado y con tests | `ready` |
@@ -581,6 +638,7 @@ Para que nadie programe contra endpoints que no existen:
 - **Sync pull**: es `POST /api/v1/sync/pull` con `since`/`cursor`. **No existe** `GET /api/v1/sync/pull?updated_since=`.
 - **Búsqueda global**: no busca por teléfono/celular ni dentro de consultas, vacunas o exámenes; solo clientes, animales y citas.
 - **Adjuntos**: solo `POST` (subir/reemplazar) y `GET` (descargar); no hay borrado ni listado de adjuntos.
+- **Plantillas/documentos**: no hay endpoint para restaurar un soft-deleted ni para reemplazar el archivo de un documento existente (se sube uno nuevo); los documentos son siempre archivos subidos (no hay `kind=text` en `Document`).
 - **Borrado de citas con consulta**: no borra la consulta; marca la cita `cancelled` y la conserva.
 - **Correo**: solo `POST /api/v1/emails/send` y `GET /api/v1/emails`; no hay `GET /emails/{id}`, reenvío, plantillas ni borrado de `email_logs`. El cifrado SMTP implícito se llama `tls` (no se acepta `ssl`).
 - `GET /api/v1/catalogs/breeds/{id}` y equivalentes de detalle no existen: los catálogos se sirven completos y se filtran en cliente.
@@ -589,8 +647,8 @@ Para que nadie programe contra endpoints que no existen:
 
 ## 6. Registro de verificación
 
-- Rutas enumeradas con `app.openapi()` sobre `create_app()` (FastAPI): **106 rutas `/api/v1` + `/health` = 107 operaciones**; las mismas rutas coinciden con los decoradores `@router.<verbo>` + `APIRouter(prefix=...)` de `server/app/api/v1/*.py` e `include_router` de `router.py` (recuento con `grep -rhoE '^@[a-z_]*router\.(get|post|patch|delete|put)\(' app/api/v1/*.py | wc -l` = 106 + `/health`).
+- Rutas enumeradas con `app.openapi()` sobre `create_app()` (FastAPI): **118 rutas `/api/v1` + `/health` = 119 operaciones**; las mismas rutas coinciden con los decoradores `@router.<verbo>` + `APIRouter(prefix=...)` de `server/app/api/v1/*.py` e `include_router` de `router.py` (recuento con `grep -rhoE '^@[a-z_]*router\.(get|post|patch|delete|put)\(' app/api/v1/*.py | wc -l` = 118 + `/health`).
 - Permisos tomados de `require_permission`/`require_any_permission` de cada endpoint y de `core/permissions.py`.
-- Esquemas tomados de `server/app/schemas/{services,appointments,animals,clients,catalog,config,email,auth,users,search,reminders,payments,invoicing,inventory,finance,todo,health}.py`.
-- Migraciones Alembic (`server/alembic/versions/`, head `0017_email_smtp`): `0001_initial_schema.py`, `0002_auth_rbac_users_config.py`, `0003_catalogs_clients_animals.py`, `0004_appointment_slots.py`, `0005_users_token_version.py`, `0006_idempotency_scope.py`, `0007_clinical_services.py`, `0008_consultation_appointment_unique.py`, `0009_payments_invoicing.py`, `0010_inventory.py` (índice único parcial de `products.barcode` y `CHECK stock_quantity >= 0`), `0011_invoice_number_scope.py` (unicidad de `invoices.number` por `serie_id` con `uq_invoices_serie_number`, permitiendo reiniciar el correlativo al renovar timbrado con el mismo prefijo de serie), `0012_reminder_delivered_at.py` (`reminder_logs.delivered_at` para el claim durable del CLI `send_reminders`), `0013_migration_hardening.py` (convergencia de esquema: default de `idempotency_keys.request_hash`, normalización de emails y unicidad case-insensitive con `ux_users_email_lower`), `0014_clinic_name.py` (`clinic_config.clinic_name` para el nombre inicial cargado por el signup), `0015_partial_payments.py` (`payments.amount`, `payments.reference` y tabla `payment_adjustments`) `0016_clinic_profile_fields.py` (columnas de perfil institucional, fiscal, contacto y bancario en `clinic_config`) y `0017_email_smtp.py` (columnas SMTP en `clinic_config` y tabla `email_logs`; head única verificada con `alembic heads`).
+- Esquemas tomados de `server/app/schemas/{services,appointments,animals,clients,catalog,config,email,auth,users,search,reminders,payments,invoicing,inventory,finance,todo,documents,health}.py`.
+- Migraciones Alembic (`server/alembic/versions/`, head `0018_templates_documents`): `0001_initial_schema.py`, `0002_auth_rbac_users_config.py`, `0003_catalogs_clients_animals.py`, `0004_appointment_slots.py`, `0005_users_token_version.py`, `0006_idempotency_scope.py`, `0007_clinical_services.py`, `0008_consultation_appointment_unique.py`, `0009_payments_invoicing.py`, `0010_inventory.py` (índice único parcial de `products.barcode` y `CHECK stock_quantity >= 0`), `0011_invoice_number_scope.py` (unicidad de `invoices.number` por `serie_id` con `uq_invoices_serie_number`, permitiendo reiniciar el correlativo al renovar timbrado con el mismo prefijo de serie), `0012_reminder_delivered_at.py` (`reminder_logs.delivered_at` para el claim durable del CLI `send_reminders`), `0013_migration_hardening.py` (convergencia de esquema: default de `idempotency_keys.request_hash`, normalización de emails y unicidad case-insensitive con `ux_users_email_lower`), `0014_clinic_name.py` (`clinic_config.clinic_name` para el nombre inicial cargado por el signup), `0015_partial_payments.py` (`payments.amount`, `payments.reference` y tabla `payment_adjustments`) `0016_clinic_profile_fields.py` (columnas de perfil institucional, fiscal, contacto y bancario en `clinic_config`) `0017_email_smtp.py` (columnas SMTP en `clinic_config` y tabla `email_logs`) y `0018_templates_documents.py` (tablas `templates` y `documents`; head única verificada con `alembic heads`).
 
