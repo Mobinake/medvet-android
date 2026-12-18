@@ -759,4 +759,15 @@
     <string name="animal_detail_unknown">Não informado</string>
     <string name="picker_open">Abrir seletor</string>
     <string name="stock_scan_camera_error">Não foi possível iniciar a câmera. Você pode digitar o código manualmente.</string>
+    <string name="login_signup_cta">Configurar nova clínica</string>
+    <string name="signup_title">Configurar nova clínica</string>
+    <string name="signup_subtitle">Crie a conta administradora da clínica</string>
+    <string name="signup_clinic_name">Nome da clínica</string>
+    <string name="signup_email">Email (opcional)</string>
+    <string name="signup_full_name">Nome completo (opcional)</string>
+    <string name="signup_submit">Criar clínica</string>
+    <string name="signup_in_progress">Criando…</string>
+    <string name="signup_back">Voltar ao login</string>
+    <string name="error_signup_closed">O registro público está fechado: já existe um usuário.</string>
+    <string name="error_password_short">A senha deve ter pelo menos 8 caracteres.</string>
 </resources>
