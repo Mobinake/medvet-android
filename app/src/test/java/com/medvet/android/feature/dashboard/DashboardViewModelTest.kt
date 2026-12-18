@@ -8,6 +8,9 @@ import com.medvet.android.data.local.PendingSyncOpEntity
 import com.medvet.android.data.local.SyncStatus
 import com.medvet.android.data.repository.AnimalRepository
 import com.medvet.android.data.repository.AppointmentRepository
+import com.medvet.android.data.repository.OnboardingTodoRepository
+import com.medvet.android.data.remote.dto.TodoItemDto
+import com.medvet.android.data.remote.dto.TodoListDto
 import com.medvet.android.domain.model.AppointmentStatus
 import com.medvet.android.domain.model.Permissions
 import com.medvet.android.domain.model.UserAccount
@@ -47,6 +50,8 @@ class DashboardViewModelTest {
         FakeSyncTrigger(),
         FakeMedVetApi(),
     )
+    private val todoApi = FakeMedVetApi()
+    private val todoRepository = OnboardingTodoRepository(todoApi)
     private val today = LocalDate.now()
     private val zone = ZoneId.systemDefault()
 
@@ -69,7 +74,7 @@ class DashboardViewModelTest {
         handle: SavedStateHandle = SavedStateHandle(),
         clock: Clock = clockAt(today, 12L),
         connectivity: FakeConnectivityObserver = FakeConnectivityObserver(),
-    ) = DashboardViewModel(repository, animals, handle, clock, connectivity)
+    ) = DashboardViewModel(repository, animals, handle, clock, connectivity, todoRepository)
 
     private fun admin() = UserAccount(
         id = 1,
@@ -319,5 +324,91 @@ class DashboardViewModelTest {
 
         assertEquals(today.plusDays(3).toEpochDay(), handle.get<Long>(DashboardViewModel.KEY_DATE))
         assertEquals(today.plusDays(3), viewModel.uiState.value.date)
+    }
+
+    private fun adminStaff() = UserAccount(
+        id = 2,
+        username = "administracion",
+        email = null,
+        fullName = "Administración",
+        role = UserRole.ADMINISTRACION,
+        isActive = true,
+    )
+
+    private fun todos(vararg completed: Pair<String, Boolean>) = TodoListDto(
+        items = completed.map { (key, done) ->
+            TodoItemDto(key = key, label = "Hito $key", completed = done)
+        },
+    )
+
+    @Test
+    fun `admin ve la checklist con los hitos pendientes`() = runTest(dispatcher) {
+        todoApi.todosResult = todos(
+            "clinic_profile" to false,
+            "catalogs" to true,
+            "invoice_series" to false,
+        )
+        val viewModel = viewModel()
+        viewModel.applyUser(admin())
+        advanceUntilIdle()
+
+        assertEquals(1, todoApi.todosCalls)
+        assertEquals(
+            listOf("clinic_profile", "invoice_series"),
+            viewModel.uiState.value.todos.map { it.key },
+        )
+    }
+
+    @Test
+    fun `administracion tambien recibe la checklist`() = runTest(dispatcher) {
+        todoApi.todosResult = todos("catalogs" to false)
+        val viewModel = viewModel()
+        viewModel.applyUser(adminStaff())
+        advanceUntilIdle()
+
+        assertEquals(1, todoApi.todosCalls)
+        assertEquals(listOf("catalogs"), viewModel.uiState.value.todos.map { it.key })
+    }
+
+    @Test
+    fun `la checklist desaparece cuando todos los hitos estan completos`() = runTest(dispatcher) {
+        todoApi.todosResult = todos("clinic_profile" to true, "catalogs" to true)
+        val viewModel = viewModel()
+        viewModel.applyUser(admin())
+        advanceUntilIdle()
+
+        assertTrue(viewModel.uiState.value.todos.isEmpty())
+    }
+
+    @Test
+    fun `recepcion y veterinario no consultan la checklist`() = runTest(dispatcher) {
+        val viewModel = viewModel()
+        viewModel.applyUser(reader())
+        advanceUntilIdle()
+        viewModel.applyUser(veterinarian(7))
+        advanceUntilIdle()
+
+        assertEquals(0, todoApi.todosCalls)
+        assertTrue(viewModel.uiState.value.todos.isEmpty())
+    }
+
+    @Test
+    fun `un fallo de todos deja el dashboard sin checklist`() = runTest(dispatcher) {
+        todoApi.todosError = java.io.IOException("sin red")
+        val viewModel = viewModel()
+        viewModel.applyUser(admin())
+        advanceUntilIdle()
+
+        assertTrue(viewModel.uiState.value.todos.isEmpty())
+        assertEquals(1, todoApi.todosCalls)
+    }
+
+    @Test
+    fun `cada clave de la checklist mapea a su pantalla de configuracion`() {
+        assertEquals(DashboardTodoTarget.SETTINGS, dashboardTodoTarget("clinic_profile"))
+        assertEquals(DashboardTodoTarget.SETTINGS, dashboardTodoTarget("catalogs"))
+        assertEquals(DashboardTodoTarget.INVOICE_SERIES, dashboardTodoTarget("invoice_series"))
+        assertEquals(DashboardTodoTarget.USERS, dashboardTodoTarget("professionals"))
+        assertEquals(null, dashboardTodoTarget("desconocido"))
     }
 }

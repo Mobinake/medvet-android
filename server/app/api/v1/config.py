@@ -5,6 +5,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, require_permission
+from app.core.clinic_profile import CLINIC_CONFIG_ID
 from app.core.database import get_db
 from app.models.clinic_config import ClinicConfig
 from app.models.user import User
@@ -12,7 +13,7 @@ from app.schemas.config import ClinicConfigOut, ClinicConfigUpdate
 
 router = APIRouter(prefix="/config", tags=["config"])
 
-CONFIG_ID = 1
+CONFIG_ID = CLINIC_CONFIG_ID
 
 
 def _get_config(db: Session) -> ClinicConfig:

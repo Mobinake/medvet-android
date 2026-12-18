@@ -962,6 +962,9 @@ private class FakeApi : MedVetApi {
     override suspend fun updateClinicConfig(body: ClinicConfigUpdateDto): ClinicConfigDto =
         TODO("no usado")
 
+    override suspend fun todos(): com.medvet.android.data.remote.dto.TodoListDto =
+        TODO("no usado")
+
     override suspend fun appointments(
         date: String?,
         view: String,

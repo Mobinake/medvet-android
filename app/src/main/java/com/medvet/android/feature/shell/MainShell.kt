@@ -71,6 +71,8 @@ import com.medvet.android.feature.clinical.ConsultationFormScreen
 import com.medvet.android.feature.clinical.ExamFormScreen
 import com.medvet.android.feature.clinical.VaccineFormScreen
 import com.medvet.android.feature.dashboard.DashboardScreen
+import com.medvet.android.feature.dashboard.DashboardTodoTarget
+import com.medvet.android.feature.dashboard.dashboardTodoTarget
 import com.medvet.android.feature.finance.FinanceScreen
 import com.medvet.android.feature.help.HelpCenterScreen
 import com.medvet.android.feature.onboarding.OnboardingDialog
@@ -291,6 +293,27 @@ fun MainShell(
                         },
                         onOpenHelp = { navController.navigate(HelpRoute) { launchSingleTop = true } },
                         onOpenSyncStatus = { showSyncSheet = true },
+                        onOpenTodo = { key ->
+                            when (dashboardTodoTarget(key)) {
+                                DashboardTodoTarget.SETTINGS -> {
+                                    navController.navigate(SettingsRoute) { launchSingleTop = true }
+                                }
+
+                                DashboardTodoTarget.INVOICE_SERIES -> {
+                                    if (user.hasPermission(Permissions.INVOICE_SERIE_VIEW)) {
+                                        navController.navigate(InvoiceSeriesRoute) { launchSingleTop = true }
+                                    }
+                                }
+
+                                DashboardTodoTarget.USERS -> {
+                                    if (user.hasPermission(Permissions.USER_VIEW)) {
+                                        navController.navigate(UsersRoute) { launchSingleTop = true }
+                                    }
+                                }
+
+                                null -> Unit
+                            }
+                        },
                     )
                 }
                 composable<ClientsRoute> {

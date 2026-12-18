@@ -13,6 +13,7 @@ from app.core.whatsapp import normalize_phone
 from app.models.animal import Animal
 from app.models.appointment import Appointment
 from app.models.client import Client, ClientContact
+from app.models.clinic_config import ClinicConfig
 from app.models.invoicing import InvoiceSerie
 from app.models.payment import PaymentMethod
 from app.models.service import Consultation, ConsultationType, Vaccine, VaccineType
@@ -373,6 +374,38 @@ def test_animales_fallecidos_no_generan_recordatorios(
     assert cuerpo["boosters"] == 0
     assert cuerpo["unpaid"] == 0
     assert cuerpo["clients"] == 0
+
+
+def test_mensaje_incluye_firma_de_la_clinica_configurada(
+    client: TestClient,
+    db_session: Session,
+    catalog_refs: dict[str, int],
+    admin_user: User,
+    admin_password: str,
+    auth_headers: Callable[[str, str], dict[str, str]],
+) -> None:
+    headers = auth_headers(admin_user.username, admin_password)
+    db_session.add(
+        ClinicConfig(
+            id=1,
+            commercial_name="MedVet Centro",
+            phone="021 123 456",
+            whatsapp="0981 123 456",
+        )
+    )
+    db_session.commit()
+    owner = _crear_cliente(db_session, "Dueno Firma", cellphone="0981 111 111")
+    animal = _crear_animal(db_session, owner.id, catalog_refs, "Firulais")
+    _crear_vacuna(db_session, animal.id, booster=_hoy())
+
+    respuesta = client.get(API, headers=headers)
+
+    assert respuesta.status_code == 200, respuesta.text
+    mensaje = respuesta.json()["items"][0]["message"]
+    assert mensaje.endswith(
+        "MedVet Centro\nTel: 021 123 456 · WhatsApp: 0981 123 456"
+    )
+    assert "MedVet%20Centro" in respuesta.json()["items"][0]["link"]
 
 
 def test_citas_solas_no_generan_recordatorios(

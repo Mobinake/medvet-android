@@ -50,6 +50,7 @@ import com.medvet.android.data.remote.dto.RefreshRequestDto
 import com.medvet.android.data.remote.dto.SearchResultDto
 import com.medvet.android.data.remote.dto.SignupRequestDto
 import com.medvet.android.data.remote.dto.SignupStatusDto
+import com.medvet.android.data.remote.dto.TodoListDto
 import com.medvet.android.data.remote.dto.TokenResponseDto
 import com.medvet.android.data.remote.dto.UnpaidServiceDto
 import com.medvet.android.data.remote.dto.WhatsAppRemindersDto
@@ -122,6 +123,9 @@ interface MedVetApi {
 
     @PATCH("api/v1/config/clinic")
     suspend fun updateClinicConfig(@Body body: ClinicConfigUpdateDto): ClinicConfigDto
+
+    @GET("api/v1/todos")
+    suspend fun todos(): TodoListDto
 
     @GET("api/v1/catalogs/species")
     suspend fun species(): List<SpecieDto>

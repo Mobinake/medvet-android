@@ -2,7 +2,7 @@
 
 Especificación de la API HTTP JSON expuesta por `server/` (FastAPI + PostgreSQL) y consumida por la app Android (Retrofit + `kotlinx.serialization`).
 
-> **Fuente de verdad**: este documento se verifica contra el código de `server/app/api/v1/*.py`, `server/app/schemas/*.py`, `server/app/main.py` y `server/app/core/permissions.py` sobre `dev` con Fases 1–5 completas (incluye #103, #105–#108, #111–#114, #145 y #149; 103 operaciones: `/health` + 102 bajo `/api/v1`). Si el código y este documento difieren, manda el código: abrí un issue en vez de asumir.
+> **Fuente de verdad**: este documento se verifica contra el código de `server/app/api/v1/*.py`, `server/app/schemas/*.py`, `server/app/main.py` y `server/app/core/permissions.py` sobre `dev` con Fases 1–5 completas (incluye #103, #105–#108, #111–#114, #145, #147 y #149; 104 operaciones: `/health` + 103 bajo `/api/v1`). Si el código y este documento difieren, manda el código: abrí un issue en vez de asumir.
 
 ---
 
@@ -69,7 +69,7 @@ Códigos de dominio (`code` en el JSON de error):
 
 ## 2. Inventario de endpoints implementados
 
-**103 operaciones**: `GET /health` + **102 rutas bajo `/api/v1`**. Todos existen literalmente en los routers de `server/app/api/v1/` (verificado con el recuento de decoradores `@router.<verbo>` de `server/app/api/v1/*.py` = 102 y `GET /health` fuera de él; el inventario de §6 detalla el registro).
+**104 operaciones**: `GET /health` + **103 rutas bajo `/api/v1`**. Todos existen literalmente en los routers de `server/app/api/v1/` (verificado con el recuento de decoradores `@router.<verbo>` de `server/app/api/v1/*.py` = 103 y `GET /health` fuera de él; el inventario de §6 detalla el registro).
 
 `Permiso` = codename evaluado por `require_permission`/`require_any_permission`. **`Bearer`** significa solo JWT válido, sin permiso específico.
 
@@ -110,8 +110,10 @@ Un editor con rol `administracion` no puede gestionar cuentas `admin` (`403`) ni
 
 | Método | Ruta | Permiso | Request | Response |
 | :--- | :--- | :--- | :--- | :--- |
-| `GET` | `/api/v1/config/clinic` | Bearer | — | `{clinic_name, currency_symbol, pagination, document_footer, logo_url}` (`clinic_name` default `""`, lo fija el signup) |
-| `PATCH` | `/api/v1/config/clinic` | `configuration.change_page` | Cualquier subconjunto del anterior (`clinic_name` 1–150, `currency_symbol` 1–8, `pagination` 1–100, `document_footer` ≤2000, `logo_url` ≤500) | `ClinicConfigOut` |
+| `GET` | `/api/v1/config/clinic` | Bearer | — | `ClinicConfigOut {clinic_name, currency_symbol, pagination, document_footer, logo_url, commercial_name, legal_name, tax_id, address, phone, whatsapp, contact_email, bank_name, bank_account_name, bank_account_number, bank_iban, bank_alias}` |
+| `PATCH` | `/api/v1/config/clinic` | `configuration.change_page` | Cualquier subconjunto del anterior (`clinic_name` 1–150, `currency_symbol` 1–8, `pagination` 1–100, `document_footer` ≤2000, `logo_url` ≤500; perfil: `commercial_name` ≤150, `legal_name` ≤180, `tax_id` ≤40, `address` ≤255, `phone` ≤40, `whatsapp` ≤40, `contact_email` ≤254 con formato de email si no está vacío, `bank_name` ≤180, `bank_account_name` ≤180, `bank_account_number` ≤60, `bank_iban` ≤40, `bank_alias` ≤100; se recortan espacios y `""` limpia) | `ClinicConfigOut` |
+
+`clinic_name` es el nombre de la clínica cargado en el signup inicial. `commercial_name` es el nombre comercial visible (encabezado de PDF y firma de WhatsApp; si está vacío se usa `legal_name`); `legal_name`/`tax_id` son los datos fiscales (razón social/RUC); `bank_*` son los datos de transferencia/alias. El encabezado/pie de PDF se renderiza en Android con estos campos (`document_footer` y `logo_url` se conservan) y la firma de la clínica se agrega a los mensajes de `GET /api/v1/reminders/whatsapp` cuando hay nombre o teléfono/WhatsApp configurados.
 
 ### 2.5 Catálogos
 
@@ -449,7 +451,21 @@ Reglas de movimientos (paridad `inventory/models.py::StockBatch.apply_movement`)
 - `stock_quantity` se reescribe como suma de lotes cuando el producto está trazado; con `CheckConstraint stock_quantity >= 0` como backstop.
 - `POST /movements` es atómico y bloquea el producto con `SELECT FOR UPDATE` antes de calcular el FIFO.
 
-### 2.15 Finanzas anuales
+### 2.15 Onboarding — checklist inicial
+
+| Método | Ruta | Permiso | Request | Response |
+| :--- | :--- | :--- | :--- | :--- |
+| `GET` | `/api/v1/todos` | `configuration.view_page` | — | `TodoListOut {items: [{key, label, completed, blocked, optional}]}` |
+
+Cada ítem se calcula dinámicamente en cada GET; `blocked` y `optional` son `false` en todos los hitos de esta versión:
+
+| `key` | Se completa cuando |
+| :--- | :--- |
+| `clinic_profile` | El perfil clínico tiene nombre (`commercial_name` o `legal_name`), `tax_id`, `address`, al menos uno de `phone`/`whatsapp` y `contact_email`. Los datos bancarios son opcionales para el hito. |
+| `catalogs` | Existe al menos una fila en cada catálogo mínimo: `species`, `breeds`, `colors`, `consultation_types`, `vaccine_types`, `exam_categories` y `exam_names`. |
+| `invoice_series` | Existe una serie de facturación `active=true`, vigente a la fecha local de la clínica (`valid_from <= hoy <= valid_until`) y con timbrado distinto de `00000000` (no placeholder). |
+| `professionals` | Existe al menos un usuario activo con rol `veterinario`. |
+### 2.16 Finanzas anuales
 
 Solo `admin` y `administracion`: todos los endpoints exigen `invoicing.view_invoice` (permiso que en la matriz RBAC solo tienen esos roles).
 
@@ -483,6 +499,7 @@ Espejo de `medvet/custom_user` (`GRUPOS` + `PERMISOS_EXCLUIDOS`), servida en `GE
 - La app clínica es **`services`** (plural): `services.view_consultation`, `services.add_vaccine`, `services.change_exam`, `services.view_vaccinetype`, etc.
 - `service.*` (singular) solo se acepta como **alias de compatibilidad** en `core/permissions.py`; ningún decorador ni respuesta pública lo emite.
 - Consecuencia práctica: `recepcion` puede agendar/editar citas y cobrar (`payment.*`), pero **no** atender citas ni crear consultas/vacunas/exámenes ni mutar catálogos globales (especies/razas/colores) ni tocar inventario ni series de facturación; `veterinario` sí puede crear y editar servicios clínicos y alta de catálogos clínicos (`consultation-types`, `vaccine-types`, `exam-categories`, `exam-names`), y también gestionar clientes y animales (salvo borrar), pero **no** mutar catálogos globales.
+- `GET /api/v1/todos` exige `configuration.view_page`: habilitado para `admin` y `administracion`; `veterinario`, `recepcion` e invitados reciben `403`.
 - **Finanzas** (`/api/v1/finance/*`): exige `invoicing.view_invoice`, por lo que solo `admin` y `administracion` acceden; `veterinario` y `recepcion` reciben `403`.
 
 ---
@@ -510,7 +527,8 @@ Espejo de `medvet/custom_user` (`GRUPOS` + `PERMISOS_EXCLUIDOS`), servida en `GE
     "payment_partials": "ready",
     "invoicing": "ready",
     "inventory": "ready",
-    "finance": "ready"
+    "finance": "ready",
+    "todos": "ready"
   }
 }
 ```
@@ -523,6 +541,7 @@ Espejo de `medvet/custom_user` (`GRUPOS` + `PERMISOS_EXCLUIDOS`), servida en `GE
 | Fase 4 — pagos y facturación (`payments`, `invoicing`) | Implementado y con tests | `ready` |
 | Pagos parciales, abonos con monto/referencia y ajustes granulares (`#148`) | Implementado y con tests | `payment_partials: "ready"` |
 | Fase 4 — inventario (`inventory`) | Implementado y con tests | `ready` |
+| Onboarding (`/config/clinic` estructurado + `/todos`) | Implementado y con tests | `todos: "ready"` |
 | Finanzas anuales (`finance`) | Implementado y con tests | `ready` |
 | Signup inicial (#149) | Implementado y con tests | `signup: "ready"` |
 
@@ -546,8 +565,8 @@ Para que nadie programe contra endpoints que no existen:
 
 ## 6. Registro de verificación
 
-- Rutas enumeradas con `app.openapi()` sobre `create_app()` (FastAPI): **102 rutas `/api/v1` + `/health` = 103 operaciones**; las mismas rutas coinciden con los decoradores `@router.<verbo>` + `APIRouter(prefix=...)` de `server/app/api/v1/*.py` e `include_router` de `router.py` (recuento con `grep -rhoE '^@[a-z_]*router\.(get|post|patch|delete|put)\(' app/api/v1/*.py | wc -l` = 102 + `/health`).
+- Rutas enumeradas con `app.openapi()` sobre `create_app()` (FastAPI): **103 rutas `/api/v1` + `/health` = 104 operaciones**; las mismas rutas coinciden con los decoradores `@router.<verbo>` + `APIRouter(prefix=...)` de `server/app/api/v1/*.py` e `include_router` de `router.py` (recuento con `grep -rhoE '^@[a-z_]*router\.(get|post|patch|delete|put)\(' app/api/v1/*.py | wc -l` = 103 + `/health`).
 - Permisos tomados de `require_permission`/`require_any_permission` de cada endpoint y de `core/permissions.py`.
-- Esquemas tomados de `server/app/schemas/{services,appointments,animals,clients,catalog,config,auth,users,search,reminders,payments,invoicing,inventory,finance,health}.py`.
-- Migraciones Alembic (`server/alembic/versions/`, head `0015_partial_payments`): `0001_initial_schema.py`, `0002_auth_rbac_users_config.py`, `0003_catalogs_clients_animals.py`, `0004_appointment_slots.py`, `0005_users_token_version.py`, `0006_idempotency_scope.py`, `0007_clinical_services.py`, `0008_consultation_appointment_unique.py`, `0009_payments_invoicing.py`, `0010_inventory.py` (índice único parcial de `products.barcode` y `CHECK stock_quantity >= 0`), `0011_invoice_number_scope.py` (unicidad de `invoices.number` por `serie_id` con `uq_invoices_serie_number`, permitiendo reiniciar el correlativo al renovar timbrado con el mismo prefijo de serie), `0012_reminder_delivered_at.py` (`reminder_logs.delivered_at` para el claim durable del CLI `send_reminders`), `0013_migration_hardening.py` (convergencia de esquema: default de `idempotency_keys.request_hash`, normalización de emails y unicidad case-insensitive con `ux_users_email_lower`), `0014_clinic_name.py` (`clinic_config.clinic_name` para el nombre inicial cargado por el signup) y `0015_partial_payments.py` (`payments.amount`, `payments.reference` y tabla `payment_adjustments`; head única verificada con `alembic heads`).
+- Esquemas tomados de `server/app/schemas/{services,appointments,animals,clients,catalog,config,auth,users,search,reminders,payments,invoicing,inventory,finance,todo,health}.py`.
+- Migraciones Alembic (`server/alembic/versions/`, head `0016_clinic_profile_fields`): `0001_initial_schema.py`, `0002_auth_rbac_users_config.py`, `0003_catalogs_clients_animals.py`, `0004_appointment_slots.py`, `0005_users_token_version.py`, `0006_idempotency_scope.py`, `0007_clinical_services.py`, `0008_consultation_appointment_unique.py`, `0009_payments_invoicing.py`, `0010_inventory.py` (índice único parcial de `products.barcode` y `CHECK stock_quantity >= 0`), `0011_invoice_number_scope.py` (unicidad de `invoices.number` por `serie_id` con `uq_invoices_serie_number`, permitiendo reiniciar el correlativo al renovar timbrado con el mismo prefijo de serie), `0012_reminder_delivered_at.py` (`reminder_logs.delivered_at` para el claim durable del CLI `send_reminders`), `0013_migration_hardening.py` (convergencia de esquema: default de `idempotency_keys.request_hash`, normalización de emails y unicidad case-insensitive con `ux_users_email_lower`), `0014_clinic_name.py` (`clinic_config.clinic_name` para el nombre inicial cargado por el signup), `0015_partial_payments.py` (`payments.amount`, `payments.reference` y tabla `payment_adjustments`) y `0016_clinic_profile_fields.py` (columnas de perfil institucional, fiscal, contacto y bancario en `clinic_config`; head única verificada con `alembic heads`).
 
