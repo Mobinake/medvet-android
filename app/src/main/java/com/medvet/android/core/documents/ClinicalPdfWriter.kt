@@ -122,16 +122,17 @@ class ClinicalPdfWriter {
 
         private fun drawHeader(canvas: Canvas) {
             var textTop = y
+            val nameBaseline = textTop - titlePaint.ascent()
             canvas.drawText(
                 document.header.clinicName,
                 margin,
-                textTop - titlePaint.ascent(),
+                nameBaseline,
                 titlePaint,
             )
-            var headerBottom = textTop - titlePaint.ascent() + 4f
+            var headerBottom = nameBaseline + 4f
 
             val image = logo
-            if (image != null && image.width > 0 && image.height > 0) {
+            val logoHeight = if (image != null && image.width > 0 && image.height > 0) {
                 val scale = minOf(LOGO_MAX_WIDTH / image.width, LOGO_MAX_HEIGHT / image.height, 1f)
                 val width = image.width * scale
                 val height = image.height * scale
@@ -140,7 +141,27 @@ class ClinicalPdfWriter {
                 val left = pageWidth - margin - width
                 val destination = RectF(left, textTop, left + width, textTop + height)
                 canvas.drawBitmap(image, null, destination, null)
-                headerBottom = maxOf(headerBottom, textTop + height)
+                height
+            } else {
+                0f
+            }
+            headerBottom = maxOf(headerBottom, textTop + logoHeight)
+
+            if (document.header.clinicDetails.isNotEmpty()) {
+                val detailsWidth = if (logoHeight > 0f) {
+                    contentWidth - LOGO_MAX_WIDTH - 12f
+                } else {
+                    contentWidth
+                }
+                val lineHeight = mutedPaint.textSize + 2f
+                var baseline = nameBaseline + mutedPaint.textSize + 4f
+                document.header.clinicDetails.forEach { detail ->
+                    wrap(detail, mutedPaint, detailsWidth).forEach { line ->
+                        canvas.drawText(line, margin, baseline, mutedPaint)
+                        baseline += lineHeight
+                    }
+                }
+                headerBottom = maxOf(headerBottom, baseline - mutedPaint.textSize)
             }
 
             y = headerBottom + 6f

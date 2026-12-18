@@ -53,6 +53,7 @@ import com.medvet.android.data.remote.dto.PulseDto
 import com.medvet.android.data.remote.dto.RefreshRequestDto
 import com.medvet.android.data.remote.dto.SearchResultDto
 import com.medvet.android.data.remote.dto.SpecieDto
+import com.medvet.android.data.remote.dto.TodoListDto
 import com.medvet.android.data.remote.dto.TokenResponseDto
 import com.medvet.android.data.remote.dto.UserCreateDto
 import com.medvet.android.data.remote.dto.UserDto
@@ -271,6 +272,10 @@ class FakeMedVetApi : MedVetApi {
     var clinicUpdateError: Throwable? = null
     var lastClinicUpdate: ClinicConfigUpdateDto? = null
 
+    var todosResult: TodoListDto = TodoListDto()
+    var todosError: Throwable? = null
+    var todosCalls = 0
+
     var usersPage: UserPageDto = UserPageDto(emptyList(), 0, 50, 0)
     var usersError: Throwable? = null
     val userQueries = mutableListOf<String?>()
@@ -332,7 +337,29 @@ class FakeMedVetApi : MedVetApi {
     override suspend fun updateClinicConfig(body: ClinicConfigUpdateDto): ClinicConfigDto {
         lastClinicUpdate = body
         clinicUpdateError?.let { throw it }
-        return clinicConfig.copy(pagination = body.pagination ?: clinicConfig.pagination)
+        return clinicConfig.copy(
+            currencySymbol = body.currencySymbol ?: clinicConfig.currencySymbol,
+            pagination = body.pagination ?: clinicConfig.pagination,
+            documentFooter = body.documentFooter ?: clinicConfig.documentFooter,
+            commercialName = body.commercialName,
+            legalName = body.legalName,
+            taxId = body.taxId,
+            address = body.address,
+            phone = body.phone,
+            whatsapp = body.whatsapp,
+            contactEmail = body.contactEmail,
+            bankName = body.bankName,
+            bankAccountName = body.bankAccountName,
+            bankAccountNumber = body.bankAccountNumber,
+            bankIban = body.bankIban,
+            bankAlias = body.bankAlias,
+        )
+    }
+
+    override suspend fun todos(): TodoListDto {
+        todosCalls += 1
+        todosError?.let { throw it }
+        return todosResult
     }
 
     override suspend fun users(

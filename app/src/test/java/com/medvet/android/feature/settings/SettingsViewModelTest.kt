@@ -3,6 +3,7 @@ package com.medvet.android.feature.settings
 import com.medvet.android.testing.FakeServerUrlStore
 import com.medvet.android.core.network.ApiFailure
 import com.medvet.android.data.repository.ClinicConfigRepository
+import com.medvet.android.domain.model.ClinicProfile
 import com.medvet.android.testing.FakeAuthGateway
 import com.medvet.android.testing.FakeLocalDataCleaner
 import com.medvet.android.testing.FakeMedVetApi
@@ -74,6 +75,58 @@ class SettingsViewModelTest {
 
         assertEquals(100, api.lastClinicUpdate?.pagination)
         assertEquals(100, viewModel.uiState.value.clinic?.pagination)
+    }
+
+    @Test
+    fun `saveClinic envia el perfil institucional y bancario`() = runTest(dispatcher) {
+        val viewModel = viewModel()
+        val profile = ClinicProfile(
+            commercialName = "MedVet Centro",
+            legalName = "Centro Veterinario S.A.",
+            taxId = "80012345-6",
+            address = "Avda. España 1234",
+            phone = "+595 21 123 456",
+            whatsApp = "+595 981 111 222",
+            contactEmail = "contacto@medvet.local",
+            bankName = "Banco Uno",
+            bankAccountName = "Centro Veterinario S.A.",
+            bankAccountNumber = "1234567890",
+            bankIban = "PY00-0000",
+            bankAlias = "medvet.centro",
+        )
+
+        viewModel.saveClinic("₲", "25", "Pie nuevo", profile)
+        advanceUntilIdle()
+
+        val body = api.lastClinicUpdate
+        assertEquals("MedVet Centro", body?.commercialName)
+        assertEquals("Centro Veterinario S.A.", body?.legalName)
+        assertEquals("80012345-6", body?.taxId)
+        assertEquals("Avda. España 1234", body?.address)
+        assertEquals("+595 21 123 456", body?.phone)
+        assertEquals("+595 981 111 222", body?.whatsapp)
+        assertEquals("contacto@medvet.local", body?.contactEmail)
+        assertEquals("Banco Uno", body?.bankName)
+        assertEquals("Centro Veterinario S.A.", body?.bankAccountName)
+        assertEquals("1234567890", body?.bankAccountNumber)
+        assertEquals("PY00-0000", body?.bankIban)
+        assertEquals("medvet.centro", body?.bankAlias)
+        assertEquals(25, body?.pagination)
+        assertEquals("MedVet Centro", viewModel.uiState.value.clinic?.profile?.commercialName)
+        assertTrue(viewModel.uiState.value.clinicSaved)
+    }
+
+    @Test
+    fun `saveClinic en fallo no marca clinicSaved`() = runTest(dispatcher) {
+        val viewModel = viewModel()
+        api.clinicUpdateError = ApiFailure.BadRequest("Email de contacto inválido.")
+
+        viewModel.saveClinic("₲", "10", "Pie", ClinicProfile(contactEmail = "invalido"))
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        assertFalse(state.clinicSaved)
+        assertTrue(state.clinicError is ApiFailure.BadRequest)
     }
 
     @Test

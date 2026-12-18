@@ -80,6 +80,18 @@ data class ClinicConfigDto(
     val pagination: Int,
     @SerialName("document_footer") val documentFooter: String,
     @SerialName("logo_url") val logoUrl: String? = null,
+    @SerialName("commercial_name") val commercialName: String = "",
+    @SerialName("legal_name") val legalName: String = "",
+    @SerialName("tax_id") val taxId: String = "",
+    val address: String = "",
+    val phone: String = "",
+    val whatsapp: String = "",
+    @SerialName("contact_email") val contactEmail: String = "",
+    @SerialName("bank_name") val bankName: String = "",
+    @SerialName("bank_account_name") val bankAccountName: String = "",
+    @SerialName("bank_account_number") val bankAccountNumber: String = "",
+    @SerialName("bank_iban") val bankIban: String = "",
+    @SerialName("bank_alias") val bankAlias: String = "",
 )
 
 @Serializable
@@ -87,7 +99,31 @@ data class ClinicConfigUpdateDto(
     @SerialName("currency_symbol") val currencySymbol: String? = null,
     val pagination: Int? = null,
     @SerialName("document_footer") val documentFooter: String? = null,
+    @SerialName("commercial_name") val commercialName: String = "",
+    @SerialName("legal_name") val legalName: String = "",
+    @SerialName("tax_id") val taxId: String = "",
+    val address: String = "",
+    val phone: String = "",
+    val whatsapp: String = "",
+    @SerialName("contact_email") val contactEmail: String = "",
+    @SerialName("bank_name") val bankName: String = "",
+    @SerialName("bank_account_name") val bankAccountName: String = "",
+    @SerialName("bank_account_number") val bankAccountNumber: String = "",
+    @SerialName("bank_iban") val bankIban: String = "",
+    @SerialName("bank_alias") val bankAlias: String = "",
 )
+
+@Serializable
+data class TodoItemDto(
+    val key: String,
+    val label: String,
+    val completed: Boolean = false,
+    val blocked: Boolean = false,
+    val optional: Boolean = false,
+)
+
+@Serializable
+data class TodoListDto(val items: List<TodoItemDto> = emptyList())
 
 @Serializable
 data class ErrorDto(val detail: String? = null, val code: String? = null)

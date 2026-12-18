@@ -149,6 +149,20 @@ class RemindersViewModelTest {
         assertEquals(link, reminder.waUrl)
     }
 
+    @Test
+    fun `el mensaje con la firma de la clinica llega intacto al estado`() = runTest {
+        val signed = "Hola Ana\n\nMedVet Centro\nTel: +595 21 123 456 · WhatsApp: +595 981 111 222"
+        val base = dto()
+        api.remindersResult = base.copy(
+            items = listOf(base.items.first().copy(message = signed)),
+        )
+
+        val viewModel = RemindersViewModel(api, SavedStateHandle(), FakeSyncTrigger())
+        advanceUntilIdle()
+
+        assertEquals(signed, viewModel.state.value.bundle.reminders.first().message)
+    }
+
     private fun reminderDto(link: String, phone: String) = WhatsAppReminderDto(
         ownerId = 1,
         ownerName = "Ana",

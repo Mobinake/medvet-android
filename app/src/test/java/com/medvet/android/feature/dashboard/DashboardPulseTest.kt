@@ -7,6 +7,7 @@ import com.medvet.android.data.local.PendingSyncOpEntity
 import com.medvet.android.data.local.SyncStatus
 import com.medvet.android.data.repository.AnimalRepository
 import com.medvet.android.data.repository.AppointmentRepository
+import com.medvet.android.data.repository.OnboardingTodoRepository
 import com.medvet.android.domain.model.AppointmentStatus
 import com.medvet.android.domain.model.Permissions
 import com.medvet.android.domain.model.UserAccount
@@ -63,7 +64,14 @@ class DashboardPulseTest {
     private fun viewModel(
         handle: SavedStateHandle = SavedStateHandle(),
         connectivity: FakeConnectivityObserver = FakeConnectivityObserver(),
-    ) = DashboardViewModel(repository, animals, handle, clock, connectivity)
+    ) = DashboardViewModel(
+        repository,
+        animals,
+        handle,
+        clock,
+        connectivity,
+        OnboardingTodoRepository(FakeMedVetApi()),
+    )
 
     private fun admin() = UserAccount(
         id = 1,

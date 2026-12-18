@@ -10,6 +10,7 @@ import com.medvet.android.core.sync.SyncStateStore
 import com.medvet.android.data.local.LocalDataCleaner
 import com.medvet.android.data.repository.ClinicConfigRepository
 import com.medvet.android.domain.model.ClinicConfig
+import com.medvet.android.domain.model.ClinicProfile
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -61,10 +62,15 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    fun saveClinic(currencySymbol: String, pagination: String, documentFooter: String) {
+    fun saveClinic(
+        currencySymbol: String,
+        pagination: String,
+        documentFooter: String,
+        profile: ClinicProfile = ClinicProfile(),
+    ) {
         val parsedPagination = pagination.trim().toIntOrNull()?.coerceIn(1, 100) ?: 1
         viewModelScope.launch {
-            clinicRepository.update(currencySymbol, parsedPagination, documentFooter)
+            clinicRepository.update(currencySymbol, parsedPagination, documentFooter, profile)
                 .onSuccess { config ->
                     _uiState.update { it.copy(clinic = config, clinicSaved = true, clinicError = null) }
                 }
