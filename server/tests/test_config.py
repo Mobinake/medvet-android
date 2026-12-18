@@ -16,6 +16,7 @@ def test_defaults_y_patch(
     inicial = client.get("/api/v1/config/clinic", headers=headers)
     assert inicial.status_code == 200
     assert inicial.json() == {
+        "clinic_name": "",
         "currency_symbol": "₲",
         "pagination": 10,
         "document_footer": "",

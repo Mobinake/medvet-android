@@ -7,6 +7,18 @@ import kotlinx.serialization.Serializable
 data class LoginRequestDto(val username: String, val password: String)
 
 @Serializable
+data class SignupStatusDto(@SerialName("signup_open") val signupOpen: Boolean = false)
+
+@Serializable
+data class SignupRequestDto(
+    val username: String,
+    val password: String,
+    val email: String? = null,
+    @SerialName("full_name") val fullName: String = "",
+    @SerialName("clinic_name") val clinicName: String,
+)
+
+@Serializable
 data class RefreshRequestDto(@SerialName("refresh_token") val refreshToken: String)
 
 @Serializable

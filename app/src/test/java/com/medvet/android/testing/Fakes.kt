@@ -6,6 +6,7 @@ import com.medvet.android.core.datastore.AgendaPreferencesStorage
 import com.medvet.android.core.datastore.ServerUrlStorage
 import com.medvet.android.core.session.AuthGateway
 import com.medvet.android.core.session.SessionState
+import com.medvet.android.core.session.SignupData
 import com.medvet.android.core.session.StoredSession
 import com.medvet.android.core.sync.SyncStateStore
 import com.medvet.android.core.sync.SyncTrigger
@@ -51,6 +52,8 @@ import com.medvet.android.data.remote.dto.LoginRequestDto
 import com.medvet.android.data.remote.dto.MeDto
 import com.medvet.android.data.remote.dto.PulseDto
 import com.medvet.android.data.remote.dto.RefreshRequestDto
+import com.medvet.android.data.remote.dto.SignupRequestDto
+import com.medvet.android.data.remote.dto.SignupStatusDto
 import com.medvet.android.data.remote.dto.SearchResultDto
 import com.medvet.android.data.remote.dto.SpecieDto
 import com.medvet.android.data.remote.dto.TokenResponseDto
@@ -260,6 +263,14 @@ class FakeMedVetApi : MedVetApi {
     var loginError: Throwable? = null
     var loginCalls = 0
 
+    var signupStatusOpen: Boolean = false
+    var signupStatusError: Throwable? = null
+    var signupStatusCalls = 0
+    var signupError: Throwable? = null
+    var signupCalls = 0
+    val signupBodies = mutableListOf<SignupRequestDto>()
+    var signupResponse: TokenResponseDto? = null
+
     var logoutCalls = 0
     val logoutTokens = mutableListOf<String>()
 
@@ -312,6 +323,23 @@ class FakeMedVetApi : MedVetApi {
         loginCalls += 1
         loginError?.let { throw it }
         return TokenResponseDto("access", "refresh", user = defaultUser(body.username))
+    }
+
+    override suspend fun signupStatus(): SignupStatusDto {
+        signupStatusCalls += 1
+        signupStatusError?.let { throw it }
+        return SignupStatusDto(signupOpen = signupStatusOpen)
+    }
+
+    override suspend fun signup(body: SignupRequestDto): TokenResponseDto {
+        signupCalls += 1
+        signupBodies += body
+        signupError?.let { throw it }
+        return signupResponse ?: TokenResponseDto(
+            accessToken = "access-signup",
+            refreshToken = "refresh-signup",
+            user = defaultUser(body.username),
+        )
     }
 
     override suspend fun logout(body: RefreshRequestDto) {
@@ -826,12 +854,26 @@ class FakeAuthGateway : AuthGateway {
     var changePasswordCalls = 0
     var logoutCalls = 0
     var overriddenUrl: String? = null
+    var signupOpenResult: Result<Boolean> = Result.success(false)
+    var signupResult: Result<Unit> = Result.success(Unit)
+    var signupOpenCalls = 0
+    val signupAttempts = mutableListOf<SignupData>()
 
     override val state: MutableStateFlow<SessionState> = MutableStateFlow(SessionState.LoggedOut)
 
     override suspend fun bootstrap() = Unit
 
     override suspend fun login(username: String, password: String): Result<Unit> = Result.success(Unit)
+
+    override suspend fun signupOpen(): Result<Boolean> {
+        signupOpenCalls += 1
+        return signupOpenResult
+    }
+
+    override suspend fun signup(data: SignupData): Result<Unit> {
+        signupAttempts += data
+        return signupResult
+    }
 
     override suspend fun logout() {
         logoutCalls += 1

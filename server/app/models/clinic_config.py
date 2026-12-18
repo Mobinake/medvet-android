@@ -12,6 +12,9 @@ class ClinicConfig(TimestampMixin, Base):
     __table_args__ = (CheckConstraint("pagination >= 1", name="ck_clinic_config_pagination"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    clinic_name: Mapped[str] = mapped_column(
+        String(150), default="", server_default="", nullable=False
+    )
     currency_symbol: Mapped[str] = mapped_column(String(8), default="₲", nullable=False)
     pagination: Mapped[int] = mapped_column(Integer, default=10, nullable=False)
     document_footer: Mapped[str] = mapped_column(Text, default="", nullable=False)

@@ -71,3 +71,10 @@ class LotTraceabilityError(DomainError):
 
     status_code = status.HTTP_422_UNPROCESSABLE_ENTITY
     code = "LOT_REQUIRED"
+
+
+class SignupClosedError(DomainError):
+    """El registro inicial ya se cerró porque existe al menos un usuario."""
+
+    status_code = status.HTTP_403_FORBIDDEN
+    code = "SIGNUP_CLOSED"
