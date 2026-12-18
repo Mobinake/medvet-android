@@ -112,6 +112,27 @@ class NavSectionTest {
     }
 
     @Test
+    fun `finanzas aparece solo con el permiso de lectura de facturas`() {
+        assertTrue(
+            NavSection.FINANCE.isVisibleFor(
+                user(UserRole.ADMINISTRACION, setOf(Permissions.INVOICING_VIEW)),
+            ),
+        )
+        assertFalse(
+            NavSection.FINANCE.isVisibleFor(
+                user(UserRole.RECEPCION, setOf(Permissions.CLIENT_VIEW, Permissions.PAYMENT_VIEW)),
+            ),
+        )
+        assertFalse(
+            NavSection.FINANCE.isVisibleFor(
+                user(UserRole.VETERINARIO, setOf(Permissions.ANIMAL_VIEW, Permissions.CONSULTATION_VIEW)),
+            ),
+        )
+        // why: el admin ve todas las secciones por rol, sin permisos explicitos — #145
+        assertTrue(NavSection.FINANCE.isVisibleFor(user(UserRole.ADMIN, emptySet())))
+    }
+
+    @Test
     fun `el drawer agrupa las secciones visibles por bloque`() {
         val groups = groupedSections(user(UserRole.ADMIN, emptySet()))
 
@@ -127,6 +148,7 @@ class NavSectionTest {
                 ),
                 NavGroup.MANAGEMENT to listOf(
                     NavSection.PAYMENTS,
+                    NavSection.FINANCE,
                     NavSection.STOCK,
                     NavSection.USERS,
                 ),

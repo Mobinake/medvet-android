@@ -73,6 +73,13 @@ class LotTraceabilityError(DomainError):
     code = "LOT_REQUIRED"
 
 
+class InvalidCsvReportError(DomainError):
+    """Reporte CSV contable inexistente."""
+
+    status_code = status.HTTP_400_BAD_REQUEST
+    code = "INVALID_CSV_REPORT"
+
+
 class SignupClosedError(DomainError):
     """El registro inicial ya se cerró porque existe al menos un usuario."""
 
