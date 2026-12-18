@@ -9,6 +9,7 @@ from app.api.v1 import (
     config,
     dashboard,
     emails,
+    finance,
     inventory,
     invoicing,
     meta,
@@ -17,6 +18,7 @@ from app.api.v1 import (
     search,
     services,
     sync,
+    todos,
     users,
 )
 
@@ -26,6 +28,7 @@ api_v1_router.include_router(auth.router)
 api_v1_router.include_router(users.router)
 api_v1_router.include_router(config.router)
 api_v1_router.include_router(emails.router)
+api_v1_router.include_router(todos.router)
 api_v1_router.include_router(catalogs.router)
 api_v1_router.include_router(clients.router)
 api_v1_router.include_router(animals.router)
@@ -40,4 +43,5 @@ api_v1_router.include_router(payments.router)
 api_v1_router.include_router(payments.methods_router)
 api_v1_router.include_router(invoicing.router)
 api_v1_router.include_router(inventory.router)
+api_v1_router.include_router(finance.router)
 api_v1_router.include_router(sync.router)

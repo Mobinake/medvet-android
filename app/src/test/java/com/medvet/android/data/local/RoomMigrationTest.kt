@@ -13,8 +13,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * Ejecuta las migraciones 1 -> 2 -> 3 -> 4 -> 5 -> 6 -> 7 -> 8 sobre SQLite real (Robolectric) con
- * `MigrationTestHelper`, leyendo los esquemas exportados de `app/schemas/`.
+ * Ejecuta las migraciones 1 -> 2 -> 3 -> 4 -> 5 -> 6 -> 7 -> 8 -> 9 sobre SQLite real (Robolectric)
+ * con `MigrationTestHelper`, leyendo los esquemas exportados de `app/schemas/`.
  *
  * why: [RoomSchemaTest] sólo compara JSON estático; un `ALTER TABLE` mal escrito, una columna NOT NULL
  * sin DEFAULT o una FK que rompe al copiar filas sólo aparece cuando la migración corre de verdad — #50
@@ -199,7 +199,7 @@ class RoomMigrationTest {
     }
 
     @Test
-    fun `cadena completa 1 a 8 conserva los datos y valida el esquema final`() {
+    fun `cadena completa 1 a 9 conserva los datos y valida el esquema final`() {
         helper.createDatabase(DB, 1).use { db ->
             insertCatalogV3(db)
             insertClientV1(db, CLIENT_ID)
@@ -254,6 +254,19 @@ class RoomMigrationTest {
             MIGRATION_5_6,
             MIGRATION_6_7,
             MIGRATION_7_8,
+        )
+        db = helper.runMigrationsAndValidate(
+            DB,
+            9,
+            true,
+            MIGRATION_1_2,
+            MIGRATION_2_3,
+            MIGRATION_3_4,
+            MIGRATION_4_5,
+            MIGRATION_5_6,
+            MIGRATION_6_7,
+            MIGRATION_7_8,
+            MIGRATION_8_9,
         )
 
         assertEquals("Ana Vera", text(db, "clients", "name"))
@@ -368,6 +381,43 @@ class RoomMigrationTest {
         db.execSQL("DELETE FROM inventory_products WHERE id=1")
         assertEquals("la FK CASCADE no borro los lotes", 0, count(db, "inventory_batches"))
         assertEquals("la FK CASCADE no borro los movimientos", 0, count(db, "inventory_movements"))
+    }
+
+    @Test
+    fun `migracion 8 a 9 agrega importes, referencia y ajustes con cascada`() {
+        helper.createDatabase(DB, 8).use { db ->
+            db.execSQL(
+                "INSERT INTO payment_registers (id, clientId, clientName, installment, " +
+                    "discountOrIncrease, total, installmentValue, installmentValues, note, fullyPaid, " +
+                    "invoiceNumber, invoicePendingTimbrado, createdAt, cachedAt) VALUES (100, 3, " +
+                    "'Ana Vera', 3, '-5000.00', '95000.00', '31666.67', " +
+                    "'31666.67|31666.67|31666.66', 'control', 0, NULL, 1, '2026-12-11T10:00:00Z', 1000)",
+            )
+            db.execSQL(
+                "INSERT INTO payment_installments (id, paymentId, paymentMethodId, paymentMethodName, " +
+                    "date, position) VALUES (1, 100, 1, 'Efectivo', '2026-12-11', 0)",
+            )
+        }
+
+        val db = helper.runMigrationsAndValidate(DB, 9, true, MIGRATION_8_9)
+
+        assertEquals("0.00", text(db, "payment_registers", "paidAmount"))
+        assertEquals("0.00", text(db, "payment_registers", "pendingAmount"))
+        assertEquals("0.00", text(db, "payment_installments", "amount"))
+        assertEquals("", text(db, "payment_installments", "reference"))
+        assertEquals("31666.67|31666.67|31666.66", text(db, "payment_registers", "installmentValues"))
+
+        db.execSQL(
+            "INSERT INTO payment_adjustments (paymentId, id, description, amount) " +
+                "VALUES (100, 1, 'Promo lanzamiento', '-5000.00')",
+        )
+        assertEquals(1, count(db, "payment_adjustments"))
+        assertEquals("Promo lanzamiento", text(db, "payment_adjustments", "description"))
+
+        db.execSQL("PRAGMA foreign_keys=ON")
+        db.execSQL("DELETE FROM payment_registers WHERE id=100")
+        assertEquals("la FK CASCADE no borro los ajustes", 0, count(db, "payment_adjustments"))
+        assertEquals("la FK CASCADE no borro las cuotas", 0, count(db, "payment_installments"))
     }
 
     private fun insertCatalogV3(db: SupportSQLiteDatabase) {

@@ -78,6 +78,9 @@ object Permissions {
     const val PAYMENT_CHANGE = "payment.change_paymentregister"
     const val PAYMENT_METHOD_VIEW = "payment.view_paymentmethod"
     const val PAYMENT_METHOD_ADD = "payment.add_paymentmethod"
+    // why: finanzas anuales exige el permiso de lectura de facturas; en la matriz RBAC solo lo
+    // tienen admin y administracion — #145
+    const val INVOICING_VIEW = "invoicing.view_invoice"
     const val INVOICE_SERIE_VIEW = "invoicing.view_invoiceserie"
     const val INVOICE_SERIE_ADD = "invoicing.add_invoiceserie"
     const val INVOICE_SERIE_CHANGE = "invoicing.change_invoiceserie"

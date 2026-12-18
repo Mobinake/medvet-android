@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, require_permission
 from app.core import mail
+from app.core.clinic_profile import CLINIC_CONFIG_ID
 from app.core.crypto import encrypt_secret
 from app.core.database import get_db
 from app.core.errors import SmtpSendFailedError
@@ -16,7 +17,7 @@ from app.schemas.email import SmtpTestIn, SmtpTestOut
 
 router = APIRouter(prefix="/config", tags=["config"])
 
-CONFIG_ID = 1
+CONFIG_ID = CLINIC_CONFIG_ID
 CHANGE_CONFIG = "configuration.change_page"
 CAMPOS_ANULABLES = frozenset(
     {

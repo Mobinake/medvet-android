@@ -77,6 +77,9 @@ interface PaymentDao {
     @Query("SELECT * FROM payment_installments WHERE paymentId = :paymentId ORDER BY position, id")
     fun observeInstallments(paymentId: Int): Flow<List<PaymentInstallmentEntity>>
 
+    @Query("SELECT * FROM payment_adjustments WHERE paymentId = :paymentId ORDER BY id")
+    fun observeAdjustments(paymentId: Int): Flow<List<PaymentAdjustmentEntity>>
+
     @Query("SELECT * FROM payment_services WHERE paymentId = :paymentId ORDER BY serviceId")
     fun observePaymentServices(paymentId: Int): Flow<List<PaymentServiceEntity>>
 
@@ -85,6 +88,12 @@ interface PaymentDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertInstallments(items: List<PaymentInstallmentEntity>)
+
+    @Query("DELETE FROM payment_adjustments WHERE paymentId = :paymentId")
+    suspend fun clearAdjustments(paymentId: Int)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAdjustments(items: List<PaymentAdjustmentEntity>)
 
     @Query("DELETE FROM payment_services WHERE paymentId = :paymentId")
     suspend fun clearPaymentServices(paymentId: Int)
@@ -98,10 +107,13 @@ interface PaymentDao {
         register: PaymentRegisterEntity,
         installments: List<PaymentInstallmentEntity>,
         services: List<PaymentServiceEntity>,
+        adjustments: List<PaymentAdjustmentEntity> = emptyList(),
     ) {
         upsertPayment(register)
         clearInstallments(register.id)
         insertInstallments(installments)
+        clearAdjustments(register.id)
+        insertAdjustments(adjustments)
         clearPaymentServices(register.id)
         insertPaymentServices(services)
     }

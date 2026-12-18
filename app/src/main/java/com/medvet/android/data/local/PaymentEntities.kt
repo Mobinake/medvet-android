@@ -26,6 +26,8 @@ data class PaymentRegisterEntity(
     val installment: Int = 1,
     val discountOrIncrease: String? = null,
     val total: String = "0.00",
+    val paidAmount: String = "0.00",
+    val pendingAmount: String = "0.00",
     val installmentValue: String = "0.00",
     /** Cuotas exactas separadas por `|`; la ultima absorbe el residuo del redondeo. */
     val installmentValues: String = "",
@@ -64,7 +66,30 @@ data class PaymentInstallmentEntity(
     val paymentMethodId: Int,
     val paymentMethodName: String = "",
     val date: String,
+    val amount: String = "0.00",
+    val reference: String = "",
     val position: Int = 0,
+)
+
+/** Ajuste firmado del cobro (negativo descuento, positivo recargo), inmutable tras el alta. */
+@Entity(
+    tableName = "payment_adjustments",
+    primaryKeys = ["paymentId", "id"],
+    indices = [Index("paymentId")],
+    foreignKeys = [
+        ForeignKey(
+            entity = PaymentRegisterEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["paymentId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+)
+data class PaymentAdjustmentEntity(
+    val paymentId: Int,
+    val id: Int,
+    val description: String = "",
+    val amount: String = "0.00",
 )
 
 @Entity(
@@ -126,7 +151,9 @@ object UnpaidRules {
         invoiced: Boolean = false,
     ): Boolean {
         if (invoiced) return false
-        if (installment != null) return paidInstallments < installment
+        // why: con abonos libres el conteo de filas puede igualar `installment` aunque quede saldo;
+        // el servidor ya filtra por importe cubierto y la app no debe descartar esos servicios — #148
+        if (installment != null) return true
         val cost = serviceCost?.trim()?.replace(',', '.')?.toBigDecimalOrNull() ?: return false
         return cost.signum() != 0
     }

@@ -5,6 +5,7 @@ import com.medvet.android.data.local.ClientEntity
 import com.medvet.android.data.local.ConsultationEntity
 import com.medvet.android.data.local.ExamEntity
 import com.medvet.android.data.local.TimelineRow
+import com.medvet.android.domain.model.ClinicProfile
 import java.time.LocalDate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -269,5 +270,64 @@ class ClinicalDocumentBuilderTest {
         assertEquals("firulais-ii", documentSlug("  Firulais / II "))
         assertEquals("documento", documentSlug("***"))
         assertTrue(documentSlug("x".repeat(80)).length <= 40)
+    }
+
+    @Test
+    fun `el nombre de la clinica usa el comercial y cae a la razon social`() {
+        val comercial = ClinicProfile(commercialName = "MedVet Centro", legalName = "Centro S.A.")
+        val soloLegal = ClinicProfile(commercialName = "  ", legalName = "Centro S.A.")
+        val vacio = ClinicProfile()
+
+        assertEquals("MedVet Centro", clinicDisplayName(comercial))
+        assertEquals("Centro S.A.", clinicDisplayName(soloLegal))
+        assertEquals("", clinicDisplayName(vacio))
+    }
+
+    @Test
+    fun `el encabezado arma datos fiscales y de contacto omitiendo vacios`() {
+        val profile = ClinicProfile(
+            commercialName = "MedVet Centro",
+            legalName = "Centro Veterinario S.A.",
+            taxId = "80012345-6",
+            address = "Avda. España 1234",
+            phone = "+595 21 123 456",
+            whatsApp = "+595 981 111 222",
+            contactEmail = "contacto@medvet.local",
+        )
+
+        assertEquals(
+            listOf(
+                "Razón social: Centro Veterinario S.A.",
+                "RUC: 80012345-6 · Dirección: Avda. España 1234",
+                "Teléfono: +595 21 123 456 · WhatsApp: +595 981 111 222 · Email: contacto@medvet.local",
+            ),
+            clinicHeaderDetails(profile),
+        )
+        assertEquals(emptyList<String>(), clinicHeaderDetails(ClinicProfile()))
+    }
+
+    @Test
+    fun `la historia usa el nombre de la clinica y sus datos en el encabezado`() {
+        val profile = ClinicProfile(
+            commercialName = "MedVet Centro",
+            taxId = "80012345-6",
+            phone = "+595 21 123 456",
+        )
+        val details = clinicHeaderDetails(profile)
+        val document = historyDocument(
+            animal = animal,
+            species = "Canino",
+            breed = "Mestizo",
+            owner = owner,
+            timeline = emptyList(),
+            clinicName = clinicDisplayName(profile),
+            footer = "Pie de la clínica",
+            issuedOn = issuedOn,
+            clinicDetails = details,
+        )
+
+        assertEquals("MedVet Centro", document.header.clinicName)
+        assertEquals(listOf("RUC: 80012345-6", "Teléfono: +595 21 123 456"), document.header.clinicDetails)
+        assertEquals("Pie de la clínica", document.footer)
     }
 }

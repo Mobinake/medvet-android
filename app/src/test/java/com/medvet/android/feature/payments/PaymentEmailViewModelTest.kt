@@ -12,6 +12,9 @@ import com.medvet.android.testing.FakeClientDao
 import com.medvet.android.testing.FakeMedVetApi
 import com.medvet.android.testing.FakePaymentDao
 import com.medvet.android.testing.savedStateHandleFor
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -68,6 +71,7 @@ class PaymentEmailViewModelTest {
         emails = EmailRepository(api),
         clients = clients,
         clinicConfig = ClinicConfigRepository(api),
+        clock = Clock.fixed(Instant.parse("2026-12-18T12:00:00Z"), ZoneOffset.UTC),
     )
 
     private suspend fun seedClient(email: String?) {

@@ -7,6 +7,18 @@ import kotlinx.serialization.Serializable
 data class LoginRequestDto(val username: String, val password: String)
 
 @Serializable
+data class SignupStatusDto(@SerialName("signup_open") val signupOpen: Boolean = false)
+
+@Serializable
+data class SignupRequestDto(
+    val username: String,
+    val password: String,
+    val email: String? = null,
+    @SerialName("full_name") val fullName: String = "",
+    @SerialName("clinic_name") val clinicName: String,
+)
+
+@Serializable
 data class RefreshRequestDto(@SerialName("refresh_token") val refreshToken: String)
 
 @Serializable
@@ -84,6 +96,18 @@ data class ClinicConfigDto(
     val pagination: Int,
     @SerialName("document_footer") val documentFooter: String,
     @SerialName("logo_url") val logoUrl: String? = null,
+    @SerialName("commercial_name") val commercialName: String = "",
+    @SerialName("legal_name") val legalName: String = "",
+    @SerialName("tax_id") val taxId: String = "",
+    val address: String = "",
+    val phone: String = "",
+    val whatsapp: String = "",
+    @SerialName("contact_email") val contactEmail: String = "",
+    @SerialName("bank_name") val bankName: String = "",
+    @SerialName("bank_account_name") val bankAccountName: String = "",
+    @SerialName("bank_account_number") val bankAccountNumber: String = "",
+    @SerialName("bank_iban") val bankIban: String = "",
+    @SerialName("bank_alias") val bankAlias: String = "",
     @SerialName("smtp_host") val smtpHost: String? = null,
     @SerialName("smtp_port") val smtpPort: Int? = null,
     @SerialName("smtp_encryption") val smtpEncryption: String = "none",
@@ -98,6 +122,18 @@ data class ClinicConfigUpdateDto(
     @SerialName("currency_symbol") val currencySymbol: String? = null,
     val pagination: Int? = null,
     @SerialName("document_footer") val documentFooter: String? = null,
+    @SerialName("commercial_name") val commercialName: String = "",
+    @SerialName("legal_name") val legalName: String = "",
+    @SerialName("tax_id") val taxId: String = "",
+    val address: String = "",
+    val phone: String = "",
+    val whatsapp: String = "",
+    @SerialName("contact_email") val contactEmail: String = "",
+    @SerialName("bank_name") val bankName: String = "",
+    @SerialName("bank_account_name") val bankAccountName: String = "",
+    @SerialName("bank_account_number") val bankAccountNumber: String = "",
+    @SerialName("bank_iban") val bankIban: String = "",
+    @SerialName("bank_alias") val bankAlias: String = "",
 )
 
 /**
@@ -114,6 +150,18 @@ data class SmtpConfigUpdateDto(
     @SerialName("smtp_from_email") val smtpFromEmail: String? = null,
     @SerialName("smtp_reply_to_email") val smtpReplyToEmail: String? = null,
 )
+
+@Serializable
+data class TodoItemDto(
+    val key: String,
+    val label: String,
+    val completed: Boolean = false,
+    val blocked: Boolean = false,
+    val optional: Boolean = false,
+)
+
+@Serializable
+data class TodoListDto(val items: List<TodoItemDto> = emptyList())
 
 @Serializable
 data class ErrorDto(val detail: String? = null, val code: String? = null)

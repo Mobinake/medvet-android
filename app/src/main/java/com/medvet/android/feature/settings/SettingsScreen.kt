@@ -1,6 +1,7 @@
 package com.medvet.android.feature.settings
 
 import android.app.Activity
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -35,6 +36,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.medvet.android.BuildConfig
 import com.medvet.android.R
 import com.medvet.android.core.platform.LanguageStore
+import com.medvet.android.domain.model.ClinicProfile
 import com.medvet.android.domain.model.Permissions
 import com.medvet.android.domain.model.SmtpEncryption
 import com.medvet.android.domain.model.UserAccount
@@ -460,44 +462,121 @@ private fun smtpEncryptionLabel(encryption: String): Int = when (encryption) {
 }
 
 @Composable
-private fun ClinicSection(state: SettingsUiState, onSave: (String, String, String) -> Unit) {
+private fun ClinicSection(
+    state: SettingsUiState,
+    onSave: (String, String, String, ClinicProfile) -> Unit,
+) {
     val config = state.clinic
     if (config != null) {
+        val profile = config.profile
         var currency by rememberSaveable(config) { mutableStateOf(config.currencySymbol) }
         var pagination by rememberSaveable(config) { mutableStateOf(config.pagination.toString()) }
         var footer by rememberSaveable(config) { mutableStateOf(config.documentFooter) }
+        var commercialName by rememberSaveable(config) { mutableStateOf(profile.commercialName) }
+        var legalName by rememberSaveable(config) { mutableStateOf(profile.legalName) }
+        var taxId by rememberSaveable(config) { mutableStateOf(profile.taxId) }
+        var address by rememberSaveable(config) { mutableStateOf(profile.address) }
+        var phone by rememberSaveable(config) { mutableStateOf(profile.phone) }
+        var whatsApp by rememberSaveable(config) { mutableStateOf(profile.whatsApp) }
+        var contactEmail by rememberSaveable(config) { mutableStateOf(profile.contactEmail) }
+        var bankName by rememberSaveable(config) { mutableStateOf(profile.bankName) }
+        var bankAccountName by rememberSaveable(config) { mutableStateOf(profile.bankAccountName) }
+        var bankAccountNumber by rememberSaveable(config) { mutableStateOf(profile.bankAccountNumber) }
+        var bankIban by rememberSaveable(config) { mutableStateOf(profile.bankIban) }
+        var bankAlias by rememberSaveable(config) { mutableStateOf(profile.bankAlias) }
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(text = stringResource(R.string.settings_clinic), style = MaterialTheme.typography.titleMedium)
-        OutlinedTextField(
-            value = currency,
-            onValueChange = { currency = it },
-            label = { Text(stringResource(R.string.settings_currency)) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        OutlinedTextField(
-            value = pagination,
-            onValueChange = { pagination = it },
-            label = { Text(stringResource(R.string.settings_pagination)) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        OutlinedTextField(
-            value = footer,
-            onValueChange = { footer = it },
-            label = { Text(stringResource(R.string.settings_footer)) },
-            modifier = Modifier.fillMaxWidth(),
-        )
-        state.clinicError?.let {
-            Text(text = it.messageText(), color = MaterialTheme.colorScheme.error)
-        }
-        if (state.clinicSaved) {
-            Text(text = stringResource(R.string.settings_saved))
-        }
-        Button(onClick = { onSave(currency, pagination, footer) }) {
-            Text(stringResource(R.string.settings_save))
-        }
+            Text(text = stringResource(R.string.settings_clinic), style = MaterialTheme.typography.titleMedium)
+            OutlinedTextField(
+                value = currency,
+                onValueChange = { currency = it },
+                label = { Text(stringResource(R.string.settings_currency)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = pagination,
+                onValueChange = { pagination = it },
+                label = { Text(stringResource(R.string.settings_pagination)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = footer,
+                onValueChange = { footer = it },
+                label = { Text(stringResource(R.string.settings_footer)) },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Text(
+                text = stringResource(R.string.settings_clinic_profile),
+                style = MaterialTheme.typography.titleSmall,
+            )
+            ClinicField(commercialName, { commercialName = it }, R.string.settings_commercial_name)
+            ClinicField(legalName, { legalName = it }, R.string.settings_legal_name)
+            ClinicField(taxId, { taxId = it }, R.string.settings_tax_id)
+            ClinicField(address, { address = it }, R.string.settings_address)
+            ClinicField(phone, { phone = it }, R.string.settings_phone)
+            ClinicField(whatsApp, { whatsApp = it }, R.string.settings_whatsapp)
+            ClinicField(contactEmail, { contactEmail = it }, R.string.settings_contact_email)
+            Text(
+                text = stringResource(R.string.settings_bank_details),
+                style = MaterialTheme.typography.titleSmall,
+            )
+            ClinicField(bankName, { bankName = it }, R.string.settings_bank_name)
+            ClinicField(bankAccountName, { bankAccountName = it }, R.string.settings_bank_account_name)
+            ClinicField(
+                bankAccountNumber,
+                { bankAccountNumber = it },
+                R.string.settings_bank_account_number,
+            )
+            ClinicField(bankIban, { bankIban = it }, R.string.settings_bank_iban)
+            ClinicField(bankAlias, { bankAlias = it }, R.string.settings_bank_alias)
+            state.clinicError?.let {
+                Text(text = it.messageText(), color = MaterialTheme.colorScheme.error)
+            }
+            if (state.clinicSaved) {
+                Text(text = stringResource(R.string.settings_saved))
+            }
+            Button(
+                onClick = {
+                    onSave(
+                        currency,
+                        pagination,
+                        footer,
+                        ClinicProfile(
+                            commercialName = commercialName,
+                            legalName = legalName,
+                            taxId = taxId,
+                            address = address,
+                            phone = phone,
+                            whatsApp = whatsApp,
+                            contactEmail = contactEmail,
+                            bankName = bankName,
+                            bankAccountName = bankAccountName,
+                            bankAccountNumber = bankAccountNumber,
+                            bankIban = bankIban,
+                            bankAlias = bankAlias,
+                        ),
+                    )
+                },
+            ) {
+                Text(stringResource(R.string.settings_save))
+            }
         }
     }
+}
+
+@Composable
+private fun ClinicField(
+    value: String,
+    onChange: (String) -> Unit,
+    @StringRes labelRes: Int,
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onChange,
+        label = { Text(stringResource(labelRes)) },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+    )
 }

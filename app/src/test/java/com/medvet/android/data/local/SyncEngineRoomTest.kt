@@ -5,6 +5,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.medvet.android.core.session.AuthGateway
 import com.medvet.android.core.session.SessionState
+import com.medvet.android.core.session.SignupData
 import com.medvet.android.core.sync.SyncEngine
 import com.medvet.android.core.sync.SyncWindow
 import com.medvet.android.data.remote.dto.ClientDto
@@ -176,6 +177,11 @@ class SyncEngineRoomTest {
         override suspend fun bootstrap() = Unit
 
         override suspend fun login(username: String, password: String): Result<Unit> =
+            Result.failure(UnsupportedOperationException("no usado"))
+
+        override suspend fun signupOpen(): Result<Boolean> = Result.success(false)
+
+        override suspend fun signup(data: SignupData): Result<Unit> =
             Result.failure(UnsupportedOperationException("no usado"))
 
         override suspend fun logout() = Unit

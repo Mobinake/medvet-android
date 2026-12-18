@@ -85,3 +85,17 @@ class SmtpSendFailedError(DomainError):
 
     status_code = status.HTTP_502_BAD_GATEWAY
     code = "SMTP_SEND_FAILED"
+
+
+class InvalidCsvReportError(DomainError):
+    """Reporte CSV contable inexistente."""
+
+    status_code = status.HTTP_400_BAD_REQUEST
+    code = "INVALID_CSV_REPORT"
+
+
+class SignupClosedError(DomainError):
+    """El registro inicial ya se cerró porque existe al menos un usuario."""
+
+    status_code = status.HTTP_403_FORBIDDEN
+    code = "SIGNUP_CLOSED"

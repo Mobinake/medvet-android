@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.navigation.toRoute
 import com.medvet.android.R
 import com.medvet.android.data.local.ClientDao
+import com.medvet.android.data.local.PaymentAdjustmentEntity
 import com.medvet.android.data.local.PaymentInstallmentEntity
 import com.medvet.android.data.local.PaymentMethodEntity
 import com.medvet.android.data.local.PaymentRegisterEntity
@@ -13,11 +14,14 @@ import com.medvet.android.data.local.PaymentServiceEntity
 import com.medvet.android.data.repository.ClinicConfigRepository
 import com.medvet.android.data.repository.EmailRepository
 import com.medvet.android.data.repository.PaymentInstallmentDraft
+import com.medvet.android.data.repository.PaymentMath
 import com.medvet.android.data.repository.PaymentRepository
 import com.medvet.android.domain.model.EmailLog
 import com.medvet.android.feature.shell.PaymentDetailRoute
 import com.medvet.android.ui.messageRes
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.math.BigDecimal
+import java.time.Clock
 import java.time.LocalDate
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,10 +34,13 @@ data class PaymentDetailUiState(
     val paymentId: Int = 0,
     val payment: PaymentRegisterEntity? = null,
     val installments: List<PaymentInstallmentEntity> = emptyList(),
+    val adjustments: List<PaymentAdjustmentEntity> = emptyList(),
     val services: List<PaymentServiceEntity> = emptyList(),
     val methods: List<PaymentMethodEntity> = emptyList(),
     val note: String = "",
     val selectedMethodId: Int? = null,
+    val registerAmount: String = "",
+    val reference: String = "",
     val loading: Boolean = true,
     val saving: Boolean = false,
     val errorRes: Int? = null,
@@ -48,7 +55,11 @@ data class PaymentDetailUiState(
     val remaining: Int
         get() = ((payment?.installment ?: 0) - installments.size).coerceAtLeast(0)
 
-    val fullyPaid: Boolean get() = payment?.fullyPaid == true || remaining == 0
+    /**
+     * why: con abonos libres el conteo de filas puede alcanzar `installment` sin cubrir el total;
+     * la bandera de completo sale del saldo que calcula el servidor — #148
+     */
+    val fullyPaid: Boolean get() = payment?.fullyPaid == true
 }
 
 @HiltViewModel
@@ -58,6 +69,7 @@ class PaymentDetailViewModel @Inject constructor(
     private val emails: EmailRepository,
     private val clients: ClientDao,
     private val clinicConfig: ClinicConfigRepository,
+    private val clock: Clock,
 ) : ViewModel() {
     private val paymentId: Int = savedStateHandle.toRoute<PaymentDetailRoute>().paymentId
     private val restoredNote: String? = savedStateHandle.get(KEY_DRAFT_NOTE)
@@ -67,6 +79,8 @@ class PaymentDetailViewModel @Inject constructor(
             paymentId = paymentId,
             note = restoredNote.orEmpty(),
             selectedMethodId = restoredMethodId,
+            registerAmount = savedStateHandle.get<String>(KEY_DRAFT_AMOUNT).orEmpty(),
+            reference = savedStateHandle.get<String>(KEY_DRAFT_REFERENCE).orEmpty(),
         ),
     )
     val state: StateFlow<PaymentDetailUiState> = _state.asStateFlow()
@@ -101,6 +115,11 @@ class PaymentDetailViewModel @Inject constructor(
         viewModelScope.launch {
             repository.observeInstallments(paymentId).collect { rows ->
                 _state.update { it.copy(installments = rows) }
+            }
+        }
+        viewModelScope.launch {
+            repository.observeAdjustments(paymentId).collect { rows ->
+                _state.update { it.copy(adjustments = rows) }
             }
         }
         viewModelScope.launch {
@@ -190,6 +209,16 @@ class PaymentDetailViewModel @Inject constructor(
         _state.update { it.copy(note = value, noteSaved = false) }
     }
 
+    fun onRegisterAmountChange(value: String) {
+        savedStateHandle[KEY_DRAFT_AMOUNT] = value
+        _state.update { it.copy(registerAmount = value, errorRes = null) }
+    }
+
+    fun onReferenceChange(value: String) {
+        savedStateHandle[KEY_DRAFT_REFERENCE] = value
+        _state.update { it.copy(reference = value) }
+    }
+
     fun selectMethod(id: Int) {
         savedStateHandle[KEY_DRAFT_METHOD_ID] = id
         _state.update { it.copy(selectedMethodId = id, errorRes = null) }
@@ -222,22 +251,56 @@ class PaymentDetailViewModel @Inject constructor(
         }
     }
 
-    /** Registra una cuota pendiente con el medio elegido y la fecha de hoy. */
+    /**
+     * Registra un pago pendiente con el medio elegido y la fecha de hoy.
+     *
+     * why: sin monto libre se registra la proxima cuota fija (lo resuelve el servidor); con monto
+     * se envia un abono parcial por ese importe, siempre contra el saldo pendiente — #148
+     */
     fun registerInstallment() {
         val current = _state.value
-        if (current.saving || current.remaining <= 0) return
+        if (current.saving || current.fullyPaid) return
         val methodId = current.selectedMethodId
         if (methodId == null) {
             _state.update { it.copy(errorRes = R.string.payment_error_payment_method_required) }
             return
         }
+        val amountText = current.registerAmount.trim()
+        val amount: BigDecimal? = if (amountText.isBlank()) {
+            null
+        } else {
+            val parsed = PaymentMath.parseAdjustment(amountText)
+            if (parsed == null || parsed.signum() <= 0) {
+                _state.update { it.copy(errorRes = R.string.payment_partial_invalid) }
+                return
+            }
+            val pending = PaymentMath.parseMoney(current.payment?.pendingAmount)
+            if (pending.signum() > 0 && parsed > pending) {
+                _state.update { it.copy(errorRes = R.string.payment_partial_exceeds) }
+                return
+            }
+            parsed
+        }
         _state.update { it.copy(saving = true, errorRes = null) }
         viewModelScope.launch {
             repository.addInstallments(
                 paymentId,
-                listOf(PaymentInstallmentDraft(methodId, LocalDate.now().toString())),
+                listOf(
+                    PaymentInstallmentDraft(
+                        paymentMethodId = methodId,
+                        date = LocalDate.now(clock).toString(),
+                        amount = amount?.let { PaymentMath.formatMoney(it) },
+                        reference = current.reference.trim().take(100),
+                    ),
+                ),
             ).fold(
-                onSuccess = { _state.update { it.copy(saving = false) } },
+                onSuccess = {
+                    savedStateHandle.remove<String>(KEY_DRAFT_AMOUNT)
+                    savedStateHandle.remove<String>(KEY_DRAFT_REFERENCE)
+                    _state.update {
+                        it.copy(saving = false, registerAmount = "", reference = "")
+                    }
+                },
                 onFailure = { error ->
                     _state.update { it.copy(saving = false, errorRes = paymentErrorRes(error)) }
                 },
@@ -260,5 +323,7 @@ class PaymentDetailViewModel @Inject constructor(
     private companion object {
         const val KEY_DRAFT_NOTE = "draft_payment_detail_note"
         const val KEY_DRAFT_METHOD_ID = "draft_payment_detail_method_id"
+        const val KEY_DRAFT_AMOUNT = "draft_payment_detail_amount"
+        const val KEY_DRAFT_REFERENCE = "draft_payment_detail_reference"
     }
 }

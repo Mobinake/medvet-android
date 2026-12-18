@@ -25,6 +25,7 @@ from app.models.invoicing import TIMBRADO_PLACEHOLDER, Invoice, InvoiceLine, Inv
 from app.models.payment import (
     INSTALLMENT_CHOICES,
     Payment,
+    PaymentAdjustment,
     PaymentMethod,
     PaymentRegister,
 )
@@ -64,6 +65,7 @@ __all__ = [
     "InvoiceLine",
     "InvoiceSerie",
     "Payment",
+    "PaymentAdjustment",
     "PaymentMethod",
     "PaymentRegister",
     "ReminderLog",
