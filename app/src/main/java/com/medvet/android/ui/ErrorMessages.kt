@@ -16,6 +16,7 @@ fun Throwable.messageRes(): Int = when (val failure = toApiFailure()) {
     is ApiFailure.BadRequest -> R.string.error_bad_request
     is ApiFailure.NotFound -> R.string.error_not_found
     is ApiFailure.Conflict -> when (failure.code) {
+        "SMTP_NOT_CONFIGURED" -> R.string.error_smtp_not_configured
         "PAYMENT_ALREADY_SETTLED" -> R.string.payment_error_already_settled
         "INVOICING_NO_SERIE" -> R.string.payment_error_no_serie
         "INVOICING_SERIE_IN_USE" -> R.string.invoicing_error_serie_in_use
@@ -29,6 +30,10 @@ fun Throwable.messageRes(): Int = when (val failure = toApiFailure()) {
         "INVALID_STOCK_MOVEMENT" -> R.string.stock_error_invalid_movement
         "LOT_REQUIRED" -> R.string.stock_error_lot_required
         else -> R.string.error_validation
+    }
+    is ApiFailure.Server -> when (failure.code) {
+        "SMTP_SEND_FAILED" -> R.string.error_smtp_send_failed
+        else -> R.string.error_generic
     }
     is ApiFailure.Network -> R.string.error_network
     else -> R.string.error_generic

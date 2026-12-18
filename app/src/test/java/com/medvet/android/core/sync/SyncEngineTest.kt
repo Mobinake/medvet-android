@@ -952,6 +952,30 @@ private class FakeApi : MedVetApi {
 
     override suspend fun clinicConfig(): ClinicConfigDto = TODO("no usado")
 
+    override suspend fun updateSmtpConfig(
+        body: com.medvet.android.data.remote.dto.SmtpConfigUpdateDto,
+    ): ClinicConfigDto = TODO("no usado")
+
+    override suspend fun testSmtp(
+        body: com.medvet.android.data.remote.dto.SmtpTestDto,
+    ): com.medvet.android.data.remote.dto.SmtpTestResultDto = TODO("no usado")
+
+    override suspend fun sendEmail(
+        idempotencyKey: String,
+        toEmail: okhttp3.RequestBody,
+        subject: okhttp3.RequestBody,
+        body: okhttp3.RequestBody,
+        kind: okhttp3.RequestBody,
+        file: okhttp3.MultipartBody.Part?,
+    ): com.medvet.android.data.remote.dto.EmailLogDto = TODO("no usado")
+
+    override suspend fun emails(
+        status: String?,
+        kind: String?,
+        limit: Int,
+        offset: Int,
+    ): com.medvet.android.data.remote.dto.EmailLogPageDto = TODO("no usado")
+
     override suspend fun updateClinicConfig(body: ClinicConfigUpdateDto): ClinicConfigDto =
         TODO("no usado")
 

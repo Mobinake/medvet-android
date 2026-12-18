@@ -41,6 +41,13 @@ import com.medvet.android.data.remote.dto.BreedDto
 import com.medvet.android.data.remote.dto.ChangePasswordRequestDto
 import com.medvet.android.data.remote.dto.ClinicConfigDto
 import com.medvet.android.data.remote.dto.ClinicConfigUpdateDto
+import com.medvet.android.data.remote.dto.EmailLogDto
+import com.medvet.android.data.remote.dto.EmailLogPageDto
+import com.medvet.android.data.remote.dto.SmtpConfigUpdateDto
+import com.medvet.android.data.remote.dto.SmtpTestDto
+import com.medvet.android.data.remote.dto.SmtpTestResultDto
+import okhttp3.RequestBody
+import okio.Buffer
 import com.medvet.android.data.remote.dto.DashboardSummaryDto
 import com.medvet.android.data.remote.dto.ClientDeleteCheckDto
 import com.medvet.android.data.remote.dto.ClientDto
@@ -118,6 +125,23 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import retrofit2.HttpException
+
+data class EmailSendCall(
+    val idempotencyKey: String,
+    val toEmail: String,
+    val subject: String,
+    val body: String,
+    val kind: String,
+    val hasAttachment: Boolean,
+    val attachmentHeader: String?,
+)
+
+data class EmailQuery(
+    val status: String?,
+    val kind: String?,
+    val limit: Int,
+    val offset: Int,
+)
 
 fun httpError(
     code: Int,
@@ -270,6 +294,17 @@ class FakeMedVetApi : MedVetApi {
     var clinicConfigError: Throwable? = null
     var clinicUpdateError: Throwable? = null
     var lastClinicUpdate: ClinicConfigUpdateDto? = null
+    var smtpUpdateError: Throwable? = null
+    var lastSmtpUpdate: SmtpConfigUpdateDto? = null
+    var testSmtpError: Throwable? = null
+    var testSmtpResult: SmtpTestResultDto = SmtpTestResultDto()
+    val testSmtpCalls = mutableListOf<SmtpTestDto?>()
+    var emailSendError: Throwable? = null
+    var emailSendResult: EmailLogDto = defaultEmailLog()
+    val emailSendCalls = mutableListOf<EmailSendCall>()
+    var emailLogsPage: EmailLogPageDto = EmailLogPageDto()
+    var emailLogsError: Throwable? = null
+    val emailQueries = mutableListOf<EmailQuery>()
 
     var usersPage: UserPageDto = UserPageDto(emptyList(), 0, 50, 0)
     var usersError: Throwable? = null
@@ -334,6 +369,74 @@ class FakeMedVetApi : MedVetApi {
         clinicUpdateError?.let { throw it }
         return clinicConfig.copy(pagination = body.pagination ?: clinicConfig.pagination)
     }
+
+    override suspend fun updateSmtpConfig(body: SmtpConfigUpdateDto): ClinicConfigDto {
+        lastSmtpUpdate = body
+        smtpUpdateError?.let { throw it }
+        val configured = when {
+            body.smtpPassword.isNullOrEmpty() && body.smtpPassword == "" -> false
+            body.smtpPassword != null -> true
+            else -> clinicConfig.smtpPasswordConfigured
+        }
+        return clinicConfig.copy(
+            smtpHost = body.smtpHost,
+            smtpPort = body.smtpPort,
+            smtpEncryption = body.smtpEncryption,
+            smtpUser = body.smtpUser,
+            smtpPasswordConfigured = configured,
+            smtpFromEmail = body.smtpFromEmail,
+            smtpReplyToEmail = body.smtpReplyToEmail,
+        )
+    }
+
+    override suspend fun testSmtp(body: SmtpTestDto): SmtpTestResultDto {
+        testSmtpCalls += body
+        testSmtpError?.let { throw it }
+        return testSmtpResult
+    }
+
+    override suspend fun sendEmail(
+        idempotencyKey: String,
+        toEmail: RequestBody,
+        subject: RequestBody,
+        body: RequestBody,
+        kind: RequestBody,
+        file: MultipartBody.Part?,
+    ): EmailLogDto {
+        val to = toEmail.readText()
+        val subjectText = subject.readText()
+        val bodyText = body.readText()
+        val kindText = kind.readText()
+        emailSendCalls += EmailSendCall(
+            idempotencyKey = idempotencyKey,
+            toEmail = to,
+            subject = subjectText,
+            body = bodyText,
+            kind = kindText,
+            hasAttachment = file != null,
+            attachmentHeader = file?.headers?.get("Content-Disposition"),
+        )
+        emailSendError?.let { throw it }
+        return emailSendResult.copy(
+            toEmail = to,
+            subject = subjectText,
+            body = bodyText,
+            kind = kindText,
+        )
+    }
+
+    override suspend fun emails(
+        status: String?,
+        kind: String?,
+        limit: Int,
+        offset: Int,
+    ): EmailLogPageDto {
+        emailQueries += EmailQuery(status, kind, limit, offset)
+        emailLogsError?.let { throw it }
+        return emailLogsPage
+    }
+
+    private fun RequestBody.readText(): String = Buffer().also { writeTo(it) }.readUtf8()
 
     override suspend fun users(
         query: String?,
@@ -816,6 +919,23 @@ class FakeMedVetApi : MedVetApi {
             validFrom = "2026-01-01",
             validUntil = "2026-12-31",
             active = true,
+        )
+
+        fun defaultEmailLog(
+            id: Int = 1,
+            status: String = "sent",
+            error: String? = null,
+        ) = EmailLogDto(
+            id = id,
+            createdById = 1,
+            toEmail = "cliente@medvet.local",
+            subject = "Documento",
+            body = "",
+            kind = "document",
+            status = status,
+            error = error,
+            sentAt = if (status == "sent") "2026-12-18T10:00:00Z" else null,
+            createdAt = "2026-12-18T10:00:00Z",
         )
     }
 }

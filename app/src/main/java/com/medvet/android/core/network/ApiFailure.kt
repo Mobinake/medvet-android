@@ -34,7 +34,11 @@ sealed class ApiFailure(message: String? = null, cause: Throwable? = null) : Exc
 
     class BadRequest(val detail: String? = null) : ApiFailure(detail ?: "Solicitud inválida")
 
-    class Server(val statusCode: Int, val detail: String? = null) : ApiFailure(detail ?: "Error $statusCode")
+    class Server(
+        val statusCode: Int,
+        val detail: String? = null,
+        val code: String? = null,
+    ) : ApiFailure(detail ?: "Error $statusCode")
 
     class Network(cause: Throwable) : ApiFailure("Sin conexión con el servidor", cause)
 }
@@ -61,7 +65,7 @@ private fun fromHttp(error: HttpException): ApiFailure {
         409 -> ApiFailure.Conflict(detail, code)
         422 -> ApiFailure.Validation(detail, code)
         429 -> ApiFailure.LockedOut(error.response()?.headers()?.get("Retry-After")?.toIntOrNull())
-        else -> ApiFailure.Server(error.code(), detail)
+        else -> ApiFailure.Server(error.code(), detail, code)
     }
 }
 

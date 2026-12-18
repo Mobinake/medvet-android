@@ -16,6 +16,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -35,7 +36,9 @@ import com.medvet.android.BuildConfig
 import com.medvet.android.R
 import com.medvet.android.core.platform.LanguageStore
 import com.medvet.android.domain.model.Permissions
+import com.medvet.android.domain.model.SmtpEncryption
 import com.medvet.android.domain.model.UserAccount
+import com.medvet.android.ui.messageRes
 import com.medvet.android.ui.messageText
 import kotlinx.coroutines.delay
 
@@ -57,14 +60,15 @@ fun SettingsScreen(
     onOpenInvoiceSeries: () -> Unit,
     onRestartOnboarding: () -> Unit,
     onOpenHelp: () -> Unit,
+    onOpenEmailHistory: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val activity = context as? Activity
 
-    LaunchedEffect(state.serverUrlSaved, state.clinicSaved, state.passwordSaved) {
-        if (state.serverUrlSaved || state.clinicSaved || state.passwordSaved) {
+    LaunchedEffect(state.serverUrlSaved, state.clinicSaved, state.smtpSaved, state.passwordSaved) {
+        if (state.serverUrlSaved || state.clinicSaved || state.smtpSaved || state.passwordSaved) {
             awaitSavedConfirmationVisible { viewModel.consumeFlags() }
         }
     }
@@ -108,6 +112,17 @@ fun SettingsScreen(
                 state = state,
                 onSave = viewModel::saveClinic,
             )
+            HorizontalDivider()
+            SmtpSection(
+                state = state,
+                onSave = viewModel::saveSmtp,
+                onTest = viewModel::testSmtp,
+            )
+        }
+
+        if (user.hasPermission(Permissions.CONFIG_VIEW_DOCUMENT)) {
+            HorizontalDivider()
+            EmailHistorySection(onOpen = onOpenEmailHistory)
         }
 
         // why: las series de facturacion se gestionan solo desde Ajustes y solo con permiso
@@ -285,6 +300,163 @@ private fun PasswordSection(
             Text(stringResource(R.string.settings_save))
         }
     }
+}
+
+@Composable
+private fun EmailHistorySection(onOpen: () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = stringResource(R.string.settings_email_history),
+            style = MaterialTheme.typography.titleMedium,
+        )
+        Button(onClick = onOpen) {
+            Text(stringResource(R.string.settings_email_history_open))
+        }
+    }
+}
+
+@Composable
+private fun SmtpSection(
+    state: SettingsUiState,
+    onSave: (String, String, String, String, String, String, String, Boolean) -> Unit,
+    onTest: (String?) -> Unit,
+) {
+    val config = state.clinic ?: return
+    var host by rememberSaveable(config) { mutableStateOf(config.smtpHost.orEmpty()) }
+    var port by rememberSaveable(config) { mutableStateOf(config.smtpPort?.toString().orEmpty()) }
+    var encryption by rememberSaveable(config) { mutableStateOf(config.smtpEncryption) }
+    var user by rememberSaveable(config) { mutableStateOf(config.smtpUser.orEmpty()) }
+    var password by rememberSaveable(config) { mutableStateOf("") }
+    var fromEmail by rememberSaveable(config) { mutableStateOf(config.smtpFromEmail.orEmpty()) }
+    var replyTo by rememberSaveable(config) { mutableStateOf(config.smtpReplyToEmail.orEmpty()) }
+    var clearPassword by rememberSaveable(config) { mutableStateOf(false) }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = stringResource(R.string.settings_smtp_section),
+            style = MaterialTheme.typography.titleMedium,
+        )
+        OutlinedTextField(
+            value = host,
+            onValueChange = { host = it },
+            label = { Text(stringResource(R.string.settings_smtp_host)) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = port,
+            onValueChange = { port = it.filter { ch -> ch.isDigit() }.take(5) },
+            label = { Text(stringResource(R.string.settings_smtp_port)) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Text(
+            text = stringResource(R.string.settings_smtp_encryption),
+            style = MaterialTheme.typography.labelLarge,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SmtpEncryption.ALL.forEach { option ->
+                FilterChip(
+                    selected = encryption == option,
+                    onClick = { encryption = option },
+                    label = { Text(stringResource(smtpEncryptionLabel(option))) },
+                )
+            }
+        }
+        OutlinedTextField(
+            value = user,
+            onValueChange = { user = it },
+            label = { Text(stringResource(R.string.settings_smtp_user)) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = password,
+            onValueChange = { password = it },
+            label = {
+                Text(
+                    stringResource(
+                        if (config.smtpPasswordConfigured) {
+                            R.string.settings_smtp_password_configured
+                        } else {
+                            R.string.settings_smtp_password
+                        },
+                    ),
+                )
+            },
+            singleLine = true,
+            visualTransformation = PasswordVisualTransformation(),
+            enabled = !clearPassword,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        if (config.smtpPasswordConfigured) {
+            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Text(
+                    text = stringResource(R.string.settings_smtp_clear_password),
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.weight(1f),
+                )
+                Switch(checked = clearPassword, onCheckedChange = { clearPassword = it })
+            }
+        }
+        OutlinedTextField(
+            value = fromEmail,
+            onValueChange = { fromEmail = it },
+            label = { Text(stringResource(R.string.settings_smtp_from)) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = replyTo,
+            onValueChange = { replyTo = it },
+            label = { Text(stringResource(R.string.settings_smtp_reply_to)) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        state.smtpErrorRes?.let { res ->
+            Text(text = stringResource(res), color = MaterialTheme.colorScheme.error)
+        }
+        state.smtpError?.let { error ->
+            Text(text = error.messageText(), color = MaterialTheme.colorScheme.error)
+        }
+        if (state.smtpSaved) {
+            Text(text = stringResource(R.string.settings_smtp_saved))
+        }
+        Button(
+            onClick = {
+                onSave(host, port, encryption, user, password, fromEmail, replyTo, clearPassword)
+            },
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(stringResource(R.string.settings_save))
+        }
+        Button(
+            onClick = { onTest(fromEmail.trim().ifBlank { null }) },
+            enabled = !state.smtpTesting,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(
+                stringResource(
+                    if (state.smtpTesting) R.string.settings_smtp_testing else R.string.settings_smtp_test,
+                ),
+            )
+        }
+        if (state.smtpTestPassed) {
+            Text(text = stringResource(R.string.settings_smtp_test_ok))
+        }
+        state.smtpTestErrorRes?.let { res ->
+            Text(text = stringResource(res), color = MaterialTheme.colorScheme.error)
+        }
+        state.smtpTestError?.let { error ->
+            Text(text = stringResource(error.messageRes()), color = MaterialTheme.colorScheme.error)
+        }
+    }
+}
+
+private fun smtpEncryptionLabel(encryption: String): Int = when (encryption) {
+    SmtpEncryption.STARTTLS -> R.string.settings_smtp_starttls
+    SmtpEncryption.TLS -> R.string.settings_smtp_tls
+    else -> R.string.settings_smtp_none
 }
 
 @Composable

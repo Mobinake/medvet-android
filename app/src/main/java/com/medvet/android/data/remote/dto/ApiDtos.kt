@@ -74,12 +74,23 @@ data class UserUpdateDto(
 @Serializable
 data class AdminPasswordDto(@SerialName("new_password") val newPassword: String)
 
+/**
+ * why: `smtp_password` viaja aparte de `smtp_password_configured`; el servidor nunca devuelve la
+ * contraseña, solo si hay una guardada — #144
+ */
 @Serializable
 data class ClinicConfigDto(
     @SerialName("currency_symbol") val currencySymbol: String,
     val pagination: Int,
     @SerialName("document_footer") val documentFooter: String,
     @SerialName("logo_url") val logoUrl: String? = null,
+    @SerialName("smtp_host") val smtpHost: String? = null,
+    @SerialName("smtp_port") val smtpPort: Int? = null,
+    @SerialName("smtp_encryption") val smtpEncryption: String = "none",
+    @SerialName("smtp_user") val smtpUser: String? = null,
+    @SerialName("smtp_password_configured") val smtpPasswordConfigured: Boolean = false,
+    @SerialName("smtp_from_email") val smtpFromEmail: String? = null,
+    @SerialName("smtp_reply_to_email") val smtpReplyToEmail: String? = null,
 )
 
 @Serializable
@@ -87,6 +98,21 @@ data class ClinicConfigUpdateDto(
     @SerialName("currency_symbol") val currencySymbol: String? = null,
     val pagination: Int? = null,
     @SerialName("document_footer") val documentFooter: String? = null,
+)
+
+/**
+ * PATCH exclusivo de los campos SMTP. Va separado de [ClinicConfigUpdateDto] para que guardar el
+ * pie o la moneda no mande `null` en `smtp_*` ni borre la configuración de correo — #144
+ */
+@Serializable
+data class SmtpConfigUpdateDto(
+    @SerialName("smtp_host") val smtpHost: String? = null,
+    @SerialName("smtp_port") val smtpPort: Int? = null,
+    @SerialName("smtp_encryption") val smtpEncryption: String = "none",
+    @SerialName("smtp_user") val smtpUser: String? = null,
+    @SerialName("smtp_password") val smtpPassword: String? = null,
+    @SerialName("smtp_from_email") val smtpFromEmail: String? = null,
+    @SerialName("smtp_reply_to_email") val smtpReplyToEmail: String? = null,
 )
 
 @Serializable

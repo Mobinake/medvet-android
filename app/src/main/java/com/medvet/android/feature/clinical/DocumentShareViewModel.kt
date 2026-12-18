@@ -4,6 +4,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.medvet.android.R
 import com.medvet.android.data.repository.ClinicalDocumentRepository
+import com.medvet.android.data.repository.EmailRepository
+import com.medvet.android.domain.model.EmailLog
+import com.medvet.android.ui.messageRes
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.io.File
 import javax.inject.Inject
@@ -16,6 +19,13 @@ import kotlinx.coroutines.launch
 data class DocumentShareState(
     val loading: Boolean = false,
     val file: File? = null,
+    val errorRes: Int? = null,
+)
+
+/** Estado del envío de un documento clínico como adjunto de correo. */
+data class EmailShareState(
+    val loading: Boolean = false,
+    val sent: Boolean = false,
     val errorRes: Int? = null,
 )
 
@@ -34,6 +44,7 @@ data class DocumentPreviewState(
 @HiltViewModel
 class DocumentShareViewModel @Inject constructor(
     private val documents: ClinicalDocumentRepository,
+    private val emails: EmailRepository,
 ) : ViewModel() {
     private val _state = MutableStateFlow(DocumentShareState())
     val state: StateFlow<DocumentShareState> = _state.asStateFlow()
@@ -41,12 +52,43 @@ class DocumentShareViewModel @Inject constructor(
     private val _preview = MutableStateFlow(DocumentPreviewState())
     val preview: StateFlow<DocumentPreviewState> = _preview.asStateFlow()
 
+    private val _emailReady = MutableStateFlow(false)
+    val emailReady: StateFlow<Boolean> = _emailReady.asStateFlow()
+
+    private val _email = MutableStateFlow(EmailShareState())
+    val email: StateFlow<EmailShareState> = _email.asStateFlow()
+
+    fun refreshEmailAvailability(animalLocalId: String) {
+        viewModelScope.launch {
+            _emailReady.value = documents.canEmail(animalLocalId)
+        }
+    }
+
     fun shareHistory(animalLocalId: String) = generate { documents.history(animalLocalId) }
 
     fun sharePrescription(consultationLocalId: String) =
         generate { documents.prescription(consultationLocalId) }
 
     fun shareExamRequest(examLocalId: String) = generate { documents.examRequest(examLocalId) }
+
+    fun emailHistory(animalLocalId: String) = sendEmail(
+        recipient = { documents.recipientEmailForAnimal(animalLocalId) },
+        generate = { documents.history(animalLocalId) },
+    )
+
+    fun emailPrescription(consultationLocalId: String) = sendEmail(
+        recipient = { documents.recipientEmailForConsultation(consultationLocalId) },
+        generate = { documents.prescription(consultationLocalId) },
+    )
+
+    fun emailExamRequest(examLocalId: String) = sendEmail(
+        recipient = { documents.recipientEmailForExam(examLocalId) },
+        generate = { documents.examRequest(examLocalId) },
+    )
+
+    fun consumeEmail() {
+        _email.value = EmailShareState()
+    }
 
     fun previewPrescription(consultationLocalId: String) =
         preview(DocumentPreviewRequest(DocumentKind.PRESCRIPTION, consultationLocalId))
@@ -87,6 +129,46 @@ class DocumentShareViewModel @Inject constructor(
             block().fold(
                 onSuccess = { file -> _state.value = DocumentShareState(file = file) },
                 onFailure = { _state.value = DocumentShareState(errorRes = R.string.document_share_error) },
+            )
+        }
+    }
+
+    private fun sendEmail(
+        recipient: suspend () -> String?,
+        generate: suspend () -> Result<File>,
+    ) {
+        if (_email.value.loading) return
+        _email.value = EmailShareState(loading = true)
+        viewModelScope.launch {
+            val toEmail = recipient()
+            if (toEmail.isNullOrBlank()) {
+                _email.value = EmailShareState(errorRes = R.string.email_no_recipient)
+                return@launch
+            }
+            generate().fold(
+                onSuccess = { file ->
+                    emails.send(
+                        toEmail = toEmail,
+                        subject = file.name,
+                        body = "",
+                        kind = EmailLog.KIND_DOCUMENT,
+                        attachment = file,
+                    ).fold(
+                        onSuccess = { log ->
+                            _email.value = if (log.isSent) {
+                                EmailShareState(sent = true)
+                            } else {
+                                EmailShareState(errorRes = R.string.email_send_failed)
+                            }
+                        },
+                        onFailure = { error ->
+                            _email.value = EmailShareState(errorRes = error.messageRes())
+                        },
+                    )
+                },
+                onFailure = {
+                    _email.value = EmailShareState(errorRes = R.string.document_share_error)
+                },
             )
         }
     }

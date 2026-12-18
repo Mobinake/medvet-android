@@ -56,6 +56,7 @@ fun RemindersScreen(
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val whatsappMissing = stringResource(R.string.reminders_whatsapp_missing)
+    val emailSubject = stringResource(R.string.reminders_email_subject)
 
     Box(modifier = Modifier.fillMaxSize()) {
         RefreshableContent(
@@ -146,6 +147,17 @@ fun RemindersScreen(
                         reminder = reminder,
                         opened = reminder.ownerId in state.openedOwnerIds,
                         canEditClients = canEditClients,
+                        canEmail = reminder.ownerId in state.emailReadyOwnerIds,
+                        emailSending = state.emailSendingOwnerId == reminder.ownerId,
+                        emailSent = state.emailSentOwnerId == reminder.ownerId,
+                        emailErrorRes = state.emailErrorRes,
+                        onSendEmail = {
+                            viewModel.sendReminderEmail(
+                                reminder = reminder,
+                                subject = emailSubject,
+                                body = reminder.message.ifBlank { reminder.lines.joinToString("\n") },
+                            )
+                        },
                         onOpenWhatsApp = {
                             if (openWhatsApp(context, reminder.waUrl)) {
                                 viewModel.markOpened(reminder.ownerId)
@@ -173,6 +185,11 @@ private fun ReminderCard(
     reminder: WhatsAppReminder,
     opened: Boolean,
     canEditClients: Boolean,
+    canEmail: Boolean,
+    emailSending: Boolean,
+    emailSent: Boolean,
+    emailErrorRes: Int?,
+    onSendEmail: () -> Unit,
     onOpenWhatsApp: () -> Unit,
     onEditClient: () -> Unit,
 ) {
@@ -256,6 +273,32 @@ private fun ReminderCard(
                 enabled = reminder.hasPhone,
             ) {
                 Text(stringResource(R.string.reminders_open_whatsapp))
+            }
+            if (canEmail) {
+                Button(
+                    onClick = onSendEmail,
+                    enabled = !emailSending,
+                ) {
+                    Text(
+                        stringResource(
+                            if (emailSending) R.string.email_sending else R.string.email_send_action,
+                        ),
+                    )
+                }
+                if (emailSent) {
+                    Text(
+                        stringResource(R.string.email_sent),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                emailErrorRes?.let { res ->
+                    Text(
+                        stringResource(res),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
             }
             if (!reminder.hasPhone && canEditClients) {
                 TextButton(onClick = onEditClient) {
