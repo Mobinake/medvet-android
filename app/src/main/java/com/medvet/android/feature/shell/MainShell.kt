@@ -42,6 +42,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -206,7 +208,9 @@ fun MainShell(
                             text = stringResource(group.group.labelRes),
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .padding(horizontal = 24.dp, vertical = 8.dp)
+                                .semantics { heading() },
                         )
                         group.sections.forEach { section ->
                             NavigationDrawerItem(
@@ -214,7 +218,7 @@ fun MainShell(
                                 icon = {
                                     Icon(
                                         imageVector = section.icon(),
-                                        contentDescription = stringResource(section.labelRes),
+                                        contentDescription = null,
                                     )
                                 },
                                 selected = section == selected,
@@ -293,7 +297,7 @@ fun MainShell(
                                 icon = {
                                     Icon(
                                         imageVector = section.icon(),
-                                        contentDescription = stringResource(section.labelRes),
+                                        contentDescription = null,
                                     )
                                 },
                                 label = {

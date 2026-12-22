@@ -647,9 +647,11 @@
     <string name="stock_error_invalid_date">Ingresá la fecha como AAAA-MM-DD.</string>
     <string name="stock_alerts_title">Alertas de stock</string>
     <string name="stock_alerts_low">Bajo mínimo</string>
+    <string name="stock_alerts_expired">Vencidos</string>
     <string name="stock_alerts_expiring">Vencen en menos de 30 días</string>
     <string name="stock_alerts_empty">Sin alertas de stock.</string>
     <string name="stock_alerts_days_left">Vence en %1$d días</string>
+    <string name="stock_alerts_days_left_date">Vence en %1$d días (%2$s)</string>
     <string name="stock_alerts_expired_days">Vencido hace %1$d días</string>
     <string name="stock_alerts_expires_today">Vence hoy</string>
     <string name="stock_barcode_label">Código: %1$s</string>

@@ -35,6 +35,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -95,7 +96,9 @@ fun DashboardScreen(
                     Text(
                         text = stringResource(R.string.home_title),
                         style = MaterialTheme.typography.headlineSmall,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .semantics { heading() },
                     )
                     TextButton(
                         onClick = onOpenHelp,
@@ -210,6 +213,7 @@ fun DashboardScreen(
                     Text(
                         text = stringResource(R.string.dashboard_next),
                         style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.semantics { heading() },
                     )
                 }
                 if (state.next.isEmpty()) {
@@ -408,6 +412,7 @@ private fun QuickActions(
             text = stringResource(R.string.dashboard_quick_actions),
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.semantics { heading() },
         )
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
