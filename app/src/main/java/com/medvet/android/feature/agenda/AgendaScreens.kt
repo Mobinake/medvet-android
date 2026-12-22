@@ -40,6 +40,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -379,6 +381,7 @@ fun AgendaScreen(
                     style = MaterialTheme.typography.titleMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.semantics { heading() },
                 )
                 TextButton(onClick = { viewModel.shift(1) }) {
                     Text(stringResource(R.string.agenda_next))
@@ -422,7 +425,9 @@ fun AgendaScreen(
                             Text(
                                 formatAgendaDayHeader(group.date),
                                 style = MaterialTheme.typography.titleSmall,
-                                modifier = Modifier.padding(top = 8.dp),
+                                modifier = Modifier
+                                    .padding(top = 8.dp)
+                                    .semantics { heading() },
                             )
                         }
                         items(group.items, key = { it.localId }) { appointment ->
@@ -678,7 +683,11 @@ fun AppointmentDetailScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(stringResource(R.string.appointment_detail), style = MaterialTheme.typography.titleLarge)
+        Text(
+            text = stringResource(R.string.appointment_detail),
+            style = MaterialTheme.typography.titleLarge,
+            modifier = Modifier.semantics { heading() },
+        )
         if (appointment == null) {
             Text(stringResource(R.string.agenda_empty))
         } else {
@@ -1069,6 +1078,7 @@ fun AppointmentFormScreen(
                 if (state.localId == null) R.string.appointment_new else R.string.appointment_edit,
             ),
             style = MaterialTheme.typography.titleLarge,
+            modifier = Modifier.semantics { heading() },
         )
         if (animals.isEmpty()) {
             Text(stringResource(R.string.agenda_empty))

@@ -29,6 +29,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -148,6 +150,7 @@ private fun HelpSection(onOpen: () -> Unit) {
         Text(
             text = stringResource(R.string.settings_help),
             style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.semantics { heading() },
         )
         Button(onClick = onOpen) {
             Text(stringResource(R.string.help_open))
@@ -161,6 +164,7 @@ private fun OnboardingSection(onRestart: () -> Unit) {
         Text(
             text = stringResource(R.string.settings_onboarding),
             style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.semantics { heading() },
         )
         Button(onClick = onRestart) {
             Text(stringResource(R.string.onboarding_restart))
@@ -174,6 +178,7 @@ private fun InvoiceSeriesSection(onOpen: () -> Unit) {
         Text(
             text = stringResource(R.string.settings_invoicing_series),
             style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.semantics { heading() },
         )
         Button(onClick = onOpen) {
             Text(stringResource(R.string.invoicing_series_title))
@@ -187,7 +192,11 @@ private fun LanguageSection(activity: Activity?) {
     var language by rememberSaveable { mutableStateOf(LanguageStore.read(context)) }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(text = stringResource(R.string.settings_language), style = MaterialTheme.typography.titleMedium)
+        Text(
+            text = stringResource(R.string.settings_language),
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.semantics { heading() },
+        )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             LanguageStore.supported.forEach { tag ->
                 FilterChip(
@@ -272,7 +281,11 @@ private fun PasswordSection(
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(text = stringResource(R.string.settings_password), style = MaterialTheme.typography.titleMedium)
+        Text(
+            text = stringResource(R.string.settings_password),
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.semantics { heading() },
+        )
         OutlinedTextField(
             value = current,
             onValueChange = { current = it },
@@ -310,6 +323,7 @@ private fun EmailHistorySection(onOpen: () -> Unit) {
         Text(
             text = stringResource(R.string.settings_email_history),
             style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.semantics { heading() },
         )
         Button(onClick = onOpen) {
             Text(stringResource(R.string.settings_email_history_open))
@@ -337,6 +351,7 @@ private fun SmtpSection(
         Text(
             text = stringResource(R.string.settings_smtp_section),
             style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.semantics { heading() },
         )
         OutlinedTextField(
             value = host,
@@ -486,7 +501,11 @@ private fun ClinicSection(
         var bankAlias by rememberSaveable(config) { mutableStateOf(profile.bankAlias) }
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(text = stringResource(R.string.settings_clinic), style = MaterialTheme.typography.titleMedium)
+            Text(
+                text = stringResource(R.string.settings_clinic),
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.semantics { heading() },
+            )
             OutlinedTextField(
                 value = currency,
                 onValueChange = { currency = it },
@@ -510,6 +529,7 @@ private fun ClinicSection(
             Text(
                 text = stringResource(R.string.settings_clinic_profile),
                 style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.semantics { heading() },
             )
             ClinicField(commercialName, { commercialName = it }, R.string.settings_commercial_name)
             ClinicField(legalName, { legalName = it }, R.string.settings_legal_name)
@@ -521,6 +541,7 @@ private fun ClinicSection(
             Text(
                 text = stringResource(R.string.settings_bank_details),
                 style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.semantics { heading() },
             )
             ClinicField(bankName, { bankName = it }, R.string.settings_bank_name)
             ClinicField(bankAccountName, { bankAccountName = it }, R.string.settings_bank_account_name)
