@@ -40,6 +40,17 @@
     <string name="nav_group_account">Cuenta / Ayuda</string>
     <string name="forbidden_back_home">Volver al inicio</string>
     <string name="client_detail_title">Detalle del cliente</string>
+    <string name="client_services_empty">No hay servicios registrados para este cliente.</string>
+    <string name="client_services_clinical_forbidden">Sin permiso para ver el historial clínico.</string>
+    <string name="client_service_lot">Lote %1$s</string>
+    <string name="client_service_booster">Refuerzo %1$s</string>
+    <string name="client_delete_title">Eliminar cliente</string>
+    <string name="client_delete_verify_error">No se pudo verificar el cliente.</string>
+    <plurals name="client_delete_has_animals">
+        <item quantity="one">No se puede eliminar: el cliente tiene %d animal.</item>
+        <item quantity="other">No se puede eliminar: el cliente tiene %d animales.</item>
+    </plurals>
+    <string name="client_delete_confirm">¿Eliminar este cliente?</string>
     <string name="animal_detail_title">Detalle del animal</string>
     <string name="fab_new_client">Nuevo cliente</string>
     <string name="fab_new_animal">Nuevo animal</string>
@@ -252,7 +263,14 @@
     <string name="reminders_empty">No hay recordatorios para estos filtros.</string>
     <string name="reminders_phone_available">Teléfono: %1$s</string>
     <string name="reminders_phone_missing">Sin teléfono</string>
-    <string name="reminders_badges">%1$d refuerzos · %2$d impagos</string>
+    <plurals name="reminders_booster_count">
+        <item quantity="one">%d refuerzo</item>
+        <item quantity="other">%d refuerzos</item>
+    </plurals>
+    <plurals name="reminders_unpaid_count">
+        <item quantity="one">%d impago</item>
+        <item quantity="other">%d impagos</item>
+    </plurals>
     <string name="reminders_open_whatsapp">Abrir WhatsApp</string>
     <string name="reminders_whatsapp_missing">No hay ninguna app para abrir WhatsApp.</string>
     <string name="reminders_preview_show">Ver mensaje</string>

@@ -40,6 +40,17 @@
     <string name="nav_group_account">Conta / Ajuda</string>
     <string name="forbidden_back_home">Voltar ao início</string>
     <string name="client_detail_title">Detalhe do cliente</string>
+    <string name="client_services_empty">Não há serviços registrados para este cliente.</string>
+    <string name="client_services_clinical_forbidden">Sem permissão para ver o histórico clínico.</string>
+    <string name="client_service_lot">Lote %1$s</string>
+    <string name="client_service_booster">Reforço %1$s</string>
+    <string name="client_delete_title">Excluir cliente</string>
+    <string name="client_delete_verify_error">Não foi possível verificar o cliente.</string>
+    <plurals name="client_delete_has_animals">
+        <item quantity="one">Não é possível excluir: o cliente tem %d animal.</item>
+        <item quantity="other">Não é possível excluir: o cliente tem %d animais.</item>
+    </plurals>
+    <string name="client_delete_confirm">Excluir este cliente?</string>
     <string name="animal_detail_title">Detalhe do animal</string>
     <string name="fab_new_client">Novo cliente</string>
     <string name="fab_new_animal">Novo animal</string>
@@ -252,7 +263,14 @@
     <string name="reminders_empty">Não há lembretes para estes filtros.</string>
     <string name="reminders_phone_available">Telefone: %1$s</string>
     <string name="reminders_phone_missing">Sem telefone</string>
-    <string name="reminders_badges">%1$d reforços · %2$d inadimplências</string>
+    <plurals name="reminders_booster_count">
+        <item quantity="one">%d reforço</item>
+        <item quantity="other">%d reforços</item>
+    </plurals>
+    <plurals name="reminders_unpaid_count">
+        <item quantity="one">%d pendente</item>
+        <item quantity="other">%d pendentes</item>
+    </plurals>
     <string name="reminders_open_whatsapp">Abrir WhatsApp</string>
     <string name="reminders_whatsapp_missing">Não há nenhum app para abrir o WhatsApp.</string>
     <string name="reminders_preview_show">Ver mensagem</string>
@@ -555,13 +573,13 @@
     <string name="notification_sync_text">%1$d operação(ões) ficaram com erro; revise a fila de sincronização.</string>
     <string name="notification_sync_failed_text">A última tentativa de sincronização falhou.</string>
     <!-- Stock (contrato 2.14) — #16 -->
-    <string name="nav_stock">Stock</string>
+    <string name="nav_stock">Estoque</string>
     <string name="stock_title">Catálogo</string>
     <string name="stock_search_hint">Pesquisar por nome, categoria ou código</string>
     <string name="stock_all_categories">Todas</string>
     <string name="stock_empty">Nenhum produto corresponde.</string>
     <string name="stock_low_badge">Abaixo do mínimo</string>
-    <string name="stock_low_count">%1$d com stock baixo</string>
+    <string name="stock_low_count">%1$d com estoque baixo</string>
     <string name="stock_new">Novo produto</string>
     <string name="stock_alerts">Alertas</string>
     <string name="stock_refresh">Atualizar</string>
@@ -574,11 +592,11 @@
     <string name="stock_field_description">Descrição</string>
     <string name="stock_field_cost">Preço de custo</string>
     <string name="stock_field_sale">Preço de venda</string>
-    <string name="stock_field_min_stock">Stock mínimo</string>
-    <string name="stock_field_initial_stock">Stock inicial</string>
+    <string name="stock_field_min_stock">Estoque mínimo</string>
+    <string name="stock_field_initial_stock">Estoque inicial</string>
     <string name="stock_field_barcode">Código de barras</string>
     <string name="stock_field_is_medication">É medicamento</string>
-    <string name="stock_stock_readonly">O stock só muda com movimentos. Use «Registrar movimento».</string>
+    <string name="stock_stock_readonly">O estoque só muda com movimentos. Use «Registrar movimento».</string>
     <string name="stock_save">Salvar</string>
     <string name="stock_cancel">Cancelar</string>
     <string name="stock_saving">Salvando…</string>
@@ -594,13 +612,13 @@
     <string name="stock_detail_lot">Lote %1$s</string>
     <string name="stock_detail_expiry">Vence %1$s</string>
     <string name="stock_detail_expired">Vencido</string>
-    <string name="stock_detail_stock">Stock: %1$s %2$s</string>
+    <string name="stock_detail_stock">Estoque: %1$s %2$s</string>
     <string name="stock_detail_min">Mínimo: %1$s</string>
     <string name="stock_detail_new_movement">Registrar movimento</string>
     <string name="stock_detail_edit">Editar</string>
     <string name="stock_detail_deactivate">Desativar</string>
     <string name="stock_detail_deactivated">Produto desativado.</string>
-    <string name="stock_movement_title">Movimento de stock</string>
+    <string name="stock_movement_title">Movimento de estoque</string>
     <string name="stock_movement_type">Tipo</string>
     <string name="stock_movement_entry">Entrada</string>
     <string name="stock_movement_sale">Venda</string>
@@ -622,15 +640,15 @@
     <string name="stock_error_adjustment_zero">Um ajuste não pode ser zero.</string>
     <string name="stock_error_quantity_invalid">Informe uma quantidade válida.</string>
     <string name="stock_error_lot_required_local">Este produto usa lotes: informe o número do lote.</string>
-    <string name="stock_error_insufficient_stock">Stock insuficiente.</string>
+    <string name="stock_error_insufficient_stock">Estoque insuficiente.</string>
     <string name="stock_error_lot_required">O produto usa lotes: informe o número do lote.</string>
     <string name="stock_error_invalid_movement">O movimento não é válido para esse tipo.</string>
-    <string name="stock_error_offline">Sem conexão: o stock só é alterado on-line e não foi salvo.</string>
+    <string name="stock_error_offline">Sem conexão: o estoque só é alterado on-line e não foi salvo.</string>
     <string name="stock_error_invalid_date">Informe a data como AAAA-MM-DD.</string>
-    <string name="stock_alerts_title">Alertas de stock</string>
+    <string name="stock_alerts_title">Alertas de estoque</string>
     <string name="stock_alerts_low">Abaixo do mínimo</string>
     <string name="stock_alerts_expiring">Vencem em menos de 30 dias</string>
-    <string name="stock_alerts_empty">Sem alertas de stock.</string>
+    <string name="stock_alerts_empty">Sem alertas de estoque.</string>
     <string name="stock_alerts_days_left">Vence em %1$d dias</string>
     <string name="stock_alerts_expired_days">Vencido há %1$d dias</string>
     <string name="stock_alerts_expires_today">Vence hoje</string>
@@ -770,8 +788,8 @@
     <string name="error_form_exam_names">Escolha pelo menos um exame.</string>
     <string name="error_form_exam_quick">Preencha nome e categoria do novo exame.</string>
     <string name="stock_price_label">Venda: %1$s</string>
-    <string name="stock_movement_preview">Stock: %1$s -> %2$s</string>
-    <string name="stock_movement_below_min_warning">Fica abaixo do stock mínimo (%1$s).</string>
+    <string name="stock_movement_preview">Estoque: %1$s -> %2$s</string>
+    <string name="stock_movement_below_min_warning">Fica abaixo do estoque mínimo (%1$s).</string>
     <string name="stock_detail_fifo_first">Primeiro lote FIFO</string>
     <string name="stock_detail_expiring_badge">Prestes a vencer</string>
     <string name="stock_alerts_new_entry">+ Entrada</string>
