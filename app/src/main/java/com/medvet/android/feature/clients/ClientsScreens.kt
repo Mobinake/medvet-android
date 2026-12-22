@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -70,6 +71,8 @@ import com.medvet.android.feature.clinical.timelineKindLabel
 import com.medvet.android.ui.DiscardChangesHandler
 import com.medvet.android.ui.FormTextField
 import com.medvet.android.ui.RefreshableContent
+import com.medvet.android.ui.theme.MedVetPreviews
+import com.medvet.android.ui.theme.MedVetTheme
 import com.medvet.android.ui.openExternalUri
 import com.medvet.android.ui.phoneDigits
 import com.medvet.android.ui.telUri
@@ -808,13 +811,28 @@ fun ClientDetailScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        if (canEdit && client != null) {
-            TextButton(onClick = { onEdit(client.localId) }) {
-                Text(stringResource(R.string.users_edit))
-            }
-        }
         client?.let {
-            Text(it.name, style = MaterialTheme.typography.titleLarge)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = it.name,
+                    style = MaterialTheme.typography.titleLarge,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (canEdit) {
+                    TextButton(
+                        onClick = { onEdit(it.localId) },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Text(stringResource(R.string.users_edit))
+                    }
+                }
+            }
             val phone = it.cellphone.ifBlank { it.phone }
             QuickContactActions(
                 phone = phone,
@@ -1119,6 +1137,51 @@ private fun ClientServiceCard(
                         },
                     )
                 }
+            }
+        }
+    }
+}
+
+@MedVetPreviews
+@Composable
+private fun ClientServiceCardPreview() {
+    MedVetTheme {
+        Surface {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ClientServiceCard(
+                    service = ClientServiceRow(
+                        kind = "vaccine",
+                        localId = "prev-1",
+                        animalLocalId = "a-1",
+                        animalName = "Luna",
+                        date = "2026-12-22",
+                        title = "Vacuna antirrábica",
+                        lot = "LOT-4821",
+                        boosterDate = "2027-12-22",
+                        serviceCost = "120000",
+                        paid = true,
+                    ),
+                    canOpenAnimal = true,
+                    onOpen = {},
+                )
+                ClientServiceCard(
+                    service = ClientServiceRow(
+                        kind = "consultation",
+                        localId = "prev-2",
+                        animalLocalId = "a-2",
+                        animalName = "Toby",
+                        date = "2026-12-20",
+                        title = "Control general",
+                        serviceCost = "180000",
+                        paid = false,
+                        syncStatus = SyncStatus.PENDING_CREATE.name,
+                    ),
+                    canOpenAnimal = true,
+                    onOpen = {},
+                )
             }
         }
     }

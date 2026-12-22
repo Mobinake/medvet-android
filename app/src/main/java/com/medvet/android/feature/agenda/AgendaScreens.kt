@@ -60,6 +60,7 @@ import com.medvet.android.core.sync.SyncWindow
 import com.medvet.android.data.local.AnimalEntity
 import com.medvet.android.data.local.AppointmentEntity
 import com.medvet.android.data.local.ClientEntity
+import com.medvet.android.data.local.SyncStatus
 import com.medvet.android.data.repository.AnimalRepository
 import com.medvet.android.data.repository.AppointmentDraft
 import com.medvet.android.data.repository.AppointmentRepository
@@ -82,6 +83,8 @@ import com.medvet.android.ui.appointmentTimeLabel
 import com.medvet.android.ui.appointmentTimeRangeLabel
 import com.medvet.android.ui.messageRes
 import com.medvet.android.ui.messageText
+import com.medvet.android.ui.theme.MedVetPreviews
+import com.medvet.android.ui.theme.MedVetTheme
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.Clock
 import java.time.DayOfWeek
@@ -568,6 +571,45 @@ private fun AgendaCard(
                     TextButton(onClick = onRetry) {
                         Text(stringResource(R.string.retry))
                     }
+                }
+            }
+        }
+    }
+}
+
+@MedVetPreviews
+@Composable
+private fun AgendaCardPreview() {
+    val statuses = listOf(
+        AppointmentStatus.PENDING,
+        AppointmentStatus.CONFIRMED,
+        AppointmentStatus.IN_CONSULTATION,
+        AppointmentStatus.ATTENDED,
+    )
+    MedVetTheme {
+        Surface {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                statuses.forEachIndexed { index, status ->
+                    AgendaCard(
+                        appointment = AppointmentEntity(
+                            localId = "prev-$index",
+                            animalLocalId = "a-$index",
+                            consultationTypeName = "Consulta general",
+                            startAt = 1_766_401_200_000L + index * 3_600_000L,
+                            endAt = 1_766_403_000_000L + index * 3_600_000L,
+                            status = status,
+                            syncStatus = SyncStatus.SYNCED,
+                        ),
+                        animalName = "Luna",
+                        ownerName = "Diego Armando Paredes",
+                        syncError = null,
+                        canRetry = false,
+                        onOpen = {},
+                        onRetry = {},
+                    )
                 }
             }
         }
