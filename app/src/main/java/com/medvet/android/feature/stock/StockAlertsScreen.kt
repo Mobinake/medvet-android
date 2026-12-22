@@ -41,14 +41,9 @@ fun StockAlertsScreen(
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.End,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = stringResource(R.string.stock_alerts_title),
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.weight(1f),
-            )
             TextButton(onClick = viewModel::refresh, enabled = !state.refreshing) {
                 Text(stringResource(R.string.stock_refresh))
             }

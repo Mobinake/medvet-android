@@ -383,7 +383,6 @@ fun ExamFormScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(stringResource(R.string.clinical_new_exam), style = MaterialTheme.typography.titleLarge)
         DateField(
             label = stringResource(R.string.field_date),
             value = state.date,

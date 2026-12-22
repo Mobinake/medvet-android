@@ -94,15 +94,11 @@ fun TemplatesScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                text = stringResource(R.string.templates_title),
-                style = MaterialTheme.typography.titleMedium,
-            )
-            if (canAdd) {
+        if (canAdd) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
                 Button(onClick = { openEditor(null) }) {
                     Text(stringResource(R.string.templates_new))
                 }
