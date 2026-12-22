@@ -3,6 +3,7 @@ package com.medvet.android.feature.shell
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -41,6 +42,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -120,6 +122,8 @@ fun MainShell(
     val bottom = remember(user) { bottomSections(user) }
     val currentEntry by navController.currentBackStackEntryAsState()
     val selected = currentEntry.currentSection()
+    val bottomSelected = selectedBottomSection(selected, bottom)
+    val showBottomBar = currentEntry.isTopLevelDestination() && bottom.isNotEmpty()
     val onboarding by onboardingViewModel.state.collectAsStateWithLifecycle()
     val syncState by syncStatusViewModel.uiState.collectAsStateWithLifecycle()
     var showSyncSheet by rememberSaveable { mutableStateOf(false) }
@@ -232,7 +236,13 @@ fun MainShell(
                 Column {
                     TopAppBar(
                         title = {
-                            Text(stringResource(currentEntry.contextTitleRes() ?: selected.labelRes))
+                            Text(
+                                text = stringResource(
+                                    currentEntry.contextTitleRes() ?: selected?.labelRes ?: R.string.nav_home,
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         },
                         navigationIcon = {
                             if (currentEntry.isTopLevelDestination()) {
@@ -273,19 +283,28 @@ fun MainShell(
                 }
             },
             bottomBar = {
-                NavigationBar {
-                    bottom.forEach { section ->
-                        NavigationBarItem(
-                            selected = section == selected,
-                            onClick = { openSection(section) },
-                            icon = {
-                                Icon(
-                                    imageVector = section.icon(),
-                                    contentDescription = stringResource(section.labelRes),
-                                )
-                            },
-                            label = { Text(stringResource(section.labelRes)) },
-                        )
+                // why: ocultar la barra inferior en formularios y pantallas secundarias recupera ~80dp bajo IME — #226
+                if (showBottomBar) {
+                    NavigationBar {
+                        bottom.forEach { section ->
+                            NavigationBarItem(
+                                selected = section == bottomSelected,
+                                onClick = { openSection(section) },
+                                icon = {
+                                    Icon(
+                                        imageVector = section.icon(),
+                                        contentDescription = stringResource(section.labelRes),
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        text = stringResource(section.labelRes),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
+                            )
+                        }
                     }
                 }
             },
@@ -293,7 +312,10 @@ fun MainShell(
             NavHost(
                 navController = navController,
                 startDestination = HomeRoute,
-                modifier = Modifier.padding(innerPadding),
+                // why: evita doble padding inferior al combinar Scaffold con imePadding() en formularios — #226
+                modifier = Modifier
+                    .padding(innerPadding)
+                    .consumeWindowInsets(innerPadding),
             ) {
                 composable<HomeRoute> {
                     DashboardScreen(
@@ -920,7 +942,12 @@ private fun NavBackStackEntry?.contextTitleRes(): Int? {
     }
 }
 
-private fun NavBackStackEntry?.currentSection(): NavSection {
+internal fun selectedBottomSection(
+    current: NavSection?,
+    bottom: List<NavSection>,
+): NavSection? = current?.takeIf { it in bottom }
+
+private fun NavBackStackEntry?.currentSection(): NavSection? {
     val entry = this ?: return NavSection.HOME
     return when {
         entry.destination.hasRoute<HomeRoute>() -> NavSection.HOME
@@ -955,7 +982,8 @@ private fun NavBackStackEntry?.currentSection(): NavSection {
             entry.destination.hasRoute<InvoiceSeriesRoute>() ||
             entry.destination.hasRoute<EmailHistoryRoute>() -> NavSection.SETTINGS
         entry.destination.hasRoute<HelpRoute>() -> NavSection.HELP
-        else -> NavSection.PROFILE
+        entry.destination.hasRoute<ProfileRoute>() -> NavSection.PROFILE
+        else -> null
     }
 }
 

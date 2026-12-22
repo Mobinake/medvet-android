@@ -5,6 +5,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -42,6 +43,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.SavedStateHandle
@@ -507,7 +509,10 @@ fun ClientsScreen(
             if (state.clients.isEmpty()) {
                 Text(stringResource(R.string.empty_list))
             }
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyColumn(
+                contentPadding = PaddingValues(bottom = if (canAdd) 88.dp else 0.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 items(state.clients, key = { it.client.localId }) { item ->
                     Card(
                         modifier = Modifier
@@ -872,12 +877,24 @@ fun ClientDetailScreen(
                     Tab(
                         selected = activeTab == 0,
                         onClick = { viewModel.selectTab(0) },
-                        text = { Text(stringResource(R.string.nav_animals)) },
+                        text = {
+                            Text(
+                                text = stringResource(R.string.nav_animals),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
                     )
                     Tab(
                         selected = activeTab == 1,
                         onClick = { viewModel.selectTab(1) },
-                        text = { Text(stringResource(R.string.payment_detail_services)) },
+                        text = {
+                            Text(
+                                text = stringResource(R.string.payment_detail_services),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
                     )
                 }
             } else {

@@ -244,7 +244,6 @@ fun VaccineFormScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(stringResource(R.string.clinical_new_vaccine), style = MaterialTheme.typography.titleLarge)
         Selector(
             label = "${stringResource(R.string.clinical_vaccine_type)} *",
             options = types.map { it.id.toString() to it.name },

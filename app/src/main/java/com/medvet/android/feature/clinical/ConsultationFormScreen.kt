@@ -303,12 +303,12 @@ fun ConsultationFormScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(
-            stringResource(
-                if (state.fromAppointment) R.string.clinical_attend_appointment else R.string.clinical_new_consultation,
-            ),
-            style = MaterialTheme.typography.titleLarge,
-        )
+        if (state.fromAppointment) {
+            Text(
+                stringResource(R.string.clinical_attend_appointment),
+                style = MaterialTheme.typography.titleMedium,
+            )
+        }
         SectionTitle(stringResource(R.string.clinical_section_data))
         Selector(
             label = "${stringResource(R.string.field_consultation_type)} *",
