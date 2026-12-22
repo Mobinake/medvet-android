@@ -1,6 +1,7 @@
 package com.medvet.android.feature.auth
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -9,19 +10,23 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.outlined.Pets
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -62,6 +67,20 @@ fun LoginScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.primaryContainer,
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            modifier = Modifier.size(72.dp),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Outlined.Pets,
+                    contentDescription = null,
+                    modifier = Modifier.size(36.dp),
+                )
+            }
+        }
         Text(
             text = stringResource(R.string.login_title),
             style = MaterialTheme.typography.headlineLarge,
@@ -141,6 +160,7 @@ fun LoginScreen(
                     modifier = Modifier
                         .padding(end = 12.dp)
                         .size(18.dp),
+                    color = MaterialTheme.colorScheme.onPrimary,
                     strokeWidth = 2.dp,
                 )
                 Text(stringResource(R.string.login_in_progress))
@@ -157,7 +177,6 @@ fun LoginScreen(
 
         if (BuildConfig.DEBUG) {
             HorizontalDivider()
-            Text(stringResource(R.string.settings_server), style = MaterialTheme.typography.titleSmall)
             OutlinedTextField(
                 value = state.serverUrl,
                 onValueChange = viewModel::onServerUrlChange,
@@ -172,7 +191,7 @@ fun LoginScreen(
             if (state.hostChanged) {
                 Text(stringResource(R.string.login_host_changed))
             }
-            Button(onClick = viewModel::saveServerUrl, modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(onClick = viewModel::saveServerUrl, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.settings_server_save))
             }
         }

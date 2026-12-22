@@ -1,5 +1,6 @@
 package com.medvet.android.feature.clinical
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -28,6 +29,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -295,6 +298,7 @@ fun ConsultationFormScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val types by viewModel.types.collectAsStateWithLifecycle()
     val fieldError = state.errorRes?.let { stringResource(it) } ?: state.error
+    val haptics = LocalHapticFeedback.current
 
     DiscardChangesHandler(dirty = state.dirty, onDiscard = onDone)
 
@@ -447,7 +451,10 @@ fun ConsultationFormScreen(
         }
 
         Button(
-            onClick = { viewModel.save(onDone) },
+            onClick = {
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                viewModel.save(onDone)
+            },
             enabled = !state.saving,
             modifier = Modifier.fillMaxWidth(),
         ) {
@@ -490,7 +497,11 @@ private fun AccordionSection(
     content: @Composable () -> Unit,
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .animateContentSize(),
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
