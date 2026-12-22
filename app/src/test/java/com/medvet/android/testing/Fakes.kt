@@ -117,6 +117,7 @@ import com.medvet.android.data.local.ExamEntity
 import com.medvet.android.data.local.ExamNameEntity
 import com.medvet.android.data.local.ExamNameRefEntity
 import com.medvet.android.data.local.TimelineDao
+import com.medvet.android.data.local.ClientServiceRow
 import com.medvet.android.data.local.TimelineRow
 import com.medvet.android.data.local.VaccineDao
 import com.medvet.android.data.local.VaccineEntity
@@ -1579,9 +1580,16 @@ class FakeExamDao : ExamDao {
 
 class FakeTimelineDao : TimelineDao {
     val rows = mutableListOf<TimelineRow>()
+    val clientServices = MutableStateFlow<Map<String, List<ClientServiceRow>>>(emptyMap())
 
     override fun observeTimeline(animalLocalId: String): Flow<List<TimelineRow>> =
         flowOf(rows.sortedWith(compareByDescending<TimelineRow> { it.date }.thenByDescending { it.serverId ?: -1 }))
+
+    override fun observeClientServices(ownerLocalId: String): Flow<List<ClientServiceRow>> =
+        clientServices.map { byOwner ->
+            byOwner[ownerLocalId].orEmpty()
+                .sortedWith(compareByDescending<ClientServiceRow> { it.date }.thenByDescending { it.serverId ?: -1 })
+        }
 }
 
 class FakePaymentDao : PaymentDao {

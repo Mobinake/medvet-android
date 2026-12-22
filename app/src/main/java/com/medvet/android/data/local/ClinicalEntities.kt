@@ -222,6 +222,21 @@ data class TimelineRow(
     val syncStatus: String = "SYNCED",
 )
 
+/** Servicio clinico asociado a un animal del cliente para la pestaña Servicios. */
+data class ClientServiceRow(
+    val kind: String,
+    val localId: String,
+    val serverId: Int? = null,
+    val animalLocalId: String,
+    val animalName: String,
+    val date: String,
+    val title: String = "",
+    val detail: String = "",
+    val serviceCost: String? = null,
+    val paid: Boolean = false,
+    val syncStatus: String = "SYNCED",
+)
+
 fun ConsultationEntity.toService() = ServiceEntity(
     localId = localId,
     serverId = serverId,

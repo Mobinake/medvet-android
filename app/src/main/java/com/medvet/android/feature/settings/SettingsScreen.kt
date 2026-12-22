@@ -199,7 +199,7 @@ private fun LanguageSection(activity: Activity?) {
                             activity?.recreate()
                         }
                     },
-                    label = { Text(tag) },
+                    label = { Text(LanguageStore.displayName(tag)) },
                 )
             }
         }

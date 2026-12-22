@@ -35,6 +35,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -231,12 +232,18 @@ private fun ReminderCard(
                     MaterialTheme.colorScheme.error
                 },
             )
+            val boostersLabel = pluralStringResource(
+                R.plurals.reminders_booster_count,
+                reminder.boosters,
+                reminder.boosters,
+            )
+            val unpaidLabel = pluralStringResource(
+                R.plurals.reminders_unpaid_count,
+                reminder.unpaid,
+                reminder.unpaid,
+            )
             Text(
-                text = stringResource(
-                    R.string.reminders_badges,
-                    reminder.boosters,
-                    reminder.unpaid,
-                ),
+                text = "$boostersLabel · $unpaidLabel",
                 style = MaterialTheme.typography.bodySmall,
             )
             reminder.lines.forEach { line ->

@@ -4,7 +4,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -175,46 +177,52 @@ fun MainShell(
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
-            ModalDrawerSheet(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-            ) {
-                Column(modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp)) {
-                    Text(
-                        text = user.fullName.ifBlank { user.username },
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                    Text(
-                        text = stringResource(R.string.nav_drawer_role, user.role.label()),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-                groups.forEach { group ->
-                    Text(
-                        text = stringResource(group.group.labelRes),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
-                    )
-                    group.sections.forEach { section ->
-                        NavigationDrawerItem(
-                            label = { Text(stringResource(section.labelRes)) },
-                            icon = {
-                                Icon(
-                                    imageVector = section.icon(),
-                                    contentDescription = stringResource(section.labelRes),
-                                )
-                            },
-                            selected = section == selected,
-                            onClick = {
-                                scope.launch { drawerState.close() }
-                                openSection(section)
-                            },
-                            modifier = Modifier.padding(horizontal = 12.dp),
+            ModalDrawerSheet {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .navigationBarsPadding()
+                        .padding(bottom = 16.dp),
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp)) {
+                        Text(
+                            text = user.fullName.ifBlank { user.username },
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        Text(
+                            text = stringResource(R.string.nav_drawer_role, user.role.label()),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                    groups.forEach { group ->
+                        Text(
+                            text = stringResource(group.group.labelRes),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+                        )
+                        group.sections.forEach { section ->
+                            NavigationDrawerItem(
+                                label = { Text(stringResource(section.labelRes)) },
+                                icon = {
+                                    Icon(
+                                        imageVector = section.icon(),
+                                        contentDescription = stringResource(section.labelRes),
+                                    )
+                                },
+                                selected = section == selected,
+                                onClick = {
+                                    scope.launch { drawerState.close() }
+                                    openSection(section)
+                                },
+                                modifier = Modifier.padding(horizontal = 12.dp),
+                            )
+                        }
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                    }
                 }
             }
         },
