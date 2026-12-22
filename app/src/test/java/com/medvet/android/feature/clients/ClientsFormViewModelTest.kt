@@ -168,11 +168,45 @@ class ClientsFormViewModelTest {
             timelines,
             SavedStateHandle(mapOf("localId" to localId)),
         )
+        viewModel.setCanViewClinical(true)
         val collector = launch { viewModel.uiState.collect {} }
         runCurrent()
 
         assertTrue(viewModel.uiState.value.services.isEmpty())
 
+        val row = ClientServiceRow(
+            kind = "vaccine",
+            localId = "v-1",
+            serverId = 10,
+            animalLocalId = "a-1",
+            animalName = "Luna",
+            date = "2026-12-20",
+            title = "Rabia",
+            lot = "L-42",
+            boosterDate = "2027-12-20",
+            serviceCost = "120.00",
+            paid = false,
+        )
+        val otherRow = row.copy(localId = "v-2", animalLocalId = "a-2", animalName = "Max")
+        timelines.clientServices.value = mapOf(localId to listOf(row), otherId to listOf(otherRow))
+        advanceUntilIdle()
+
+        assertEquals(listOf(row), viewModel.uiState.value.services)
+        assertEquals(listOf(row), timelines.observeClientServices(localId).first())
+        collector.cancel()
+    }
+
+    @Test
+    fun `detalle del cliente sin permiso clinico no consulta ni expone servicios`() = runTest(dispatcher) {
+        val localId = "cliente-1"
+        clients.rows[localId] = ClientEntity(localId = localId, name = "Ana", syncStatus = SyncStatus.SYNCED)
+        val animalRepository = AnimalRepository(
+            FakeAnimalDao(),
+            FakePendingOpDao(),
+            FakeSyncTrigger(),
+            FakeMedVetApi(),
+        )
+        val timelines = FakeTimelineDao()
         val row = ClientServiceRow(
             kind = "consultation",
             localId = "c-1",
@@ -184,12 +218,27 @@ class ClientsFormViewModelTest {
             serviceCost = "120.00",
             paid = false,
         )
-        val otherRow = row.copy(localId = "c-2", animalLocalId = "a-2", animalName = "Max")
-        timelines.clientServices.value = mapOf(localId to listOf(row), otherId to listOf(otherRow))
-        advanceUntilIdle()
+        timelines.clientServices.value = mapOf(localId to listOf(row))
+        val viewModel = ClientDetailViewModel(
+            repository,
+            animalRepository,
+            timelines,
+            SavedStateHandle(mapOf("localId" to localId)),
+        )
+        val collector = launch { viewModel.uiState.collect {} }
+        runCurrent()
 
+        assertEquals(0, timelines.observeClientServicesCalls)
+        assertTrue(viewModel.uiState.value.services.isEmpty())
+
+        viewModel.setCanViewClinical(true)
+        advanceUntilIdle()
+        assertEquals(1, timelines.observeClientServicesCalls)
         assertEquals(listOf(row), viewModel.uiState.value.services)
-        assertEquals(listOf(row), timelines.observeClientServices(localId).first())
+
+        viewModel.setCanViewClinical(false)
+        advanceUntilIdle()
+        assertTrue(viewModel.uiState.value.services.isEmpty())
         collector.cancel()
     }
 }

@@ -45,5 +45,9 @@ class LanguageStoreTest {
             LanguageStore.SPANISH,
             LanguageStore.resolveLanguageTag(explicit = "en-US", systemLocaleTags = listOf("en-US")),
         )
+        assertEquals(
+            LanguageStore.SPANISH,
+            LanguageStore.resolveLanguageTag(explicit = null, systemLocaleTags = listOf("ptu")),
+        )
     }
 }

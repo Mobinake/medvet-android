@@ -1581,15 +1581,18 @@ class FakeExamDao : ExamDao {
 class FakeTimelineDao : TimelineDao {
     val rows = mutableListOf<TimelineRow>()
     val clientServices = MutableStateFlow<Map<String, List<ClientServiceRow>>>(emptyMap())
+    var observeClientServicesCalls: Int = 0
 
     override fun observeTimeline(animalLocalId: String): Flow<List<TimelineRow>> =
         flowOf(rows.sortedWith(compareByDescending<TimelineRow> { it.date }.thenByDescending { it.serverId ?: -1 }))
 
-    override fun observeClientServices(ownerLocalId: String): Flow<List<ClientServiceRow>> =
-        clientServices.map { byOwner ->
+    override fun observeClientServices(ownerLocalId: String): Flow<List<ClientServiceRow>> {
+        observeClientServicesCalls += 1
+        return clientServices.map { byOwner ->
             byOwner[ownerLocalId].orEmpty()
                 .sortedWith(compareByDescending<ClientServiceRow> { it.date }.thenByDescending { it.serverId ?: -1 })
         }
+    }
 }
 
 class FakePaymentDao : PaymentDao {

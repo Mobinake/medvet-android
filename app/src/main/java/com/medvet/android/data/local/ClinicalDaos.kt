@@ -213,6 +213,8 @@ interface TimelineDao {
             a.localId AS animalLocalId, a.name AS animalName, c.date AS date,
             CASE WHEN c.title <> '' THEN c.title ELSE c.consultationTypeName END AS title,
             CASE WHEN c.indications <> '' THEN c.indications ELSE c.additionalFindings END AS detail,
+            NULL AS lot,
+            NULL AS boosterDate,
             c.serviceCost AS serviceCost, c.paid AS paid, c.syncStatus AS syncStatus
         FROM consultations c
         JOIN animals a ON a.localId = c.animalLocalId
@@ -221,12 +223,9 @@ interface TimelineDao {
         SELECT 'vaccine', v.localId, v.serverId,
             a.localId, a.name, v.date,
             v.vaccineTypeName,
-            CASE
-                WHEN v.lot <> '' AND v.booster IS NOT NULL AND v.booster <> ''
-                    THEN 'Lote ' || v.lot || ' · Refuerzo ' || v.booster
-                WHEN v.booster IS NOT NULL AND v.booster <> '' THEN 'Refuerzo ' || v.booster
-                WHEN v.lot <> '' THEN 'Lote ' || v.lot
-                ELSE v.note END,
+            v.note,
+            NULLIF(v.lot, ''),
+            NULLIF(v.booster, ''),
             v.serviceCost, v.paid, v.syncStatus
         FROM vaccines v
         JOIN animals a ON a.localId = v.animalLocalId
@@ -238,9 +237,11 @@ interface TimelineDao {
                 (SELECT GROUP_CONCAT(n.name, ', ') FROM exam_name_refs r
                     JOIN exam_names n ON n.localId = r.examNameLocalId
                     WHERE r.examLocalId = e.localId),
-                'Examen'
+                ''
             ),
             CASE WHEN e.note <> '' THEN e.note ELSE e.examType END,
+            NULL,
+            NULL,
             e.serviceCost, e.paid, e.syncStatus
         FROM exams e
         JOIN animals a ON a.localId = e.animalLocalId

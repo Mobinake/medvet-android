@@ -23,10 +23,12 @@ object LanguageStore {
     fun resolveLanguageTag(explicit: String?, systemLocaleTags: List<String>): String {
         if (explicit != null && explicit in supported) return explicit
         for (raw in systemLocaleTags) {
-            val normalized = raw.trim().lowercase(Locale.ROOT)
-            when {
-                normalized.startsWith("pt") -> return PORTUGUESE
-                normalized.startsWith("es") -> return SPANISH
+            val primary = raw.trim().lowercase(Locale.ROOT)
+                .substringBefore('-')
+                .substringBefore('_')
+            when (primary) {
+                "pt" -> return PORTUGUESE
+                "es" -> return SPANISH
             }
         }
         return SPANISH

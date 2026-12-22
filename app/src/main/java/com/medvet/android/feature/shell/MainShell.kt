@@ -351,6 +351,8 @@ fun MainShell(
                             canAddAnimal = user.hasPermission(Permissions.ANIMAL_ADD),
                             canDelete = user.hasPermission(Permissions.CLIENT_DELETE),
                             canViewPayments = user.hasPermission(Permissions.PAYMENT_VIEW),
+                            canViewClinical = Permissions.CLINICAL_VIEW.any { user.hasPermission(it) },
+                            canViewAnimals = user.hasPermission(Permissions.ANIMAL_VIEW),
                             canScheduleAppointment = user.hasPermission(Permissions.APPOINTMENT_ADD),
                             canViewDocuments = user.hasPermission(Permissions.CLIENT_VIEW),
                             onOpenDocuments = { serverId, name ->

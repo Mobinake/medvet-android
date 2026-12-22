@@ -232,6 +232,8 @@ data class ClientServiceRow(
     val date: String,
     val title: String = "",
     val detail: String = "",
+    val lot: String? = null,
+    val boosterDate: String? = null,
     val serviceCost: String? = null,
     val paid: Boolean = false,
     val syncStatus: String = "SYNCED",

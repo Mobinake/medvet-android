@@ -32,6 +32,7 @@ import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -77,6 +78,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -392,6 +394,7 @@ class ClientDetailViewModel @Inject constructor(
 ) : ViewModel() {
     private val localId: String = savedStateHandle["localId"] ?: ""
     private val selectedTab = savedStateHandle.getStateFlow("client_detail_tab", 0)
+    private val canViewClinical = MutableStateFlow(false)
 
     private val _deleteState = MutableStateFlow<ClientDeleteState?>(null)
     val deleteState: StateFlow<ClientDeleteState?> = _deleteState
@@ -399,7 +402,9 @@ class ClientDetailViewModel @Inject constructor(
     val uiState: StateFlow<ClientDetailState> = combine(
         clients.observeOne(localId),
         animals.observeByOwner(localId),
-        timelines.observeClientServices(localId),
+        canViewClinical.flatMapLatest { allowed ->
+            if (allowed) timelines.observeClientServices(localId) else flowOf(emptyList())
+        },
         selectedTab,
     ) { client, animalList, serviceList, tab ->
         ClientDetailState(
@@ -409,6 +414,10 @@ class ClientDetailViewModel @Inject constructor(
             selectedTab = tab,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ClientDetailState())
+
+    fun setCanViewClinical(allowed: Boolean) {
+        canViewClinical.value = allowed
+    }
 
     fun selectTab(index: Int) {
         savedStateHandle["client_detail_tab"] = index
@@ -759,6 +768,8 @@ fun ClientDetailScreen(
     canAddAnimal: Boolean,
     canDelete: Boolean,
     canViewPayments: Boolean,
+    canViewClinical: Boolean,
+    canViewAnimals: Boolean,
     canScheduleAppointment: Boolean,
     canViewDocuments: Boolean,
     onOpenDocuments: (Int, String) -> Unit,
@@ -774,6 +785,12 @@ fun ClientDetailScreen(
     val deleteState by viewModel.deleteState.collectAsStateWithLifecycle()
     val client = state.client?.client
     val context = LocalContext.current
+    val showServicesTab = canViewClinical || canViewPayments
+    val activeTab = if (showServicesTab) state.selectedTab else 0
+
+    LaunchedEffect(canViewClinical) {
+        viewModel.setCanViewClinical(canViewClinical)
+    }
 
     Column(
         modifier = Modifier
@@ -850,24 +867,30 @@ fun ClientDetailScreen(
                 )
             }
             HorizontalDivider()
-            TabRow(selectedTabIndex = state.selectedTab) {
-                Tab(
-                    selected = state.selectedTab == 0,
-                    onClick = { viewModel.selectTab(0) },
-                    text = { Text(stringResource(R.string.nav_animals)) },
-                )
-                Tab(
-                    selected = state.selectedTab == 1,
-                    onClick = { viewModel.selectTab(1) },
-                    text = { Text(stringResource(R.string.payment_detail_services)) },
-                )
+            if (showServicesTab) {
+                TabRow(selectedTabIndex = activeTab) {
+                    Tab(
+                        selected = activeTab == 0,
+                        onClick = { viewModel.selectTab(0) },
+                        text = { Text(stringResource(R.string.nav_animals)) },
+                    )
+                    Tab(
+                        selected = activeTab == 1,
+                        onClick = { viewModel.selectTab(1) },
+                        text = { Text(stringResource(R.string.payment_detail_services)) },
+                    )
+                }
+            } else {
+                Text(stringResource(R.string.nav_animals), style = MaterialTheme.typography.titleSmall)
             }
-            if (state.selectedTab == 0) {
+            if (activeTab == 0) {
                 state.animals.forEach { animal ->
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onOpenAnimal(animal.localId) },
+                            .let { mod ->
+                                if (canViewAnimals) mod.clickable { onOpenAnimal(animal.localId) } else mod
+                            },
                     ) {
                         Column(modifier = Modifier.padding(12.dp)) {
                             Text(animal.name, style = MaterialTheme.typography.titleSmall)
@@ -886,7 +909,13 @@ fun ClientDetailScreen(
                     }
                 }
             } else {
-                if (state.services.isEmpty()) {
+                if (!canViewClinical) {
+                    Text(
+                        text = stringResource(R.string.client_services_clinical_forbidden),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else if (state.services.isEmpty()) {
                     Text(
                         text = stringResource(R.string.client_services_empty),
                         style = MaterialTheme.typography.bodyMedium,
@@ -896,6 +925,7 @@ fun ClientDetailScreen(
                     state.services.forEach { service ->
                         ClientServiceCard(
                             service = service,
+                            canOpenAnimal = canViewAnimals,
                             onOpen = { onOpenAnimal(service.animalLocalId) },
                         )
                     }
@@ -966,13 +996,14 @@ fun ClientDetailScreen(
 @Composable
 private fun ClientServiceCard(
     service: ClientServiceRow,
+    canOpenAnimal: Boolean,
     onOpen: () -> Unit,
 ) {
     val kindLabel = stringResource(timelineKindLabel(service.kind))
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onOpen),
+            .let { if (canOpenAnimal) it.clickable(onClick = onOpen) else it },
     ) {
         Column(
             modifier = Modifier.padding(12.dp),
@@ -1030,8 +1061,16 @@ private fun ClientServiceCard(
             }
             Text(service.animalName, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
             Text(service.title.ifBlank { kindLabel }, style = MaterialTheme.typography.titleSmall)
-            if (service.detail.isNotBlank()) {
-                Text(service.detail, style = MaterialTheme.typography.bodySmall)
+            val subtitle = buildList {
+                service.lot?.takeIf { it.isNotBlank() }?.let {
+                    add(stringResource(R.string.client_service_lot, it))
+                }
+                service.boosterDate?.takeIf { it.isNotBlank() }?.let {
+                    add(stringResource(R.string.client_service_booster, it))
+                }
+            }.joinToString(" · ").ifBlank { service.detail }
+            if (subtitle.isNotBlank()) {
+                Text(subtitle, style = MaterialTheme.typography.bodySmall)
             }
             service.serviceCost?.takeIf { it.isNotBlank() }?.let { cost ->
                 Text(

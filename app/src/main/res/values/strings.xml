@@ -41,6 +41,9 @@
     <string name="forbidden_back_home">Volver al inicio</string>
     <string name="client_detail_title">Detalle del cliente</string>
     <string name="client_services_empty">No hay servicios registrados para este cliente.</string>
+    <string name="client_services_clinical_forbidden">Sin permiso para ver el historial clínico.</string>
+    <string name="client_service_lot">Lote %1$s</string>
+    <string name="client_service_booster">Refuerzo %1$s</string>
     <string name="client_delete_title">Eliminar cliente</string>
     <string name="client_delete_verify_error">No se pudo verificar el cliente.</string>
     <plurals name="client_delete_has_animals">
