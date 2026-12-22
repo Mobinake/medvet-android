@@ -51,6 +51,8 @@
         <item quantity="other">Não é possível excluir: o cliente tem %d animais.</item>
     </plurals>
     <string name="client_delete_confirm">Excluir este cliente?</string>
+    <string name="client_deleted_snackbar">Cliente excluído.</string>
+    <string name="appointment_deleted_snackbar">Consulta excluída.</string>
     <string name="animal_detail_title">Detalhe do animal</string>
     <string name="fab_new_client">Novo cliente</string>
     <string name="fab_new_animal">Novo animal</string>

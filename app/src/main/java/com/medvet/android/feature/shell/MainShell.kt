@@ -28,10 +28,13 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -103,6 +106,7 @@ import com.medvet.android.feature.sync.SyncStatusIndicator
 import com.medvet.android.feature.sync.SyncStatusSheet
 import com.medvet.android.feature.sync.SyncStatusViewModel
 import com.medvet.android.feature.users.UsersScreen
+import com.medvet.android.ui.LocalSnackbarHostState
 import com.medvet.android.ui.SessionViewModel
 import com.medvet.android.ui.label
 import kotlinx.coroutines.launch
@@ -119,7 +123,10 @@ fun MainShell(
 ) {
     val navController = rememberNavController()
     val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val clientDeletedMessage = stringResource(R.string.client_deleted_snackbar)
+    val appointmentDeletedMessage = stringResource(R.string.appointment_deleted_snackbar)
     val groups = remember(user) { groupedSections(user) }
     val bottom = remember(user) { bottomSections(user) }
     val currentEntry by navController.currentBackStackEntryAsState()
@@ -180,6 +187,7 @@ fun MainShell(
         }
     }
 
+    CompositionLocalProvider(LocalSnackbarHostState provides snackbarHostState) {
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
@@ -217,7 +225,7 @@ fun MainShell(
                                 label = { Text(stringResource(section.labelRes)) },
                                 icon = {
                                     Icon(
-                                        imageVector = section.icon(),
+                                        imageVector = section.icon(selected = section == selected),
                                         contentDescription = null,
                                     )
                                 },
@@ -236,6 +244,7 @@ fun MainShell(
         },
     ) {
         Scaffold(
+            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             topBar = {
                 Column {
                     TopAppBar(
@@ -296,7 +305,7 @@ fun MainShell(
                                 onClick = { openSection(section) },
                                 icon = {
                                     Icon(
-                                        imageVector = section.icon(),
+                                        imageVector = section.icon(selected = section == bottomSelected),
                                         contentDescription = null,
                                     )
                                 },
@@ -404,7 +413,10 @@ fun MainShell(
                             onOpenUnpaid = { serverId, clientName ->
                                 navController.navigate(PaymentsRoute(clientId = serverId, clientName = clientName))
                             },
-                            onDeleted = { navController.popBackStack() },
+                            onDeleted = {
+                                navController.popBackStack()
+                                scope.launch { snackbarHostState.showSnackbar(clientDeletedMessage) }
+                            },
                         )
                     } else {
                         ForbiddenScreen(onBackHome = goHome)
@@ -546,7 +558,10 @@ fun MainShell(
                             onEdit = { localId ->
                                 navController.navigate(AppointmentFormRoute(localId = localId))
                             },
-                            onDeleted = { navController.popBackStack() },
+                            onDeleted = {
+                                navController.popBackStack()
+                                scope.launch { snackbarHostState.showSnackbar(appointmentDeletedMessage) }
+                            },
                             onOpenAnimal = { animalLocalId ->
                                 navController.navigate(AnimalDetailRoute(animalLocalId))
                             },
@@ -805,6 +820,7 @@ fun MainShell(
                 }
             }
         }
+    }
     }
 
     if (onboarding.visible) {

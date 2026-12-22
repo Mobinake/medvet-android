@@ -38,7 +38,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
@@ -58,6 +60,7 @@ import com.medvet.android.data.local.SyncStatus
 import com.medvet.android.data.local.TimelineDao
 import com.medvet.android.data.repository.AnimalRepository
 import com.medvet.android.data.repository.ClientDraft
+import com.medvet.android.data.repository.PaymentMath
 import com.medvet.android.data.repository.ClientRepository
 import com.medvet.android.data.repository.ContactDraft
 import com.medvet.android.domain.model.canRetryWrite
@@ -994,7 +997,13 @@ fun ClientDetailScreen(
                         Text(stringResource(R.string.understood))
                     }
                 } else {
-                    Button(onClick = { viewModel.confirmDelete(onDeleted) }) {
+                    val haptics = LocalHapticFeedback.current
+                    Button(
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            viewModel.confirmDelete(onDeleted)
+                        },
+                    ) {
                         Text(stringResource(R.string.delete))
                     }
                 }
@@ -1093,7 +1102,7 @@ private fun ClientServiceCard(
                 Text(
                     text = stringResource(
                         if (service.paid) R.string.clinical_cost_paid else R.string.clinical_cost,
-                        cost,
+                        PaymentMath.formatGs(cost),
                     ),
                     style = MaterialTheme.typography.bodySmall,
                 )
