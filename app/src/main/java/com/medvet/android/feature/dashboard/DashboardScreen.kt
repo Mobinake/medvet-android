@@ -13,12 +13,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
@@ -41,11 +43,14 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.medvet.android.R
+import com.medvet.android.domain.model.AppointmentStatus
 import com.medvet.android.domain.model.OnboardingTodo
 import com.medvet.android.domain.model.UserAccount
 import com.medvet.android.ui.RefreshableContent
 import com.medvet.android.ui.appointmentStatusLabel
 import com.medvet.android.ui.appointmentTimeLabel
+import com.medvet.android.ui.theme.MedVetPreviews
+import com.medvet.android.ui.theme.MedVetTheme
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -363,8 +368,43 @@ private fun KpiGrid(
     kpis: List<DashboardKpi>,
     onOpen: (String) -> Unit,
 ) {
+    val hero = kpis.firstOrNull { it.key == DashboardUiState.TOTAL_KEY }
+    val statusKpis = kpis.filterNot { it.key == DashboardUiState.TOTAL_KEY }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        kpis.chunked(2).forEach { rowItems ->
+        if (hero != null) {
+            val label = kpiLabel(hero.key)
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(
+                        onClickLabel = stringResource(R.string.dashboard_kpi_open, label),
+                    ) { onOpen(hero.key) },
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 2,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = hero.value.toString(),
+                        style = MaterialTheme.typography.headlineLarge,
+                    )
+                }
+            }
+        }
+        statusKpis.chunked(2).forEach { rowItems ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -378,7 +418,7 @@ private fun KpiGrid(
                                 onClickLabel = stringResource(R.string.dashboard_kpi_open, label),
                             ) { onOpen(kpi.key) },
                     ) {
-                        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
                             Text(
                                 text = kpi.value.toString(),
                                 style = MaterialTheme.typography.titleLarge,
@@ -394,6 +434,27 @@ private fun KpiGrid(
                 if (rowItems.size == 1) {
                     Spacer(modifier = Modifier.weight(1f))
                 }
+            }
+        }
+    }
+}
+
+@MedVetPreviews
+@Composable
+private fun KpiGridPreview() {
+    MedVetTheme {
+        Surface {
+            Column(modifier = Modifier.padding(16.dp)) {
+                KpiGrid(
+                    kpis = listOf(
+                        DashboardKpi(DashboardUiState.TOTAL_KEY, 12),
+                        DashboardKpi(AppointmentStatus.PENDING, 3),
+                        DashboardKpi(AppointmentStatus.CONFIRMED, 4),
+                        DashboardKpi(AppointmentStatus.IN_CONSULTATION, 2),
+                        DashboardKpi(AppointmentStatus.ATTENDED, 3),
+                    ),
+                    onOpen = {},
+                )
             }
         }
     }

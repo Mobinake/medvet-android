@@ -876,7 +876,7 @@
     <string name="templates_new">Novo modelo</string>
     <string name="templates_empty">Nenhum modelo cadastrado.</string>
     <string name="templates_kind_text">Texto</string>
-    <string name="templates_kind_file">Descritor de arquivo</string>
+    <string name="templates_kind_file">Arquivo anexado</string>
     <string name="templates_required">Obrigatório</string>
     <string name="templates_has_expiry">Pede vencimento</string>
     <string name="templates_edit">Editar modelo</string>
@@ -895,14 +895,14 @@
     <string name="templates_delete_message">Excluir o modelo «%1$s»?</string>
     <string name="templates_name_required">Informe um nome.</string>
     <string name="templates_text_required">O texto é obrigatório para modelos de texto.</string>
-    <string name="templates_render">Renderizar</string>
+    <string name="templates_render">Gerar documento</string>
     <string name="templates_render_title">Pré-visualização</string>
     <string name="templates_render_animal_id">ID do animal (opcional)</string>
     <string name="templates_render_client_id">ID do cliente (opcional)</string>
-    <string name="templates_render_button">Renderizar</string>
+    <string name="templates_render_button">Gerar</string>
     <string name="templates_render_rendered">Resultado</string>
     <string name="templates_render_unresolved">Não resolvidos: %1$s</string>
-    <string name="templates_render_error">Não foi possível renderizar o modelo.</string>
+    <string name="templates_render_error">Não foi possível gerar o documento.</string>
     <string name="templates_error_invalid">Os dados do modelo não são válidos.</string>
     <string name="templates_error_offline">Sem conexão: os modelos requerem internet.</string>
     <string name="settings_smtp_section">Correio (SMTP)</string>

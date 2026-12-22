@@ -876,7 +876,7 @@
     <string name="templates_new">Nueva plantilla</string>
     <string name="templates_empty">No hay plantillas cargadas.</string>
     <string name="templates_kind_text">Texto</string>
-    <string name="templates_kind_file">Descriptor de archivo</string>
+    <string name="templates_kind_file">Archivo adjunto</string>
     <string name="templates_required">Obligatorio</string>
     <string name="templates_has_expiry">Pide vencimiento</string>
     <string name="templates_edit">Editar plantilla</string>
@@ -895,14 +895,14 @@
     <string name="templates_delete_message">¿Eliminar la plantilla «%1$s»?</string>
     <string name="templates_name_required">Ingresá un nombre.</string>
     <string name="templates_text_required">El texto es obligatorio para plantillas de texto.</string>
-    <string name="templates_render">Renderizar</string>
+    <string name="templates_render">Generar documento</string>
     <string name="templates_render_title">Vista previa</string>
     <string name="templates_render_animal_id">ID de animal (opcional)</string>
     <string name="templates_render_client_id">ID de cliente (opcional)</string>
-    <string name="templates_render_button">Renderizar</string>
+    <string name="templates_render_button">Generar</string>
     <string name="templates_render_rendered">Resultado</string>
     <string name="templates_render_unresolved">Sin resolver: %1$s</string>
-    <string name="templates_render_error">No se pudo renderizar la plantilla.</string>
+    <string name="templates_render_error">No se pudo generar el documento.</string>
     <string name="templates_error_invalid">Los datos de la plantilla no son válidos.</string>
     <string name="templates_error_offline">Sin conexión: las plantillas requieren internet.</string>
     <string name="settings_smtp_section">Correo (SMTP)</string>
