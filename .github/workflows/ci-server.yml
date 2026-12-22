@@ -2,7 +2,7 @@ name: CI Server
 
 on:
   pull_request:
-    branches: [dev, main]
+    branches: [main]
     paths:
       - "server/**"
       - ".github/workflows/ci-server.yml"
