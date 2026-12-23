@@ -69,12 +69,14 @@ app/src/main/java/com/medvet/android/
 ├── MedVetApp.kt                     # @HiltAndroidApp + Configuration.Provider (WorkManager)
 ├── MainActivity.kt                  # Single-Activity Edge-to-Edge + NavHost raíz
 ├── core/
-│   ├── designsystem/                # Theme Material 3, colores clínica, componentes reutilizables
 │   ├── network/                     # Retrofit, AuthInterceptor, TokenAuthenticator, NetworkResult
 │   ├── security/                    # KeystoreCryptoManager + EncryptedSessionStore
 │   ├── datastore/                   # Preferences DataStore (último filtro, lastSyncAt, baseUrl debug)
 │   ├── sync/                        # SyncWorker, SyncScheduler, ConflictResolver
 │   └── platform/                    # IntentHelpers (WhatsApp wa.me), PdfGenerator, FileProviderHelper
+├── ui/
+│   ├── theme/                       # Theme.kt, Type.kt, Shapes.kt, MedVetPreviews.kt (Material 3 clínico)
+│   └── Snackbar.kt                  # SnackbarHost centralizado (LocalSnackbarHostState)
 ├── data/
 │   ├── local/                       # MedVetDatabase, Entities, DAOs, Migrations
 │   ├── remote/                      # ApiService interfaces, DTOs @Serializable

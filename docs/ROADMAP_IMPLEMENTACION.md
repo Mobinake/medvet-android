@@ -49,8 +49,8 @@ Plan incremental por fases para construir el cliente Android nativo y expandir e
   - Generación/compartición de PDFs locales (`PdfDocument` + `FileProvider`) y notificaciones locales (`POST_NOTIFICATIONS`).
 
 ## Fase 5 — Calidad, Hardening y Release
-**Estado: completada — preparación `v1.0.0` lista para release.**
-- Suite de unit tests JVM/Robolectric (`ViewModel` + `Repository` con fakes y `kotlinx-coroutines-test`), tests de migraciones Room (`RoomMigrationTest`), tests de UI Compose (`LoginScreenTest` instrumentado) y suite FastAPI que corre contra PostgreSQL cuando `DATABASE_URL` apunta a Postgres. En CI (`.github/workflows/ci.yml`) el job `server` levanta un service `postgres:18` y define `DATABASE_URL`, y `server/tests/conftest.py` usa ese engine PostgreSQL con transacciones/savepoints; en local sin `DATABASE_URL` de Postgres la misma suite corre sobre SQLite en memoria.
+**Estado: completada — versión actual `v1.2.0` (registro histórico de preparación `v1.0.0` más abajo).**
+- Suite de unit tests JVM/Robolectric (`ViewModel` + `Repository` con fakes y `kotlinx-coroutines-test`), tests de migraciones Room (`RoomMigrationTest`), tests de UI Compose (`LoginScreenTest` instrumentado) y suite FastAPI que corre contra PostgreSQL cuando `DATABASE_URL` apunta a Postgres. En CI (`.github/workflows/ci-android.yml` y `.github/workflows/ci-server.yml`, ejecutados en PR y push hacia `main`) el job `server` levanta un service `postgres:18` y define `DATABASE_URL`, y `server/tests/conftest.py` usa ese engine PostgreSQL con transacciones/savepoints; en local sin `DATABASE_URL` de Postgres la misma suite corre sobre SQLite en memoria.
 - Pruebas reales de rotación, *Process Death* (`adb shell am kill`) y modo avión.
 - Configuración R8/ProGuard, firma de keystore fuera de Git y generación de APK/AAB `release` validado en dispositivo físico (ver `docs/RELEASE.md`).
 - **Preparación de `v1.0.0`:**
