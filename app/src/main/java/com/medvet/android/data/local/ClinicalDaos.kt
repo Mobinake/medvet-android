@@ -206,4 +206,48 @@ interface TimelineDao {
         """,
     )
     fun observeTimeline(animalLocalId: String): Flow<List<TimelineRow>>
+
+    @Query(
+        """
+        SELECT 'consultation' AS kind, c.localId AS localId, c.serverId AS serverId,
+            a.localId AS animalLocalId, a.name AS animalName, c.date AS date,
+            CASE WHEN c.title <> '' THEN c.title ELSE c.consultationTypeName END AS title,
+            CASE WHEN c.indications <> '' THEN c.indications ELSE c.additionalFindings END AS detail,
+            NULL AS lot,
+            NULL AS boosterDate,
+            c.serviceCost AS serviceCost, c.paid AS paid, c.syncStatus AS syncStatus
+        FROM consultations c
+        JOIN animals a ON a.localId = c.animalLocalId
+        WHERE a.ownerLocalId = :ownerLocalId
+        UNION ALL
+        SELECT 'vaccine', v.localId, v.serverId,
+            a.localId, a.name, v.date,
+            v.vaccineTypeName,
+            v.note,
+            NULLIF(v.lot, ''),
+            NULLIF(v.booster, ''),
+            v.serviceCost, v.paid, v.syncStatus
+        FROM vaccines v
+        JOIN animals a ON a.localId = v.animalLocalId
+        WHERE a.ownerLocalId = :ownerLocalId
+        UNION ALL
+        SELECT 'exam', e.localId, e.serverId,
+            a.localId, a.name, e.date,
+            COALESCE(
+                (SELECT GROUP_CONCAT(n.name, ', ') FROM exam_name_refs r
+                    JOIN exam_names n ON n.localId = r.examNameLocalId
+                    WHERE r.examLocalId = e.localId),
+                ''
+            ),
+            CASE WHEN e.note <> '' THEN e.note ELSE e.examType END,
+            NULL,
+            NULL,
+            e.serviceCost, e.paid, e.syncStatus
+        FROM exams e
+        JOIN animals a ON a.localId = e.animalLocalId
+        WHERE a.ownerLocalId = :ownerLocalId
+        ORDER BY date DESC, serverId DESC, localId DESC
+        """,
+    )
+    fun observeClientServices(ownerLocalId: String): Flow<List<ClientServiceRow>>
 }

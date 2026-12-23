@@ -1,6 +1,7 @@
 package com.medvet.android.feature.auth
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -9,19 +10,23 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.outlined.Pets
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -43,6 +48,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.medvet.android.BuildConfig
 import com.medvet.android.R
 import com.medvet.android.ui.messageText
+import com.medvet.android.ui.theme.MedVetPreviews
+import com.medvet.android.ui.theme.MedVetTheme
 
 @Composable
 fun LoginScreen(
@@ -50,6 +57,27 @@ fun LoginScreen(
     viewModel: LoginViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    LoginContent(
+        state = state,
+        onUsernameChange = viewModel::onUsernameChange,
+        onPasswordChange = viewModel::onPasswordChange,
+        onSubmit = viewModel::submit,
+        onSignupClick = onSignupClick,
+        onServerUrlChange = viewModel::onServerUrlChange,
+        onSaveServerUrl = viewModel::saveServerUrl,
+    )
+}
+
+@Composable
+private fun LoginContent(
+    state: LoginUiState,
+    onUsernameChange: (String) -> Unit,
+    onPasswordChange: (String) -> Unit,
+    onSubmit: () -> Unit,
+    onSignupClick: () -> Unit,
+    onServerUrlChange: (String) -> Unit,
+    onSaveServerUrl: () -> Unit,
+) {
     var passwordVisible by rememberSaveable { mutableStateOf(false) }
 
     Column(
@@ -62,6 +90,20 @@ fun LoginScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.primaryContainer,
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            modifier = Modifier.size(72.dp),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Outlined.Pets,
+                    contentDescription = null,
+                    modifier = Modifier.size(36.dp),
+                )
+            }
+        }
         Text(
             text = stringResource(R.string.login_title),
             style = MaterialTheme.typography.headlineLarge,
@@ -75,7 +117,7 @@ fun LoginScreen(
 
         OutlinedTextField(
             value = state.username,
-            onValueChange = viewModel::onUsernameChange,
+            onValueChange = onUsernameChange,
             label = { Text(stringResource(R.string.login_username)) },
             singleLine = true,
             isError = state.missingFields && state.username.isBlank(),
@@ -88,7 +130,7 @@ fun LoginScreen(
 
         OutlinedTextField(
             value = state.password,
-            onValueChange = viewModel::onPasswordChange,
+            onValueChange = onPasswordChange,
             label = { Text(stringResource(R.string.login_password)) },
             singleLine = true,
             visualTransformation = if (passwordVisible) {
@@ -111,7 +153,7 @@ fun LoginScreen(
                 keyboardType = KeyboardType.Password,
                 imeAction = ImeAction.Done,
             ),
-            keyboardActions = KeyboardActions(onDone = { viewModel.submit() }),
+            keyboardActions = KeyboardActions(onDone = { onSubmit() }),
             modifier = Modifier.fillMaxWidth(),
         )
 
@@ -132,7 +174,7 @@ fun LoginScreen(
         }
 
         Button(
-            onClick = viewModel::submit,
+            onClick = onSubmit,
             enabled = !state.submitting,
             modifier = Modifier.fillMaxWidth(),
         ) {
@@ -141,6 +183,7 @@ fun LoginScreen(
                     modifier = Modifier
                         .padding(end = 12.dp)
                         .size(18.dp),
+                    color = MaterialTheme.colorScheme.onPrimary,
                     strokeWidth = 2.dp,
                 )
                 Text(stringResource(R.string.login_in_progress))
@@ -157,10 +200,9 @@ fun LoginScreen(
 
         if (BuildConfig.DEBUG) {
             HorizontalDivider()
-            Text(stringResource(R.string.settings_server), style = MaterialTheme.typography.titleSmall)
             OutlinedTextField(
                 value = state.serverUrl,
-                onValueChange = viewModel::onServerUrlChange,
+                onValueChange = onServerUrlChange,
                 label = { Text(stringResource(R.string.settings_server)) },
                 singleLine = true,
                 isError = state.serverUrlError != null,
@@ -172,9 +214,31 @@ fun LoginScreen(
             if (state.hostChanged) {
                 Text(stringResource(R.string.login_host_changed))
             }
-            Button(onClick = viewModel::saveServerUrl, modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(onClick = onSaveServerUrl, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.settings_server_save))
             }
+        }
+    }
+}
+
+@MedVetPreviews
+@Composable
+private fun LoginScreenPreview() {
+    MedVetTheme {
+        Surface {
+            LoginContent(
+                state = LoginUiState(
+                    username = "dra.martinez",
+                    signupOpen = true,
+                    serverUrl = "https://medvet.example.com/",
+                ),
+                onUsernameChange = {},
+                onPasswordChange = {},
+                onSubmit = {},
+                onSignupClick = {},
+                onServerUrlChange = {},
+                onSaveServerUrl = {},
+            )
         }
     }
 }

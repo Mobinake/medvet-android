@@ -1,6 +1,7 @@
 package com.medvet.android.feature.stock
 
 import com.medvet.android.R
+import com.medvet.android.data.local.ExpiringBatchRow
 import com.medvet.android.data.remote.dto.ExpiringBatchDto
 import com.medvet.android.data.remote.dto.InventoryAlertsDto
 import com.medvet.android.data.remote.dto.LowStockDto
@@ -113,5 +114,42 @@ class StockAlertsViewModelTest {
 
         assertEquals(listOf(1), vm.state.value.lowStock.map { it.id })
         assertEquals(R.string.stock_offline_warning, vm.state.value.errorRes)
+    }
+
+    @Test
+    fun `separa lotes vencidos de los que vencen hoy o en los proximos 30 dias`() {
+        val expired = ExpiringBatchRow(
+            batchId = 1,
+            productId = 10,
+            productName = "Vacuna",
+            lotNumber = "L-OLD",
+            expiryDate = "2026-12-17",
+            quantity = "2.00",
+        )
+        val today = ExpiringBatchRow(
+            batchId = 2,
+            productId = 10,
+            productName = "Vacuna",
+            lotNumber = "L-TODAY",
+            expiryDate = "2026-12-22",
+            quantity = "3.00",
+        )
+        val soon = ExpiringBatchRow(
+            batchId = 3,
+            productId = 11,
+            productName = "Suero",
+            lotNumber = "L-SOON",
+            expiryDate = "2027-01-03",
+            quantity = "4.00",
+        )
+        val days = mapOf(1 to -5L, 2 to 0L, 3 to 12L)
+
+        val (expiredGroup, upcomingGroup) = partitionExpiringBatches(
+            batches = listOf(expired, today, soon),
+            daysLeft = { days.getValue(it.batchId) },
+        )
+
+        assertEquals(listOf(1), expiredGroup.map { it.batchId })
+        assertEquals(listOf(2, 3), upcomingGroup.map { it.batchId })
     }
 }

@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -12,11 +13,14 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -41,15 +45,16 @@ fun StockAlertsScreen(
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.End,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = stringResource(R.string.stock_alerts_title),
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.weight(1f),
-            )
-            TextButton(onClick = viewModel::refresh, enabled = !state.refreshing) {
+            TextButton(
+                onClick = viewModel::refresh,
+                enabled = !state.refreshing,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .minimumInteractiveComponentSize(),
+            ) {
                 Text(stringResource(R.string.stock_refresh))
             }
         }
@@ -60,6 +65,11 @@ fun StockAlertsScreen(
             Text(stringResource(R.string.stock_alerts_empty))
         }
 
+        val (expiredBatches, upcomingBatches) = partitionExpiringBatches(
+            batches = state.expiring,
+            daysLeft = viewModel::daysLeft,
+        )
+
         LazyColumn(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -69,6 +79,7 @@ fun StockAlertsScreen(
                     Text(
                         text = stringResource(R.string.stock_alerts_low),
                         style = MaterialTheme.typography.titleSmall,
+                        modifier = Modifier.semantics { heading() },
                     )
                 }
                 items(state.lowStock, key = { "low_${it.id}" }) { product ->
@@ -81,14 +92,35 @@ fun StockAlertsScreen(
                 }
             }
 
-            if (state.expiring.isNotEmpty()) {
+            if (expiredBatches.isNotEmpty()) {
+                item(key = "expired_header") {
+                    Text(
+                        text = stringResource(R.string.stock_alerts_expired),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                }
+                items(expiredBatches, key = { "expired_${it.batchId}" }) { row ->
+                    ExpiringRow(
+                        row = row,
+                        daysLeft = viewModel.daysLeft(row),
+                        canMove = canMove,
+                        onOpen = { onOpenProduct(row.productId) },
+                        onNewEntry = { onNewEntry(row.productId) },
+                    )
+                }
+            }
+
+            if (upcomingBatches.isNotEmpty()) {
                 item(key = "expiring_header") {
                     Text(
                         text = stringResource(R.string.stock_alerts_expiring),
                         style = MaterialTheme.typography.titleSmall,
+                        modifier = Modifier.semantics { heading() },
                     )
                 }
-                items(state.expiring, key = { "expiring_${it.batchId}" }) { row ->
+                items(upcomingBatches, key = { "expiring_${it.batchId}" }) { row ->
                     ExpiringRow(
                         row = row,
                         daysLeft = viewModel.daysLeft(row),
@@ -132,11 +164,21 @@ private fun LowStockRow(
                 )
             }
             Column(horizontalAlignment = Alignment.End) {
-                TextButton(onClick = onOpen) {
+                TextButton(
+                    onClick = onOpen,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .minimumInteractiveComponentSize(),
+                ) {
                     Text(stringResource(R.string.clinical_detail_open))
                 }
                 if (canMove) {
-                    TextButton(onClick = onNewEntry) {
+                    TextButton(
+                        onClick = onNewEntry,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .minimumInteractiveComponentSize(),
+                    ) {
                         Text(stringResource(R.string.stock_alerts_new_entry))
                     }
                 }
@@ -153,6 +195,7 @@ private fun ExpiringRow(
     onOpen: () -> Unit,
     onNewEntry: () -> Unit,
 ) {
+    val isExpired = daysLeft < 0L
     Card(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
@@ -171,14 +214,29 @@ private fun ExpiringRow(
                 Text(
                     text = expiryLabel(row.expiryDate, daysLeft),
                     style = MaterialTheme.typography.bodySmall,
+                    color = if (isExpired) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
                 )
             }
             Column(horizontalAlignment = Alignment.End) {
-                TextButton(onClick = onOpen) {
+                TextButton(
+                    onClick = onOpen,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .minimumInteractiveComponentSize(),
+                ) {
                     Text(stringResource(R.string.clinical_detail_open))
                 }
                 if (canMove) {
-                    TextButton(onClick = onNewEntry) {
+                    TextButton(
+                        onClick = onNewEntry,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .minimumInteractiveComponentSize(),
+                    ) {
                         Text(stringResource(R.string.stock_alerts_new_entry))
                     }
                 }
@@ -187,10 +245,15 @@ private fun ExpiringRow(
     }
 }
 
+internal fun partitionExpiringBatches(
+    batches: List<ExpiringBatchRow>,
+    daysLeft: (ExpiringBatchRow) -> Long,
+): Pair<List<ExpiringBatchRow>, List<ExpiringBatchRow>> =
+    batches.partition { daysLeft(it) < 0L }
+
 @Composable
 private fun expiryLabel(expiryDate: String, daysLeft: Long): String = when {
     daysLeft < 0 -> stringResource(R.string.stock_alerts_expired_days, (-daysLeft).toInt())
     daysLeft == 0L -> stringResource(R.string.stock_alerts_expires_today)
-    else -> stringResource(R.string.stock_alerts_days_left, daysLeft.toInt()) +
-        " · " + stringResource(R.string.stock_detail_expiry, expiryDate)
+    else -> stringResource(R.string.stock_alerts_days_left_date, daysLeft.toInt(), expiryDate)
 }

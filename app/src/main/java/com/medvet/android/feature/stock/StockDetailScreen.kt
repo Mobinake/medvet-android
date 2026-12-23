@@ -142,7 +142,7 @@ fun StockDetailScreen(
             if (state.batches.isEmpty()) {
                 item { Text(stringResource(R.string.stock_detail_batches_empty)) }
             }
-            items(state.batches) { batch ->
+            items(state.batches, key = { it.id }) { batch ->
                 StockBatchRow(batch = batch, isFifoFirst = batch.id == state.fifoBatchId)
             }
 
@@ -155,7 +155,7 @@ fun StockDetailScreen(
             if (state.movements.isEmpty()) {
                 item { Text(stringResource(R.string.stock_detail_movements_empty)) }
             }
-            items(state.movements) { movement -> StockMovementRow(movement = movement) }
+            items(state.movements, key = { it.id }) { movement -> StockMovementRow(movement = movement) }
         }
     }
 

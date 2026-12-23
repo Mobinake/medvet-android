@@ -2,7 +2,7 @@
 
 Port nativo **Android (Kotlin + Jetpack Compose)** y backend **API REST (FastAPI + PostgreSQL)** de **MedVet**, orientado al **uso interno de la clínica veterinaria** (roles `veterinario`, `recepcion`, `administracion` y `admin`), con arquitectura **offline-first** y sincronización diferida hacia servidor propio en Railway.
 
-> **Estado actual:** Fase 5 (completada). Backend FastAPI en `server/` con auth/RBAC/usuarios/config, catálogos, clientes y animales, agenda, servicios clínicos, sync offline, pagos/facturación e inventario FIFO; cliente Android en `app/` offline-first con login, shell por permisos, clientes/animales, agenda, historia clínica, cobros, stock, PDFs, notificaciones locales y build de release firmado.
+> **Estado actual:** Fase 5 (completada, **`v1.2.0`**). Backend FastAPI en `server/` con auth/RBAC/usuarios/config, catálogos, clientes y animales, agenda, servicios clínicos, sync offline, pagos/facturación e inventario FIFO; cliente Android en `app/` offline-first con login, shell por permisos, clientes/animales (con pestaña Servicios), agenda, historia clínica, cobros, stock, PDFs, notificaciones locales, sistema de diseño Material 3 clínico, accesibilidad TalkBack, i18n ES/PT-BR y build de release firmado.
 
 ## Estructura del repositorio
 
@@ -107,7 +107,7 @@ En builds `debug` la URL del servidor también se puede cambiar desde **Ajustes*
 
 ## Releases
 
-La versión actual de lanzamiento es **`1.1.0`** (alineada entre `app/build.gradle.kts`, `server/app/core/config.py` y [`CHANGELOG.md`](CHANGELOG.md)).
+La versión actual de lanzamiento es **`1.2.0`** (alineada entre `app/build.gradle.kts`, `server/app/core/config.py` y [`CHANGELOG.md`](CHANGELOG.md)).
 
 - Consultá [`docs/RELEASE.md`](docs/RELEASE.md) para el proceso de versionado, firma con keystore, verificación de hardening y publicación automatizada en **GitHub Releases**.
 - Consultá [`CHANGELOG.md`](CHANGELOG.md) para el detalle de capacidades incluidas en cada versión.

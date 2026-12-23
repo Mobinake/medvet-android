@@ -5,9 +5,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -41,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.SavedStateHandle
@@ -534,7 +537,10 @@ fun AnimalsScreen(
             if (state.rows.isEmpty()) {
                 Text(stringResource(R.string.empty_list))
             }
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyColumn(
+                contentPadding = PaddingValues(bottom = if (canAdd) 88.dp else 0.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 items(state.rows, key = { it.animal.localId }) { row ->
                     Card(
                         modifier = Modifier
@@ -816,11 +822,32 @@ fun AnimalDetailScreen(
             Text(stringResource(R.string.empty_list))
         } else {
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(current.name, style = MaterialTheme.typography.titleLarge)
-                if (current.isDeceased) DeceasedBadge()
+                Row(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = current.name,
+                        style = MaterialTheme.typography.titleLarge,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (current.isDeceased) DeceasedBadge()
+                }
+                if (canEdit) {
+                    TextButton(
+                        onClick = { onEdit(current.localId) },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Text(stringResource(R.string.users_edit))
+                    }
+                }
             }
             val ownerPhone = owner?.let { it.cellphone.ifBlank { it.phone } }.orEmpty()
             QuickContactActions(
@@ -844,12 +871,24 @@ fun AnimalDetailScreen(
                 Tab(
                     selected = tab == 0,
                     onClick = { tab = 0 },
-                    text = { Text(stringResource(R.string.clinical_tab_data)) },
+                    text = {
+                        Text(
+                            text = stringResource(R.string.clinical_tab_data),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
                 )
                 Tab(
                     selected = tab == 1,
                     onClick = { tab = 1 },
-                    text = { Text(stringResource(R.string.clinical_tab_history)) },
+                    text = {
+                        Text(
+                            text = stringResource(R.string.clinical_tab_history),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
                 )
             }
             if (tab == 0) {
@@ -882,11 +921,6 @@ fun AnimalDetailScreen(
                 syncLabel(current.syncStatus)?.let { label ->
                     Text(stringResource(label), style = MaterialTheme.typography.labelSmall)
                 }
-                if (canEdit) {
-                    Button(onClick = { onEdit(current.localId) }, modifier = Modifier.fillMaxWidth()) {
-                        Text(stringResource(R.string.users_edit))
-                    }
-                }
             } else {
                 AnimalHistorySection(
                     animalLocalId = current.localId,
@@ -899,9 +933,6 @@ fun AnimalDetailScreen(
                     onNewExam = { onNewExam(current.localId) },
                     onOpenBoosters = onOpenBoosters,
                 )
-            }
-            TextButton(onClick = onClose, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.cancel))
             }
         }
     }

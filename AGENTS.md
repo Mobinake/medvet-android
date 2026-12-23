@@ -6,7 +6,7 @@ Este repositorio sigue el ciclo **`dev -> main` con ramas cortas hacia `dev`**:
 - **`main` es producción**: nunca commitear ni pushear directo a `main`, nunca ejecutar `git checkout main` ni `gh pr merge` sobre `main` (los releases `dev -> main` los decide y mergea el usuario).
 - **`dev` es integración**: toda tarea o issue nuevo se desarrolla en una rama corta creada desde `dev` actualizada (`feat/...`, `fix/...`, `docs/...`, `chore/...`).
 - **Merge de la rama corta a `dev`**: lo hace el agente con `gh pr merge <PR> --base dev`, solo después de verificar:
-  1. todos los checks del PR en verde (incluido **GitGuardian**),
+  1. todos los checks del PR en verde (el CI de GitHub Actions —`ci-android.yml` y `ci-server.yml`— solo corre en `pull_request` y `push` hacia `main`, no en `dev`; en PRs hacia `dev` los checks requeridos son **GitGuardian**, estado `MERGEABLE` y los gates locales),
   2. que el merge no tiene conflictos (`gh pr view <PR> --json mergeable` → `MERGEABLE`),
   3. que los gates del proyecto pasaron en local (`ruff check .` + `pytest` en `server/`; `assembleDebug` + `testDebugUnitTest` en `app/`).
   Luego borra la rama corta (`--delete-branch`).

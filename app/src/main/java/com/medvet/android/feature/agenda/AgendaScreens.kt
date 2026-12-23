@@ -6,6 +6,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -39,7 +40,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.SavedStateHandle
@@ -56,6 +60,7 @@ import com.medvet.android.core.sync.SyncWindow
 import com.medvet.android.data.local.AnimalEntity
 import com.medvet.android.data.local.AppointmentEntity
 import com.medvet.android.data.local.ClientEntity
+import com.medvet.android.data.local.SyncStatus
 import com.medvet.android.data.repository.AnimalRepository
 import com.medvet.android.data.repository.AppointmentDraft
 import com.medvet.android.data.repository.AppointmentRepository
@@ -78,6 +83,8 @@ import com.medvet.android.ui.appointmentTimeLabel
 import com.medvet.android.ui.appointmentTimeRangeLabel
 import com.medvet.android.ui.messageRes
 import com.medvet.android.ui.messageText
+import com.medvet.android.ui.theme.MedVetPreviews
+import com.medvet.android.ui.theme.MedVetTheme
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.Clock
 import java.time.DayOfWeek
@@ -372,7 +379,13 @@ fun AgendaScreen(
                 TextButton(onClick = { viewModel.shift(-1) }) {
                     Text(stringResource(R.string.agenda_previous))
                 }
-                Text(headerText, style = MaterialTheme.typography.titleMedium)
+                Text(
+                    text = headerText,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.semantics { heading() },
+                )
                 TextButton(onClick = { viewModel.shift(1) }) {
                     Text(stringResource(R.string.agenda_next))
                 }
@@ -406,6 +419,7 @@ fun AgendaScreen(
             }
             LazyColumn(
                 modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(bottom = if (canAdd) 88.dp else 0.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (state.view == AgendaView.WEEK) {
@@ -414,7 +428,9 @@ fun AgendaScreen(
                             Text(
                                 formatAgendaDayHeader(group.date),
                                 style = MaterialTheme.typography.titleSmall,
-                                modifier = Modifier.padding(top = 8.dp),
+                                modifier = Modifier
+                                    .padding(top = 8.dp)
+                                    .semantics { heading() },
                             )
                         }
                         items(group.items, key = { it.localId }) { appointment ->
@@ -561,6 +577,45 @@ private fun AgendaCard(
     }
 }
 
+@MedVetPreviews
+@Composable
+private fun AgendaCardPreview() {
+    val statuses = listOf(
+        AppointmentStatus.PENDING,
+        AppointmentStatus.CONFIRMED,
+        AppointmentStatus.IN_CONSULTATION,
+        AppointmentStatus.ATTENDED,
+    )
+    MedVetTheme {
+        Surface {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                statuses.forEachIndexed { index, status ->
+                    AgendaCard(
+                        appointment = AppointmentEntity(
+                            localId = "prev-$index",
+                            animalLocalId = "a-$index",
+                            consultationTypeName = "Consulta general",
+                            startAt = 1_766_401_200_000L + index * 3_600_000L,
+                            endAt = 1_766_403_000_000L + index * 3_600_000L,
+                            status = status,
+                            syncStatus = SyncStatus.SYNCED,
+                        ),
+                        animalName = "Luna",
+                        ownerName = "Diego Armando Paredes",
+                        syncError = null,
+                        canRetry = false,
+                        onOpen = {},
+                        onRetry = {},
+                    )
+                }
+            }
+        }
+    }
+}
+
 data class AppointmentDetailUiState(
     val appointment: AppointmentEntity? = null,
     val syncError: String? = null,
@@ -670,7 +725,11 @@ fun AppointmentDetailScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(stringResource(R.string.appointment_detail), style = MaterialTheme.typography.titleLarge)
+        Text(
+            text = stringResource(R.string.appointment_detail),
+            style = MaterialTheme.typography.titleLarge,
+            modifier = Modifier.semantics { heading() },
+        )
         if (appointment == null) {
             Text(stringResource(R.string.agenda_empty))
         } else {
@@ -1061,6 +1120,7 @@ fun AppointmentFormScreen(
                 if (state.localId == null) R.string.appointment_new else R.string.appointment_edit,
             ),
             style = MaterialTheme.typography.titleLarge,
+            modifier = Modifier.semantics { heading() },
         )
         if (animals.isEmpty()) {
             Text(stringResource(R.string.agenda_empty))

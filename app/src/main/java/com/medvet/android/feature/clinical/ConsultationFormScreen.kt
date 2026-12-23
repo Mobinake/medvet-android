@@ -1,5 +1,6 @@
 package com.medvet.android.feature.clinical
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -28,7 +29,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -292,6 +298,7 @@ fun ConsultationFormScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val types by viewModel.types.collectAsStateWithLifecycle()
     val fieldError = state.errorRes?.let { stringResource(it) } ?: state.error
+    val haptics = LocalHapticFeedback.current
 
     DiscardChangesHandler(dirty = state.dirty, onDiscard = onDone)
 
@@ -303,13 +310,13 @@ fun ConsultationFormScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(
-            stringResource(
-                if (state.fromAppointment) R.string.clinical_attend_appointment else R.string.clinical_new_consultation,
-            ),
-            style = MaterialTheme.typography.titleLarge,
-        )
-        SectionTitle(stringResource(R.string.clinical_section_data))
+        if (state.fromAppointment) {
+            Text(
+                stringResource(R.string.clinical_attend_appointment),
+                style = MaterialTheme.typography.titleMedium,
+            )
+        }
+        FormSectionHeading(stringResource(R.string.clinical_section_data))
         Selector(
             label = "${stringResource(R.string.field_consultation_type)} *",
             options = types.map { it.id.toString() to it.name },
@@ -331,7 +338,7 @@ fun ConsultationFormScreen(
             onValueChange = { value -> viewModel.update { it.copy(title = value) } },
             label = stringResource(R.string.field_title),
         )
-        SectionTitle(stringResource(R.string.clinical_section_vitals))
+        FormSectionHeading(stringResource(R.string.clinical_section_vitals))
         FormTextField(
             value = state.temperature,
             onValueChange = { value -> viewModel.update { it.copy(temperature = value) } },
@@ -371,7 +378,7 @@ fun ConsultationFormScreen(
             label = R.string.field_mucous,
             onChange = { value -> viewModel.update { it.copy(mucousMembrane = value) } },
         )
-        SectionTitle(stringResource(R.string.clinical_section_exam))
+        FormSectionHeading(stringResource(R.string.clinical_section_exam))
         var openExamSection by rememberSaveable { mutableStateOf<String?>(EXAM_SECTION_THYROID) }
         AccordionSection(
             title = stringResource(R.string.clinical_exam_section_thyroid),
@@ -444,7 +451,10 @@ fun ConsultationFormScreen(
         }
 
         Button(
-            onClick = { viewModel.save(onDone) },
+            onClick = {
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                viewModel.save(onDone)
+            },
             enabled = !state.saving,
             modifier = Modifier.fillMaxWidth(),
         ) {
@@ -459,6 +469,16 @@ fun ConsultationFormScreen(
 private const val EXAM_SECTION_THYROID = "thyroid"
 private const val EXAM_SECTION_AUSCULTATION = "auscultation"
 private const val EXAM_SECTION_ABDOMINAL = "abdominal"
+
+@Composable
+private fun FormSectionHeading(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.titleMedium,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.semantics { heading() },
+    )
+}
 
 @Composable
 private fun ReferenceText(labelRes: Int) {
@@ -477,11 +497,15 @@ private fun AccordionSection(
     content: @Composable () -> Unit,
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .animateContentSize(),
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(onClick = onToggle)
+                    .clickable(role = Role.Button, onClick = onToggle)
                     .padding(12.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
@@ -497,7 +521,9 @@ private fun AccordionSection(
                     } else {
                         Icons.Default.KeyboardArrowDown
                     },
-                    contentDescription = null,
+                    contentDescription = stringResource(
+                        if (expanded) R.string.help_collapse else R.string.help_expand,
+                    ),
                 )
             }
             if (expanded) {

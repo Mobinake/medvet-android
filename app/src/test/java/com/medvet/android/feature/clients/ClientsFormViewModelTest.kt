@@ -4,6 +4,7 @@ import androidx.lifecycle.SavedStateHandle
 import com.medvet.android.core.sync.SyncEngine
 import com.medvet.android.testing.FakeSyncTrigger
 import com.medvet.android.data.local.ClientEntity
+import com.medvet.android.data.local.ClientServiceRow
 import com.medvet.android.data.local.SyncStatus
 import com.medvet.android.data.repository.AnimalRepository
 import com.medvet.android.data.repository.ClientRepository
@@ -12,11 +13,15 @@ import com.medvet.android.testing.FakeAnimalDao
 import com.medvet.android.testing.FakeClientDao
 import com.medvet.android.testing.FakeMedVetApi
 import com.medvet.android.testing.FakePendingOpDao
+import com.medvet.android.testing.FakeTimelineDao
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -124,7 +129,8 @@ class ClientsFormViewModelTest {
             FakeSyncTrigger(),
             FakeMedVetApi(),
         )
-        val viewModel = ClientDetailViewModel(repository, animalRepository, handle)
+        val timelines = FakeTimelineDao()
+        val viewModel = ClientDetailViewModel(repository, animalRepository, timelines, handle)
         advanceUntilIdle()
 
         viewModel.requestDelete()
@@ -142,5 +148,97 @@ class ClientsFormViewModelTest {
         // visible en PENDING_UPDATE — #48
         assertNull(clients.rows[localId])
         assertTrue(pending.rows.isEmpty())
+    }
+
+    @Test
+    fun `detalle del cliente expone servicios reales de forma reactiva`() = runTest(dispatcher) {
+        val localId = "cliente-1"
+        val otherId = "cliente-2"
+        clients.rows[localId] = ClientEntity(localId = localId, name = "Ana", syncStatus = SyncStatus.SYNCED)
+        val animalRepository = AnimalRepository(
+            FakeAnimalDao(),
+            FakePendingOpDao(),
+            FakeSyncTrigger(),
+            FakeMedVetApi(),
+        )
+        val timelines = FakeTimelineDao()
+        val viewModel = ClientDetailViewModel(
+            repository,
+            animalRepository,
+            timelines,
+            SavedStateHandle(mapOf("localId" to localId)),
+        )
+        viewModel.setCanViewClinical(true)
+        val collector = launch { viewModel.uiState.collect {} }
+        runCurrent()
+
+        assertTrue(viewModel.uiState.value.services.isEmpty())
+
+        val row = ClientServiceRow(
+            kind = "vaccine",
+            localId = "v-1",
+            serverId = 10,
+            animalLocalId = "a-1",
+            animalName = "Luna",
+            date = "2026-12-20",
+            title = "Rabia",
+            lot = "L-42",
+            boosterDate = "2027-12-20",
+            serviceCost = "120.00",
+            paid = false,
+        )
+        val otherRow = row.copy(localId = "v-2", animalLocalId = "a-2", animalName = "Max")
+        timelines.clientServices.value = mapOf(localId to listOf(row), otherId to listOf(otherRow))
+        advanceUntilIdle()
+
+        assertEquals(listOf(row), viewModel.uiState.value.services)
+        assertEquals(listOf(row), timelines.observeClientServices(localId).first())
+        collector.cancel()
+    }
+
+    @Test
+    fun `detalle del cliente sin permiso clinico no consulta ni expone servicios`() = runTest(dispatcher) {
+        val localId = "cliente-1"
+        clients.rows[localId] = ClientEntity(localId = localId, name = "Ana", syncStatus = SyncStatus.SYNCED)
+        val animalRepository = AnimalRepository(
+            FakeAnimalDao(),
+            FakePendingOpDao(),
+            FakeSyncTrigger(),
+            FakeMedVetApi(),
+        )
+        val timelines = FakeTimelineDao()
+        val row = ClientServiceRow(
+            kind = "consultation",
+            localId = "c-1",
+            serverId = 10,
+            animalLocalId = "a-1",
+            animalName = "Luna",
+            date = "2026-12-20",
+            title = "Control anual",
+            serviceCost = "120.00",
+            paid = false,
+        )
+        timelines.clientServices.value = mapOf(localId to listOf(row))
+        val viewModel = ClientDetailViewModel(
+            repository,
+            animalRepository,
+            timelines,
+            SavedStateHandle(mapOf("localId" to localId)),
+        )
+        val collector = launch { viewModel.uiState.collect {} }
+        runCurrent()
+
+        assertEquals(0, timelines.observeClientServicesCalls)
+        assertTrue(viewModel.uiState.value.services.isEmpty())
+
+        viewModel.setCanViewClinical(true)
+        advanceUntilIdle()
+        assertEquals(1, timelines.observeClientServicesCalls)
+        assertEquals(listOf(row), viewModel.uiState.value.services)
+
+        viewModel.setCanViewClinical(false)
+        advanceUntilIdle()
+        assertTrue(viewModel.uiState.value.services.isEmpty())
+        collector.cancel()
     }
 }

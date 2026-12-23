@@ -6,8 +6,8 @@ Las actualizaciones de seguridad se aplican activamente sobre la rama de integra
 
 | Versión | Soportada |
 | ------- | --------- |
-| `1.0.x` | Sí        |
-| `< 1.0` | No        |
+| `1.2.x` | Sí        |
+| `< 1.2` | No        |
 
 ## Reporte privado de vulnerabilidades
 

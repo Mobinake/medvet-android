@@ -1,9 +1,9 @@
 package com.medvet.android.feature.dashboard
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -12,14 +12,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
@@ -36,16 +37,20 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.medvet.android.R
+import com.medvet.android.domain.model.AppointmentStatus
 import com.medvet.android.domain.model.OnboardingTodo
 import com.medvet.android.domain.model.UserAccount
 import com.medvet.android.ui.RefreshableContent
 import com.medvet.android.ui.appointmentStatusLabel
 import com.medvet.android.ui.appointmentTimeLabel
+import com.medvet.android.ui.theme.MedVetPreviews
+import com.medvet.android.ui.theme.MedVetTheme
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -96,7 +101,9 @@ fun DashboardScreen(
                     Text(
                         text = stringResource(R.string.home_title),
                         style = MaterialTheme.typography.headlineSmall,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .semantics { heading() },
                     )
                     TextButton(
                         onClick = onOpenHelp,
@@ -211,6 +218,7 @@ fun DashboardScreen(
                     Text(
                         text = stringResource(R.string.dashboard_next),
                         style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.semantics { heading() },
                     )
                 }
                 if (state.next.isEmpty()) {
@@ -360,8 +368,43 @@ private fun KpiGrid(
     kpis: List<DashboardKpi>,
     onOpen: (String) -> Unit,
 ) {
+    val hero = kpis.firstOrNull { it.key == DashboardUiState.TOTAL_KEY }
+    val statusKpis = kpis.filterNot { it.key == DashboardUiState.TOTAL_KEY }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        kpis.chunked(2).forEach { rowItems ->
+        if (hero != null) {
+            val label = kpiLabel(hero.key)
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(
+                        onClickLabel = stringResource(R.string.dashboard_kpi_open, label),
+                    ) { onOpen(hero.key) },
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 2,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = hero.value.toString(),
+                        style = MaterialTheme.typography.headlineLarge,
+                    )
+                }
+            }
+        }
+        statusKpis.chunked(2).forEach { rowItems ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -375,7 +418,7 @@ private fun KpiGrid(
                                 onClickLabel = stringResource(R.string.dashboard_kpi_open, label),
                             ) { onOpen(kpi.key) },
                     ) {
-                        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
                             Text(
                                 text = kpi.value.toString(),
                                 style = MaterialTheme.typography.titleLarge,
@@ -396,6 +439,27 @@ private fun KpiGrid(
     }
 }
 
+@MedVetPreviews
+@Composable
+private fun KpiGridPreview() {
+    MedVetTheme {
+        Surface {
+            Column(modifier = Modifier.padding(16.dp)) {
+                KpiGrid(
+                    kpis = listOf(
+                        DashboardKpi(DashboardUiState.TOTAL_KEY, 12),
+                        DashboardKpi(AppointmentStatus.PENDING, 3),
+                        DashboardKpi(AppointmentStatus.CONFIRMED, 4),
+                        DashboardKpi(AppointmentStatus.IN_CONSULTATION, 2),
+                        DashboardKpi(AppointmentStatus.ATTENDED, 3),
+                    ),
+                    onOpen = {},
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun QuickActions(
     actions: DashboardQuickActions,
@@ -409,12 +473,12 @@ private fun QuickActions(
             text = stringResource(R.string.dashboard_quick_actions),
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.semantics { heading() },
         )
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (actions.newAppointment) {
                 OutlinedButton(onClick = onNewAppointment) {

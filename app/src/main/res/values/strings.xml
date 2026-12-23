@@ -40,6 +40,19 @@
     <string name="nav_group_account">Cuenta / Ayuda</string>
     <string name="forbidden_back_home">Volver al inicio</string>
     <string name="client_detail_title">Detalle del cliente</string>
+    <string name="client_services_empty">No hay servicios registrados para este cliente.</string>
+    <string name="client_services_clinical_forbidden">Sin permiso para ver el historial clínico.</string>
+    <string name="client_service_lot">Lote %1$s</string>
+    <string name="client_service_booster">Refuerzo %1$s</string>
+    <string name="client_delete_title">Eliminar cliente</string>
+    <string name="client_delete_verify_error">No se pudo verificar el cliente.</string>
+    <plurals name="client_delete_has_animals">
+        <item quantity="one">No se puede eliminar: el cliente tiene %d animal.</item>
+        <item quantity="other">No se puede eliminar: el cliente tiene %d animales.</item>
+    </plurals>
+    <string name="client_delete_confirm">¿Eliminar este cliente?</string>
+    <string name="client_deleted_snackbar">Cliente eliminado.</string>
+    <string name="appointment_deleted_snackbar">Cita eliminada.</string>
     <string name="animal_detail_title">Detalle del animal</string>
     <string name="fab_new_client">Nuevo cliente</string>
     <string name="fab_new_animal">Nuevo animal</string>
@@ -252,7 +265,14 @@
     <string name="reminders_empty">No hay recordatorios para estos filtros.</string>
     <string name="reminders_phone_available">Teléfono: %1$s</string>
     <string name="reminders_phone_missing">Sin teléfono</string>
-    <string name="reminders_badges">%1$d refuerzos · %2$d impagos</string>
+    <plurals name="reminders_booster_count">
+        <item quantity="one">%d refuerzo</item>
+        <item quantity="other">%d refuerzos</item>
+    </plurals>
+    <plurals name="reminders_unpaid_count">
+        <item quantity="one">%d impago</item>
+        <item quantity="other">%d impagos</item>
+    </plurals>
     <string name="reminders_open_whatsapp">Abrir WhatsApp</string>
     <string name="reminders_whatsapp_missing">No hay ninguna app para abrir WhatsApp.</string>
     <string name="reminders_preview_show">Ver mensaje</string>
@@ -629,9 +649,11 @@
     <string name="stock_error_invalid_date">Ingresá la fecha como AAAA-MM-DD.</string>
     <string name="stock_alerts_title">Alertas de stock</string>
     <string name="stock_alerts_low">Bajo mínimo</string>
+    <string name="stock_alerts_expired">Vencidos</string>
     <string name="stock_alerts_expiring">Vencen en menos de 30 días</string>
     <string name="stock_alerts_empty">Sin alertas de stock.</string>
     <string name="stock_alerts_days_left">Vence en %1$d días</string>
+    <string name="stock_alerts_days_left_date">Vence en %1$d días (%2$s)</string>
     <string name="stock_alerts_expired_days">Vencido hace %1$d días</string>
     <string name="stock_alerts_expires_today">Vence hoy</string>
     <string name="stock_barcode_label">Código: %1$s</string>
@@ -854,7 +876,7 @@
     <string name="templates_new">Nueva plantilla</string>
     <string name="templates_empty">No hay plantillas cargadas.</string>
     <string name="templates_kind_text">Texto</string>
-    <string name="templates_kind_file">Descriptor de archivo</string>
+    <string name="templates_kind_file">Archivo adjunto</string>
     <string name="templates_required">Obligatorio</string>
     <string name="templates_has_expiry">Pide vencimiento</string>
     <string name="templates_edit">Editar plantilla</string>
@@ -873,14 +895,14 @@
     <string name="templates_delete_message">¿Eliminar la plantilla «%1$s»?</string>
     <string name="templates_name_required">Ingresá un nombre.</string>
     <string name="templates_text_required">El texto es obligatorio para plantillas de texto.</string>
-    <string name="templates_render">Renderizar</string>
+    <string name="templates_render">Generar documento</string>
     <string name="templates_render_title">Vista previa</string>
     <string name="templates_render_animal_id">ID de animal (opcional)</string>
     <string name="templates_render_client_id">ID de cliente (opcional)</string>
-    <string name="templates_render_button">Renderizar</string>
+    <string name="templates_render_button">Generar</string>
     <string name="templates_render_rendered">Resultado</string>
     <string name="templates_render_unresolved">Sin resolver: %1$s</string>
-    <string name="templates_render_error">No se pudo renderizar la plantilla.</string>
+    <string name="templates_render_error">No se pudo generar el documento.</string>
     <string name="templates_error_invalid">Los datos de la plantilla no son válidos.</string>
     <string name="templates_error_offline">Sin conexión: las plantillas requieren internet.</string>
     <string name="settings_smtp_section">Correo (SMTP)</string>

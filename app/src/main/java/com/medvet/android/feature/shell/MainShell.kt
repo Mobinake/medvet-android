@@ -3,8 +3,11 @@ package com.medvet.android.feature.shell
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -25,10 +28,13 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -39,6 +45,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -97,6 +106,7 @@ import com.medvet.android.feature.sync.SyncStatusIndicator
 import com.medvet.android.feature.sync.SyncStatusSheet
 import com.medvet.android.feature.sync.SyncStatusViewModel
 import com.medvet.android.feature.users.UsersScreen
+import com.medvet.android.ui.LocalSnackbarHostState
 import com.medvet.android.ui.SessionViewModel
 import com.medvet.android.ui.label
 import kotlinx.coroutines.launch
@@ -113,11 +123,16 @@ fun MainShell(
 ) {
     val navController = rememberNavController()
     val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val clientDeletedMessage = stringResource(R.string.client_deleted_snackbar)
+    val appointmentDeletedMessage = stringResource(R.string.appointment_deleted_snackbar)
     val groups = remember(user) { groupedSections(user) }
     val bottom = remember(user) { bottomSections(user) }
     val currentEntry by navController.currentBackStackEntryAsState()
     val selected = currentEntry.currentSection()
+    val bottomSelected = selectedBottomSection(selected, bottom)
+    val showBottomBar = currentEntry.isTopLevelDestination() && bottom.isNotEmpty()
     val onboarding by onboardingViewModel.state.collectAsStateWithLifecycle()
     val syncState by syncStatusViewModel.uiState.collectAsStateWithLifecycle()
     var showSyncSheet by rememberSaveable { mutableStateOf(false) }
@@ -172,59 +187,75 @@ fun MainShell(
         }
     }
 
+    CompositionLocalProvider(LocalSnackbarHostState provides snackbarHostState) {
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
-            ModalDrawerSheet(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-            ) {
-                Column(modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp)) {
-                    Text(
-                        text = user.fullName.ifBlank { user.username },
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                    Text(
-                        text = stringResource(R.string.nav_drawer_role, user.role.label()),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-                groups.forEach { group ->
-                    Text(
-                        text = stringResource(group.group.labelRes),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
-                    )
-                    group.sections.forEach { section ->
-                        NavigationDrawerItem(
-                            label = { Text(stringResource(section.labelRes)) },
-                            icon = {
-                                Icon(
-                                    imageVector = section.icon(),
-                                    contentDescription = stringResource(section.labelRes),
-                                )
-                            },
-                            selected = section == selected,
-                            onClick = {
-                                scope.launch { drawerState.close() }
-                                openSection(section)
-                            },
-                            modifier = Modifier.padding(horizontal = 12.dp),
+            ModalDrawerSheet {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .navigationBarsPadding()
+                        .padding(bottom = 16.dp),
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp)) {
+                        Text(
+                            text = user.fullName.ifBlank { user.username },
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        Text(
+                            text = stringResource(R.string.nav_drawer_role, user.role.label()),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                    groups.forEach { group ->
+                        Text(
+                            text = stringResource(group.group.labelRes),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .padding(horizontal = 24.dp, vertical = 8.dp)
+                                .semantics { heading() },
+                        )
+                        group.sections.forEach { section ->
+                            NavigationDrawerItem(
+                                label = { Text(stringResource(section.labelRes)) },
+                                icon = {
+                                    Icon(
+                                        imageVector = section.icon(selected = section == selected),
+                                        contentDescription = null,
+                                    )
+                                },
+                                selected = section == selected,
+                                onClick = {
+                                    scope.launch { drawerState.close() }
+                                    openSection(section)
+                                },
+                                modifier = Modifier.padding(horizontal = 12.dp),
+                            )
+                        }
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                    }
                 }
             }
         },
     ) {
         Scaffold(
+            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             topBar = {
                 Column {
                     TopAppBar(
                         title = {
-                            Text(stringResource(currentEntry.contextTitleRes() ?: selected.labelRes))
+                            Text(
+                                text = stringResource(
+                                    currentEntry.contextTitleRes() ?: selected?.labelRes ?: R.string.nav_home,
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         },
                         navigationIcon = {
                             if (currentEntry.isTopLevelDestination()) {
@@ -265,19 +296,28 @@ fun MainShell(
                 }
             },
             bottomBar = {
-                NavigationBar {
-                    bottom.forEach { section ->
-                        NavigationBarItem(
-                            selected = section == selected,
-                            onClick = { openSection(section) },
-                            icon = {
-                                Icon(
-                                    imageVector = section.icon(),
-                                    contentDescription = stringResource(section.labelRes),
-                                )
-                            },
-                            label = { Text(stringResource(section.labelRes)) },
-                        )
+                // why: ocultar la barra inferior en formularios y pantallas secundarias recupera ~80dp bajo IME — #226
+                if (showBottomBar) {
+                    NavigationBar {
+                        bottom.forEach { section ->
+                            NavigationBarItem(
+                                selected = section == bottomSelected,
+                                onClick = { openSection(section) },
+                                icon = {
+                                    Icon(
+                                        imageVector = section.icon(selected = section == bottomSelected),
+                                        contentDescription = null,
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        text = stringResource(section.labelRes),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
+                            )
+                        }
                     }
                 }
             },
@@ -285,7 +325,10 @@ fun MainShell(
             NavHost(
                 navController = navController,
                 startDestination = HomeRoute,
-                modifier = Modifier.padding(innerPadding),
+                // why: evita doble padding inferior al combinar Scaffold con imePadding() en formularios — #226
+                modifier = Modifier
+                    .padding(innerPadding)
+                    .consumeWindowInsets(innerPadding),
             ) {
                 composable<HomeRoute> {
                     DashboardScreen(
@@ -343,6 +386,8 @@ fun MainShell(
                             canAddAnimal = user.hasPermission(Permissions.ANIMAL_ADD),
                             canDelete = user.hasPermission(Permissions.CLIENT_DELETE),
                             canViewPayments = user.hasPermission(Permissions.PAYMENT_VIEW),
+                            canViewClinical = Permissions.CLINICAL_VIEW.any { user.hasPermission(it) },
+                            canViewAnimals = user.hasPermission(Permissions.ANIMAL_VIEW),
                             canScheduleAppointment = user.hasPermission(Permissions.APPOINTMENT_ADD),
                             canViewDocuments = user.hasPermission(Permissions.CLIENT_VIEW),
                             onOpenDocuments = { serverId, name ->
@@ -368,7 +413,10 @@ fun MainShell(
                             onOpenUnpaid = { serverId, clientName ->
                                 navController.navigate(PaymentsRoute(clientId = serverId, clientName = clientName))
                             },
-                            onDeleted = { navController.popBackStack() },
+                            onDeleted = {
+                                navController.popBackStack()
+                                scope.launch { snackbarHostState.showSnackbar(clientDeletedMessage) }
+                            },
                         )
                     } else {
                         ForbiddenScreen(onBackHome = goHome)
@@ -510,7 +558,10 @@ fun MainShell(
                             onEdit = { localId ->
                                 navController.navigate(AppointmentFormRoute(localId = localId))
                             },
-                            onDeleted = { navController.popBackStack() },
+                            onDeleted = {
+                                navController.popBackStack()
+                                scope.launch { snackbarHostState.showSnackbar(appointmentDeletedMessage) }
+                            },
                             onOpenAnimal = { animalLocalId ->
                                 navController.navigate(AnimalDetailRoute(animalLocalId))
                             },
@@ -770,6 +821,7 @@ fun MainShell(
             }
         }
     }
+    }
 
     if (onboarding.visible) {
         OnboardingDialog(user = user, onDismiss = onboardingViewModel::dismiss)
@@ -910,7 +962,12 @@ private fun NavBackStackEntry?.contextTitleRes(): Int? {
     }
 }
 
-private fun NavBackStackEntry?.currentSection(): NavSection {
+internal fun selectedBottomSection(
+    current: NavSection?,
+    bottom: List<NavSection>,
+): NavSection? = current?.takeIf { it in bottom }
+
+private fun NavBackStackEntry?.currentSection(): NavSection? {
     val entry = this ?: return NavSection.HOME
     return when {
         entry.destination.hasRoute<HomeRoute>() -> NavSection.HOME
@@ -945,7 +1002,8 @@ private fun NavBackStackEntry?.currentSection(): NavSection {
             entry.destination.hasRoute<InvoiceSeriesRoute>() ||
             entry.destination.hasRoute<EmailHistoryRoute>() -> NavSection.SETTINGS
         entry.destination.hasRoute<HelpRoute>() -> NavSection.HELP
-        else -> NavSection.PROFILE
+        entry.destination.hasRoute<ProfileRoute>() -> NavSection.PROFILE
+        else -> null
     }
 }
 
