@@ -7,6 +7,30 @@ y este proyecto adhiere a [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [Sin publicar]
 
+## [1.2.0] - 2026-12-22
+
+### Agregado
+
+- Pestaña «Servicios» en detalle de cliente conectada a Room (`TimelineDao.observeClientServices`) con control RBAC (`canViewClinical`, `canViewPayments`, `canViewAnimals`) y costos formateados en guaraníes (`PaymentMath.formatGs`) (#222, #230).
+- Sistema de diseño Material 3 clínico Light/Dark con contraste WCAG AA (`Theme.kt`, `Type.kt`, `Shapes.kt`), navegación con íconos `Outlined`/`Filled` (`NavIcons.kt`, `MainShell.kt`), `SnackbarHost` centralizado (`LocalSnackbarHostState`) y pruebas unitarias `MedVetThemeTest` y `NavIconsTest` (#230).
+- Cobertura `@MedVetPreviews` (`Light`, `Dark`, `Large Font 1.3x`) y vistas previas base en `DashboardScreen`, `AgendaScreens`, `ClientsScreens` y `LoginScreen` (#232).
+
+### Cambiado / Mejorado
+
+- Ergonomía de navegación: ocultar `NavigationBar` en formularios y rutas profundas (`isTopLevelDestination()`), `selectedBottomSection()` y `ProfileRoute` explícito en `currentSection()`, `enableEdgeToEdge()` reactivo al modo oscuro, `values-night/themes.xml`, padding inferior de `88.dp` cuando el FAB está visible, `consumeWindowInsets(innerPadding)` junto a `imePadding()`, elipsis en encabezados/tabs y eliminación de títulos duplicados (#226).
+- Pulido P2 por flujo: hero card «Total de citas» de ancho completo con grilla simétrica 2×2 en Inicio, botón «Editar» alineado en la cabecera de ficha cliente/animal (≥ 48 dp, elipsis en nombres largos), eliminación del botón «Cancelar» engañoso en modo lectura del animal, `OnboardingDialog` compacto con badge circular y textos más claros en plantillas («Archivo adjunto» / «Generar documento») (#232).
+- Jerarquía visual mejorada en `LoginScreen`, `animateContentSize()` en `AccordionSection`, hápticos sutiles en guardado/confirmación de borrado y `key = { it.id }` en `StockDetailScreen` (#230).
+
+### Corregido
+
+- i18n ES/PT-BR: paridad de strings y placeholders, eliminación de «Stock»/«stock» en `values-pt` («Estoque»/«estoque»), `<plurals>` en recordatorios (`reminders_booster_count` y `reminders_unpaid_count`), eliminación de textos en español fijos desde SQL en `TimelineDao.observeClientServices`, subtag primario exacto en `LanguageStore.resolveLanguageTag`, nombres legibles de idioma y soporte *per-app locale* en Android 13+ (#222).
+- `FlowRow` en acciones rápidas del Dashboard para evitar recortes a escala 1.3x en PT-BR y scroll con `navigationBarsPadding()` en `ModalDrawerSheet` (#222).
+- Accesibilidad TalkBack (eliminación de `contentDescription` duplicados, etiqueta localizada y `Role.Button` en acordeón de examen físico, `semantics { heading() }`, áreas táctiles ≥ 48 dp) y sección «Vencidos» diferenciada en alertas de stock sin duplicación de «Vence» (#228).
+
+### Infraestructura y CI/CD
+
+- Restricción de los workflows `ci-android.yml` y `ci-server.yml` (`on.pull_request.branches`) únicamente a `main` y actualización correspondiente de `AGENTS.md` (#224).
+
 ## [1.1.0] - 2026-12-18
 
 ### Agregado
@@ -66,6 +90,7 @@ y este proyecto adhiere a [Versionado Semántico](https://semver.org/lang/es/).
 - Pipeline de integración continua (`.github/workflows/ci.yml`) con PostgreSQL 18, `ruff`, `pytest` en `server/` y `lintDebug` / `testDebugUnitTest` en `app/`.
 - Pipeline automatizado de **GitHub Releases** (`.github/workflows/release.yml`) disparado por tags SemVer (`v*.*.*`) o `workflow_dispatch`, con validación cruzada de versión, firma Android en CI, verificación `apksigner`/`aapt2` y publicación de `medvet-vX.Y.Z.apk`, `medvet-vX.Y.Z.aab`, `medvet-vX.Y.Z-mapping.txt` y `SHA256SUMS.txt`.
 
-[Sin publicar]: https://github.com/Mobinake/medvet-android/compare/v1.1.0...HEAD
+[Sin publicar]: https://github.com/Mobinake/medvet-android/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/Mobinake/medvet-android/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/Mobinake/medvet-android/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/Mobinake/medvet-android/releases/tag/v1.0.0
