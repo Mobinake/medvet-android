@@ -31,3 +31,11 @@ Este repositorio sigue el ciclo **`dev -> main` con ramas cortas hacia `dev`**:
 - Nunca commitear secretos (`.env`, `*.jks`, `*.keystore`, `keystore.properties`), archivos locales del IDE (`.idea/misc.xml`, `.idea/deploymentTargetSelector.xml`, `local.properties`), `.venv/`, `.railway/` ni bases SQLite locales.
 - **GitGuardian escanea cada PR y bloquea el merge**: prohibido dejar pares usuario/clave literales en código, tests o fixtures. En tests se generan con `secrets.token_urlsafe()` (Python) o `UUID.randomUUID()` (Kotlin); las credenciales reales solo por variables de entorno.
 - En el cliente Android futuro, revisar cambios no intencionales en `gradle/wrapper/*` y `gradlew*`.
+
+## 4. Artefacto de Release (APK/AAB)
+- Al incrementar `versionName`/`versionCode` en `app/build.gradle.kts` o preparar cambios funcionales importantes para un release (`dev -> main`), es obligatorio recompilar y verificar el artefacto local antes de publicar (seguir skill global `release-artifact`):
+  1. Compilar localmente con `JAVA_HOME` (JDK 21): `./gradlew :app:assembleRelease :app:bundleRelease`.
+  2. Ejecutar gates y smoke test del APK compilado.
+  3. Validar versión, frescura (`mtime >= último commit relevante`), firma (`apksigner`) y generar `SHA256SUMS.txt` con:
+     `python3 ~/.gemini/config/skills/release-artifact/scripts/verify_release_artifact.py --repo . --write-sums <dir>`
+  4. Nunca commitear `.apk`, `.aab` ni `mapping.txt` en Git. Tras aprobación explícita del usuario, publicar en GitHub Releases (`gh release create vX.Y.Z`) adjuntando `medvet-vX.Y.Z.apk`, `medvet-vX.Y.Z.aab`, `medvet-vX.Y.Z-mapping.txt` y `SHA256SUMS.txt`.
